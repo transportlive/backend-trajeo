@@ -22,6 +22,7 @@ use crate::core::limits::slots::Slots;
 use crate::modules::accounts::credentials::Tokens;
 use crate::modules::addresses::AddressBook;
 use crate::modules::api_tokens::usage::Meter;
+use crate::modules::detours::Detours;
 use crate::modules::history::recorder::History;
 use crate::modules::network::search::SearchIndex;
 use crate::modules::network_statistics::NetworkStatistics;
@@ -45,6 +46,7 @@ pub struct App {
     pub history: History,
     pub punctuality: PunctualityBook,
     pub stats: Stats,
+    pub detours: Detours,
     pub network_statistics: NetworkStatistics,
     pub tokens: Tokens,
     /// What the holders of API tokens use.
@@ -117,6 +119,7 @@ impl App {
                 &recorded.join("network-statistics"),
                 clock.now(),
             )?,
+            detours: Detours::open(&recorded.join("detours"), config.is_demo())?,
             punctuality: PunctualityBook::default(),
             tokens: Tokens::new(&config.jwt_secret.0)?,
             api_meter: Meter::default(),
@@ -152,6 +155,8 @@ impl App {
     /// Makes a new state visible, records it and wakes the sockets. Blocking.
     pub fn publish(&self, state: Arc<LiveState>) {
         self.live.store(state.clone());
+        // Before the sockets wake: what they tell is up to date.
+        self.detours.observe(&state, &self.carriers, self.clock.now());
         self.refreshed.send_replace(state.generation);
         self.board.purge(self.clock.now());
         if let Err(error) = self.history.record(&state) {

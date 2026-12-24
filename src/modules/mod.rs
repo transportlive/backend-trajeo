@@ -8,6 +8,7 @@ pub mod carriers;
 pub mod commutes;
 pub mod dashboard;
 pub mod departures;
+pub mod detours;
 pub mod favorites;
 pub mod history;
 pub mod mcp;

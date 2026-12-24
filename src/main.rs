@@ -235,6 +235,9 @@ async fn save_all(app: &Arc<App>) {
     let shared = app.clone();
     let saved = app.store(move |store| {
         let counted = if shared.config.is_demo() { Ok(()) } else { shared.stats.flush() };
+        if let Err(error) = shared.detours.flush(shared.clock.now(), true) {
+            error!(%error, "habits of the lines not saved");
+        }
         // Each is saved, whatever happens to the others.
         let used = api_tokens::service::settle(&shared, store, true);
         shared.punctuality.flush(store).and(used).and(Ok(counted?))

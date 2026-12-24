@@ -167,6 +167,7 @@ async fn save(steps: &mut Steps) {
         .run("statistics", |app, _| if app.config.is_demo() { Ok(()) } else { app.stats.flush() })
         .await;
     steps.run("use of the API", |app, s| Ok(api_tokens::service::settle(app, s, false)?)).await;
+    steps.run("habits of the lines", move |app, _| app.detours.flush(now, false)).await;
     steps.run("punctuality", |app, store| Ok(app.punctuality.flush(store)?)).await;
     // A replay stays in its month, whatever the date of the computer.
     let day = local_day(now);

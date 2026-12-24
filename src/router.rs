@@ -44,6 +44,7 @@ pub fn router(app: Arc<App>) -> Router {
         commutes::controller::routes(),
         dashboard::controller::routes(),
         departures::controller::routes(),
+        detours::controller::routes(),
         favorites::controller::routes(),
         history::controller::routes(),
         mcp::controller::routes(),
