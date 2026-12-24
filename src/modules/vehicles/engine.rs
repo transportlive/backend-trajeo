@@ -30,8 +30,12 @@ pub struct Engine {
     handles: Handles,
     feeds: Vec<Feeds>,
     trips: Arc<HashMap<(u32, Day), TripState>>,
-    alerts: Arc<Vec<Alert>>,
+    alerts: Arc<Vec<Arc<Alert>>>,
     passages: Arc<Passages>,
+    /// The feeds changed since `trips` or `passages` were made. Several often do
+    /// before a refresh, which needs them once.
+    has_new_updates: bool,
+    has_new_passages: bool,
     last: Arc<LiveState>,
 }
 
@@ -71,6 +75,8 @@ impl Engine {
             trips: Arc::default(),
             alerts: Arc::default(),
             passages: Arc::default(),
+            has_new_updates: false,
+            has_new_passages: false,
         }
     }
 
@@ -87,8 +93,8 @@ impl Engine {
     pub fn set_timetable(&mut self, timetable: Arc<Timetable>) {
         self.timetable = timetable;
         self.days = Arc::new(DayCache::default());
-        self.resolve_updates();
-        self.resolve_passages();
+        self.has_new_updates = true;
+        self.has_new_passages = true;
     }
 
     /// # Panics
@@ -119,8 +125,9 @@ impl Engine {
         let feeds = self.feeds(carrier);
         feeds.alerts_time = time;
         let id = feeds.profile.id;
-        let mut all: Vec<Alert> = self.alerts.iter().filter(|a| a.carrier != id).cloned().collect();
-        all.extend(alerts);
+        let mut all: Vec<Arc<Alert>> =
+            self.alerts.iter().filter(|a| a.carrier != id).cloned().collect();
+        all.extend(alerts.into_iter().map(Arc::new));
         self.alerts = Arc::new(all);
     }
 
@@ -128,14 +135,14 @@ impl Engine {
         let feeds = self.feeds(carrier);
         feeds.updates = updates;
         feeds.updates_time = time;
-        self.resolve_updates();
+        self.has_new_updates = true;
     }
 
     pub fn set_passages(&mut self, carrier: &str, time: i64, passages: Vec<Passage>) {
         let feeds = self.feeds(carrier);
         feeds.passages = passages;
         feeds.passages_time = time;
-        self.resolve_passages();
+        self.has_new_passages = true;
     }
 
     fn resolve_passages(&mut self) {
@@ -295,6 +302,12 @@ impl Engine {
 
     /// Computes and keeps the next state. `now` is the service clock.
     pub fn refresh(&mut self, now: i64) -> Arc<LiveState> {
+        if std::mem::take(&mut self.has_new_updates) {
+            self.resolve_updates();
+        }
+        if std::mem::take(&mut self.has_new_passages) {
+            self.resolve_passages();
+        }
         let generation = self.last.generation + 1;
         let feeds = std::mem::take(&mut self.feeds);
         let mut vehicles = Vec::with_capacity(self.last.vehicles.len() + 64);

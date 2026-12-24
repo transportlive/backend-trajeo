@@ -1,0 +1,8 @@
+# Rules of the secret scan run by CI. An exception names what it lets through.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Example nonce of RFC 6455, sent by the load tool; not a secret"
+regexTarget = "line"
+regexes = ['''Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==''']

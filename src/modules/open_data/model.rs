@@ -1,11 +1,12 @@
 //! Punctuality cells: a route, a stop, an hour of the day, a month.
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// In the order of the primary key of the table.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PunctualityKey {
     pub month: String,
+    pub hour: u8,
     pub route_id: String,
     pub stop_id: String,
-    pub hour: u8,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

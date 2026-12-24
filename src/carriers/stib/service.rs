@@ -161,7 +161,7 @@ impl StibFeeds {
                 cause: 1,
                 effect: 8,
                 header: Localized(header),
-                description: Localized(description),
+                description: Localized(description.into()),
                 routes: routes.into_iter().collect(),
                 stops: stops.into_iter().collect(),
                 ..Alert::default()

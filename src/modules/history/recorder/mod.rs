@@ -188,7 +188,7 @@ impl History {
         let none = HashMap::new();
         let adjacent = inner.previous.0 + BLOCK_SECONDS == start;
         let links = if adjacent { &inner.previous.1 } else { &none };
-        let (bytes, positions) = encode(&current.frames, &current.routes, links)?;
+        let (bytes, positions) = encode_to_keep(&current.frames, &current.routes, links)?;
         let path = self.block_path(start);
         fs::create_dir_all(path.parent().context("no parent")?)?;
         write_atomic(&path, &bytes)?;
@@ -260,7 +260,7 @@ impl History {
                 let link = vehicle.previous.filter(|_| adjacent);
                 links.extend(link.and_then(|p| before.1.get(&p)).map(|p| (index, *p)));
             }
-            let (bytes, positions) = encode(&block.frames, &routes, &links)?;
+            let (bytes, positions) = encode_to_keep(&block.frames, &routes, &links)?;
             write_atomic(&path, &bytes)?;
             before = (start, positions);
             count += 1;

@@ -1,23 +1,29 @@
 //! Counts while the service runs, and reads the files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::iter::once;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use anyhow::Result;
 use tracing::{error, warn};
 
 use super::day::{
-    BLOCK_SECONDS, DayData, HOURLY as WHOLE_DAY, Hours, Timed, quarter_of, read_stops,
+    BLOCK_SECONDS, HOURLY as WHOLE_DAY, Hours, Timed, quarter_of, read_quarter, read_stops,
 };
 use super::model::{Measure, Quarter};
-use crate::core::files::{ReadError, ReadResult, remove};
+use super::rebuild::{Source, rebuild};
+use crate::core::files::{ReadError, ReadResult, present, remove};
 use crate::core::time::{Day, format_day, local_day, month_start, months_before, parse_iso_date};
 use crate::modules::history::model::STEP_SECONDS;
 
 /// Hourly statistics are kept this long.
 pub const HOURLY_MONTHS: i32 = 25;
+/// Finished quarters kept in files of their own before they join their day. The
+/// files of a day are written whole: with each quarter, that made hundreds of
+/// megabytes a day.
+const MAX_PIECES: usize = 8;
 /// Quarters waiting for a disk that refuses to write.
 const MAX_WAITING: usize = 8;
 
@@ -50,11 +56,14 @@ impl Inner {
     }
 }
 
+/// The quarters that are in files of their own, by day.
+type Pieces = BTreeMap<Day, BTreeSet<u8>>;
+
 pub struct Stats {
     dir: PathBuf,
     inner: Mutex<Inner>,
-    /// One writer at a time.
-    files: Mutex<()>,
+    /// One writer at a time. A reader opens all the files of a day at once.
+    pieces: RwLock<Pieces>,
 }
 
 const DETAIL: (&str, &str) = ("detail", "bsd");
@@ -68,20 +77,22 @@ impl Stats {
         for (name, _) in [DETAIL, HOURLY, MONTHLY] {
             fs::create_dir_all(dir.join(name))?;
         }
-        let stats = Self { dir: dir.to_owned(), inner: Mutex::default(), files: Mutex::default() };
+        let pieces = RwLock::new(pieces_in(&dir.join(DETAIL.0))?);
+        let stats = Self { dir: dir.to_owned(), inner: Mutex::default(), pieces };
+        // The service may have stopped between two files.
+        stats.join_pieces(|_, _| true)?;
         let start = now - now.rem_euclid(BLOCK_SECONDS);
         let day = local_day(start);
-        let known = DayData::load(&stats.path(DETAIL, day), day);
-        let quarter = match (known, quarter_of(day, start)) {
-            (Ok(data), Some(index)) => data.quarter(index),
+        let path = stats.path(DETAIL, day);
+        let quarter = match quarter_of(day, start).map(|index| read_quarter(&path, index)) {
             // Set aside when the next quarter is written.
-            (Err(error @ ReadError::Damaged(_)), _) => {
+            Some(Err(error @ ReadError::Damaged(_))) => {
                 warn!(%error, "statistics of today not readable");
                 Quarter::default()
             }
             // The file may be good: an empty quarter must not replace its own.
-            (Err(error), _) => return Err(error.into()),
-            _ => Quarter::default(),
+            Some(other) => other?,
+            None => Quarter::default(),
         };
         *stats.lock() = Inner { start, quarter, waiting: Vec::new() };
         Ok(stats)
@@ -93,6 +104,19 @@ impl Stats {
 
     pub(super) fn path(&self, (name, extension): (&str, &str), day: Day) -> PathBuf {
         self.dir.join(name).join(format!("{}.{extension}", format_day(day)))
+    }
+
+    /// A quarter of a day in progress.
+    fn piece(&self, kind: (&str, &str), day: Day, quarter: u8) -> PathBuf {
+        self.path(kind, day).with_extension(format!("q{quarter}.{}", kind.1))
+    }
+
+    fn reading(&self) -> RwLockReadGuard<'_, Pieces> {
+        self.pieces.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn changing(&self) -> RwLockWriteGuard<'_, Pieces> {
+        self.pieces.write().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn observe(&self, now: i64, measures: Vec<Measure>) {
@@ -117,12 +141,17 @@ impl Stats {
             inner.at(now).steps |= u32::from(is_watching) << step;
             std::mem::take(&mut inner.waiting)
         };
-        self.write_or_keep(waiting)
+        if waiting.is_empty() {
+            return Ok(());
+        }
+        self.keep(waiting)?;
+        let today = local_day(now);
+        self.join_pieces(|day, count| day != today || count >= MAX_PIECES)
     }
 
     /// Finished quarters that cannot be written are tried again later.
-    fn write_or_keep(&self, waiting: Vec<(i64, Quarter)>) -> Result<()> {
-        let result = self.write(&waiting);
+    fn keep(&self, waiting: Vec<(i64, Quarter)>) -> Result<()> {
+        let result = self.write_pieces(&waiting);
         if result.is_err() {
             let mut inner = self.lock();
             let newer = std::mem::replace(&mut inner.waiting, waiting);
@@ -140,9 +169,34 @@ impl Stats {
             let current = (inner.start, inner.quarter.clone());
             (std::mem::take(&mut inner.waiting), current)
         };
-        self.write_or_keep(waiting)?;
+        self.keep(waiting)?;
         if current.1 != Quarter::default() {
-            self.write(&[current])?;
+            self.write_pieces(&[current])?;
+        }
+        Ok(())
+    }
+
+    /// Writes each quarter in files of its own, next to those of its day. They are
+    /// small, whatever the hour.
+    fn write_pieces(&self, quarters: &[(i64, Quarter)]) -> Result<()> {
+        let mut pieces = self.changing();
+        for (start, quarter) in quarters {
+            let day = local_day(*start);
+            let Some(index) = quarter_of(day, *start) else { continue };
+            // A quarter must not be in two places: the counters would add up. This
+            // also tells at once when the files of the day cannot be used.
+            let is_there = match present(Source::open(&self.path(DETAIL, day))) {
+                Err(ReadError::Damaged(_)) => true,
+                known => known?.is_some_and(|known| known.has(index)),
+            };
+            if is_there {
+                self.join(&mut pieces, day, &[(index, quarter)])?;
+                continue;
+            }
+            // Before the files: one may be written and not the other.
+            pieces.entry(day).or_default().insert(index);
+            let (detail, hourly) = (self.piece(DETAIL, day, index), self.piece(HOURLY, day, index));
+            rebuild(day, &[Source::new(index, quarter)], &detail, &hourly)?;
         }
         Ok(())
     }
@@ -150,31 +204,50 @@ impl Stats {
     /// Writes whole quarters in the files of their days. Writing one again
     /// replaces it. Blocking.
     pub fn write(&self, quarters: &[(i64, Quarter)]) -> Result<()> {
-        let _writer = self.files.lock().unwrap_or_else(|e| e.into_inner());
-        let mut days: BTreeMap<Day, Vec<&(i64, Quarter)>> = BTreeMap::new();
-        for quarter in quarters {
-            days.entry(local_day(quarter.0)).or_default().push(quarter);
+        let mut pieces = self.changing();
+        let mut days: BTreeMap<Day, Vec<(u8, &Quarter)>> = BTreeMap::new();
+        for (start, quarter) in quarters {
+            let day = local_day(*start);
+            let number = quarter_of(day, *start).map(|index| (index, quarter));
+            days.entry(day).or_default().extend(number);
         }
-        for (day, quarters) in days {
-            let detail = self.path(DETAIL, day);
-            let hourly = self.path(HOURLY, day);
-            let mut data = match DayData::load(&detail, day) {
+        days.iter().try_for_each(|(day, quarters)| self.join(&mut pieces, *day, quarters))
+    }
+
+    /// Joins the pieces of the days for which `is_due` says so, from the day and
+    /// the number of its pieces.
+    fn join_pieces(&self, is_due: impl Fn(Day, usize) -> bool) -> Result<()> {
+        let mut pieces = self.changing();
+        let due = pieces.iter().filter(|(day, list)| is_due(**day, list.len()));
+        let due: Vec<Day> = due.map(|(day, _)| *day).collect();
+        due.into_iter().try_for_each(|day| self.join(&mut pieces, day, &[]))
+    }
+
+    /// Writes the files of a day again with its pieces and these quarters, then
+    /// deletes the pieces. Can stop anywhere and start again.
+    fn join(&self, pieces: &mut Pieces, day: Day, quarters: &[(u8, &Quarter)]) -> Result<()> {
+        let (detail, hourly) = (self.path(DETAIL, day), self.path(HOURLY, day));
+        let own = pieces.get(&day).cloned().unwrap_or_default();
+        let mut sources = Vec::new();
+        for path in once(detail.clone()).chain(own.iter().map(|i| self.piece(DETAIL, day, *i))) {
+            match present(Source::open(&path).and_then(Source::checked)) {
                 Err(error @ ReadError::Damaged(_)) => {
-                    // The counters made from it would be replaced by smaller ones.
-                    for path in [&detail, &hourly] {
-                        set_aside(path, day, &error)?;
+                    set_aside(&path, day, &error)?;
+                    if path == detail {
+                        // The counters made from it would be replaced by smaller ones.
+                        set_aside(&hourly, day, &error)?;
                     }
-                    DayData::new(day)
                 }
-                other => other?,
-            };
-            for (start, quarter) in quarters {
-                if let Some(index) = quarter_of(day, *start) {
-                    data.put(index, quarter);
-                }
+                source => sources.extend(source?),
             }
-            data.save(&detail, &hourly)?;
         }
+        sources.extend(quarters.iter().map(|(index, quarter)| Source::new(*index, quarter)));
+        rebuild(day, &sources, &detail, &hourly)?;
+        for index in own {
+            remove(&self.piece(HOURLY, day, index))?;
+            remove(&self.piece(DETAIL, day, index))?;
+        }
+        pieces.remove(&day);
         Ok(())
     }
 
@@ -204,7 +277,7 @@ impl Stats {
             }
             results.push(self.purge_aside(kind.0, recent));
         }
-        let _writer = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let _changing = self.changing();
         // The month in which `recent` falls is not over for the details.
         let mut months: BTreeMap<Day, Vec<Day>> = BTreeMap::new();
         for day in self.days_of(HOURLY)?.into_iter().filter(|d| *d < month_start(recent)) {
@@ -277,19 +350,50 @@ impl Stats {
         readable(path.exists().then(open), start)
     }
 
+    /// Reads the files of a day, its own then its pieces, and adds them up.
+    fn sum<T>(
+        &self,
+        kind: (&str, &str),
+        day: Day,
+        read: impl Fn(&Path) -> ReadResult<T>,
+        add: impl FnMut(T, T) -> T,
+    ) -> Option<T> {
+        let pieces = self.reading();
+        let own = pieces.get(&day).into_iter().flatten().map(|i| self.piece(kind, day, *i));
+        let files = once(self.path(kind, day)).chain(own);
+        files.filter_map(|path| readable(path.exists().then(|| read(&path)), day)).reduce(add)
+    }
+
     /// `None` when nothing was measured on that day.
     pub fn hours(&self, day: Day) -> Option<Hours> {
-        let path = self.path(HOURLY, day);
-        let open = || Hours::open(&path);
-        readable(path.exists().then(open), day)
+        self.sum(HOURLY, day, Hours::open, Hours::join)
     }
 
     /// Recorded steps, and every scheduled time at some stops.
     pub fn stop_times(&self, day: Day, stops: &[String]) -> Option<(u32, Vec<Timed>)> {
-        let path = self.path(DETAIL, day);
-        let read = || read_stops(&path, day, stops);
-        readable(path.exists().then(read), day)
+        let read = |path: &Path| read_stops(path, day, stops);
+        self.sum(DETAIL, day, read, |(steps, mut rows), (more, others)| {
+            rows.extend(others);
+            (steps + more, rows)
+        })
     }
+}
+
+/// The pieces that an earlier run left in a folder.
+fn pieces_in(folder: &Path) -> std::io::Result<Pieces> {
+    let mut found = Pieces::new();
+    for entry in fs::read_dir(folder)? {
+        let name = entry?.file_name();
+        let parts: Vec<&str> = name.to_str().unwrap_or_default().split('.').collect();
+        if let [day, quarter, extension] = parts[..]
+            && extension == DETAIL.1
+            && let Some(day) = parse_iso_date(day)
+            && let Some(index) = quarter.strip_prefix('q').and_then(|n| n.parse().ok())
+        {
+            found.entry(day).or_default().insert(index);
+        }
+    }
+    Ok(found)
 }
 
 /// Extension of a damaged file, before the day it was found.

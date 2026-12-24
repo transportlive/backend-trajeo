@@ -2,11 +2,12 @@
 //! used. Common to all the carriers that publish it.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
+use std::marker::PhantomData;
 
 use serde::Deserialize;
-use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
+use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::carriers::model::{
     Alert, Localized, Observation, PLAUSIBLE_DELAY, Parsed, RawTripUpdate, RawVehicle, TripLink,
@@ -73,12 +74,74 @@ impl<'de> Deserialize<'de> for Timestamp {
     }
 }
 
-#[derive(Deserialize)]
-struct Feed<E> {
-    #[serde(default)]
-    header: Header,
-    #[serde(default = "Vec::new")]
-    entity: Vec<E>,
+/// Hands over the entities of a feed one by one and returns the time of the feed.
+/// Together in their JSON form they would take many times their final size.
+fn read_feed<'a, E: Deserialize<'a>>(
+    json: &'a [u8],
+    keep: impl FnMut(E),
+) -> serde_json::Result<i64> {
+    let mut input = serde_json::Deserializer::from_slice(json);
+    let feed = Feed { keep, left: MAX_ENTITIES, entity: PhantomData };
+    let time = input.deserialize_map(feed)?;
+    input.end()?;
+    Ok(time)
+}
+
+struct Feed<K, E> {
+    keep: K,
+    left: usize,
+    entity: PhantomData<E>,
+}
+
+impl<'de, E: Deserialize<'de>, K: FnMut(E)> Visitor<'de> for Feed<K, E> {
+    type Value = i64;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a GTFS-realtime feed")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> Result<i64, A::Error> {
+        let mut header = Header::default();
+        while let Some(key) = map.next_key::<Cow<str>>()? {
+            match &*key {
+                "header" => header = map.next_value()?,
+                "entity" => map.next_value_seed(Entities(&mut self))?,
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(header.timestamp.0)
+    }
+}
+
+struct Entities<'f, K, E>(&'f mut Feed<K, E>);
+
+impl<'de, E: Deserialize<'de>, K: FnMut(E)> DeserializeSeed<'de> for Entities<'_, K, E> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_seq(self)
+    }
+}
+
+impl<'de, E: Deserialize<'de>, K: FnMut(E)> Visitor<'de> for Entities<'_, K, E> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a list of entities")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<(), A::Error> {
+        while let Some(entity) = list.next_element()? {
+            // The rest is still read: a feed cut in the middle is an error.
+            if let Some(left) = self.0.left.checked_sub(1) {
+                self.0.left = left;
+                (self.0.keep)(entity);
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -131,45 +194,40 @@ fn plausible(lat: f64, lon: f64) -> bool {
 }
 
 pub fn vehicles(json: &[u8], naming: &Naming) -> serde_json::Result<Parsed<RawVehicle>> {
-    let feed: Feed<VehicleEntity> = serde_json::from_slice(json)?;
-    let feed_time = feed.header.timestamp.0;
-    let items = feed
-        .entity
-        .into_iter()
-        .take(MAX_ENTITIES)
-        .filter_map(|e| {
-            let vehicle = e.vehicle?;
-            let position = vehicle.position?;
-            let day = parse_gtfs_date(&vehicle.trip.start_date)?;
-            if vehicle.trip.trip_id.is_empty() || !plausible(position.latitude, position.longitude)
-            {
-                return None;
-            }
-            // The vehicle id is dropped here, on purpose: it must not go further.
-            Some(RawVehicle {
-                link: TripLink::Published,
-                trip_id: naming.trip(&vehicle.trip.trip_id),
-                route_id: naming.id(&vehicle.trip.route_id),
-                day,
-                point: Point5::from_degrees(position.latitude, position.longitude),
-                bearing: position
-                    .bearing
-                    .filter(|b| b.is_finite())
-                    .map(|b| b.rem_euclid(360.0) as u16),
-                // Already km/h, unlike what the specification says.
-                speed_kmh: position
-                    .speed
-                    .filter(|s| (0.0..=150.0).contains(s))
-                    .map(|s| s.round() as u8),
-                sequence: vehicle.current_stop_sequence,
-                stopped: vehicle.current_status == Some(1),
-                time: match vehicle.timestamp.0 {
-                    0 => feed_time,
-                    time => time.min(feed_time + 60),
-                },
-            })
+    let convert = |e: VehicleEntity| {
+        let vehicle = e.vehicle?;
+        let position = vehicle.position?;
+        let day = parse_gtfs_date(&vehicle.trip.start_date)?;
+        if vehicle.trip.trip_id.is_empty() || !plausible(position.latitude, position.longitude) {
+            return None;
+        }
+        // The vehicle id is dropped here, on purpose: it must not go further.
+        Some(RawVehicle {
+            link: TripLink::Published,
+            trip_id: naming.trip(&vehicle.trip.trip_id),
+            route_id: naming.id(&vehicle.trip.route_id),
+            day,
+            point: Point5::from_degrees(position.latitude, position.longitude),
+            bearing: position.bearing.filter(|b| b.is_finite()).map(|b| b.rem_euclid(360.0) as u16),
+            // Already km/h, unlike what the specification says.
+            speed_kmh: position
+                .speed
+                .filter(|s| (0.0..=150.0).contains(s))
+                .map(|s| s.round() as u8),
+            sequence: vehicle.current_stop_sequence,
+            stopped: vehicle.current_status == Some(1),
+            time: vehicle.timestamp.0,
         })
-        .collect();
+    };
+    let mut items = Vec::new();
+    let feed_time = read_feed(json, |entity| items.extend(convert(entity)))?;
+    // The header may come last.
+    for vehicle in &mut items {
+        vehicle.time = match vehicle.time {
+            0 => feed_time,
+            time => time.min(feed_time + 60),
+        };
+    }
     Ok(Parsed { feed_time, items })
 }
 
@@ -219,49 +277,45 @@ pub fn trip_updates(
     naming: &Naming,
     platforms: bool,
 ) -> serde_json::Result<Parsed<RawTripUpdate>> {
-    let feed: Feed<TripEntity> = serde_json::from_slice(json)?;
-    let items = feed
-        .entity
-        .into_iter()
-        .take(MAX_ENTITIES)
-        .filter_map(|e| {
-            let update = e.trip_update?;
-            // `startTime` is wrong for most cancelled trips: it is not read.
-            let day = parse_gtfs_date(&update.trip.start_date)?;
-            if update.trip.trip_id.is_empty() {
-                return None;
+    let convert = |e: TripEntity| {
+        let update = e.trip_update?;
+        // `startTime` is wrong for most cancelled trips: it is not read.
+        let day = parse_gtfs_date(&update.trip.start_date)?;
+        if update.trip.trip_id.is_empty() {
+            return None;
+        }
+        let mut raw = RawTripUpdate {
+            trip_id: naming.trip(&update.trip.trip_id),
+            day,
+            cancelled: update.trip.schedule_relationship == TRIP_CANCELLED,
+            observations: Vec::new(),
+            skipped: Vec::new(),
+            stops: Vec::new(),
+        };
+        for stop in update.stop_time_update {
+            let Some(sequence) = stop.stop_sequence else { continue };
+            if platforms && !stop.stop_id.is_empty() {
+                raw.stops.push((sequence, naming.id(&stop.stop_id)));
             }
-            let mut raw = RawTripUpdate {
-                trip_id: naming.trip(&update.trip.trip_id),
-                day,
-                cancelled: update.trip.schedule_relationship == TRIP_CANCELLED,
-                observations: Vec::new(),
-                skipped: Vec::new(),
-                stops: Vec::new(),
-            };
-            for stop in update.stop_time_update {
-                let Some(sequence) = stop.stop_sequence else { continue };
-                if platforms && !stop.stop_id.is_empty() {
-                    raw.stops.push((sequence, naming.id(&stop.stop_id)));
-                }
-                match stop.schedule_relationship {
-                    STOP_SKIPPED => raw.skipped.push(sequence),
-                    STOP_SCHEDULED => {
-                        let event = stop.departure.or(stop.arrival);
-                        if let Some(EventJson { time, delay: Some(delay) }) = event
-                            && PLAUSIBLE_DELAY.contains(&delay)
-                        {
-                            raw.observations.push(Observation { sequence, delay, time: time.0 });
-                        }
+            match stop.schedule_relationship {
+                STOP_SKIPPED => raw.skipped.push(sequence),
+                STOP_SCHEDULED => {
+                    let event = stop.departure.or(stop.arrival);
+                    if let Some(EventJson { time, delay: Some(delay) }) = event
+                        && PLAUSIBLE_DELAY.contains(&delay)
+                    {
+                        raw.observations.push(Observation { sequence, delay, time: time.0 });
                     }
-                    _ => {}
                 }
+                _ => {}
             }
-            raw.observations.shrink_to_fit();
-            Some(raw)
-        })
-        .collect();
-    Ok(Parsed { feed_time: feed.header.timestamp.0, items })
+        }
+        raw.observations.shrink_to_fit();
+        Some(raw)
+    };
+    let mut items = Vec::new();
+    let feed_time = read_feed(json, |entity| items.extend(convert(entity)))?;
+    Ok(Parsed { feed_time, items })
 }
 
 #[derive(Deserialize)]
@@ -322,9 +376,19 @@ struct TranslationJson {
     text: String,
 }
 
-impl From<TextJson> for Localized {
-    fn from(text: TextJson) -> Self {
-        Self(text.translation.into_iter().map(|t| (t.language, t.text)).collect())
+/// One copy of each text of a feed: the alerts of an operator repeat most of them.
+#[derive(Default)]
+struct Texts(HashSet<Localized>);
+
+impl Texts {
+    fn shared(&mut self, text: TextJson) -> Localized {
+        let text = text.translation.into_iter().map(|t| (t.language, t.text));
+        let text = Localized(text.collect());
+        if let Some(known) = self.0.get(&text) {
+            return known.clone();
+        }
+        self.0.insert(text.clone());
+        text
     }
 }
 
@@ -332,43 +396,40 @@ impl From<TextJson> for Localized {
 const FAR_FUTURE: i64 = 4_102_444_800;
 
 pub fn alerts(json: &[u8], naming: &Naming) -> serde_json::Result<Parsed<Alert>> {
-    let feed: Feed<AlertEntity> = serde_json::from_slice(json)?;
-    let items = feed
-        .entity
-        .into_iter()
-        .take(MAX_ENTITIES)
-        .filter_map(|e| {
-            let alert = e.alert?;
-            let (mut routes, mut stops, mut trips) =
-                (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
-            for entity in &alert.informed_entity {
-                let trip = &entity.trip.trip_id;
-                for (set, id) in [(&mut routes, &entity.route_id), (&mut stops, &entity.stop_id)] {
-                    if !id.is_empty() {
-                        set.insert(naming.id(id));
-                    }
-                }
-                if !trip.is_empty() {
-                    trips.insert(naming.trip(trip));
+    let mut texts = Texts::default();
+    let convert = |e: AlertEntity| {
+        let alert = e.alert?;
+        let (mut routes, mut stops, mut trips) =
+            (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        for entity in &alert.informed_entity {
+            let trip = &entity.trip.trip_id;
+            for (set, id) in [(&mut routes, &entity.route_id), (&mut stops, &entity.stop_id)] {
+                if !id.is_empty() {
+                    set.insert(naming.id(id));
                 }
             }
-            let open = |t: Timestamp| (t.0 > 0 && t.0 < FAR_FUTURE).then_some(t.0);
-            Some(Alert {
-                id: naming.id(&e.id),
-                carrier: naming.carrier,
-                periods: alert.active_period.iter().map(|p| (open(p.start), open(p.end))).collect(),
-                cause: alert.cause.unwrap_or(1),
-                effect: alert.effect.unwrap_or(8),
-                url: alert.url.into(),
-                header: alert.header_text.into(),
-                description: alert.description_text.into(),
-                routes: routes.into_iter().collect(),
-                stops: stops.into_iter().collect(),
-                trips: trips.into_iter().collect(),
-            })
+            if !trip.is_empty() {
+                trips.insert(naming.trip(trip));
+            }
+        }
+        let open = |t: Timestamp| (t.0 > 0 && t.0 < FAR_FUTURE).then_some(t.0);
+        Some(Alert {
+            id: naming.id(&e.id),
+            carrier: naming.carrier,
+            periods: alert.active_period.iter().map(|p| (open(p.start), open(p.end))).collect(),
+            cause: alert.cause.unwrap_or(1),
+            effect: alert.effect.unwrap_or(8),
+            url: texts.shared(alert.url),
+            header: texts.shared(alert.header_text),
+            description: texts.shared(alert.description_text),
+            routes: routes.into_iter().collect(),
+            stops: stops.into_iter().collect(),
+            trips: trips.into_iter().collect(),
         })
-        .collect();
-    Ok(Parsed { feed_time: feed.header.timestamp.0, items })
+    };
+    let (mut items, mut convert) = (Vec::new(), convert);
+    let feed_time = read_feed(json, |entity| items.extend(convert(entity)))?;
+    Ok(Parsed { feed_time, items })
 }
 
 #[cfg(test)]

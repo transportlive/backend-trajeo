@@ -1,5 +1,7 @@
 //! The common form of what the operators publish in real time.
 
+use std::sync::Arc;
+
 use crate::core::geo::Point5;
 use crate::core::time::Day;
 use crate::timetable::Timetable;
@@ -174,8 +176,9 @@ pub struct RawTripUpdate {
 /// Delays outside this range come from a wrong trip match upstream.
 pub const PLAUSIBLE_DELAY: std::ops::RangeInclusive<i32> = -1_800..=10_800;
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Localized(pub Vec<(String, String)>);
+/// A text with its languages. Copies share it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Localized(pub Arc<[(String, String)]>);
 
 impl Localized {
     /// Text in the wanted language, else French, else the first one.

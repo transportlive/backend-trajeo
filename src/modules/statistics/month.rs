@@ -11,10 +11,10 @@ use std::path::Path;
 
 use super::cell::Cell;
 use super::day::{
-    HOURLY, Hours, MONTH, ROUTE_GROUPS, RouteCells, STOP_GROUPS, THIN, write_cells, write_route,
-    write_text,
+    HOURLY, Hours, MONTH, ROUTE_GROUPS, RouteCells, STOP_GROUPS, THIN, add_route, write_cells,
+    write_route, write_text,
 };
-use super::file::write;
+use super::file::Packed;
 use super::model::Crowding;
 use super::report::is_enough;
 use crate::core::files::ReadResult;
@@ -33,12 +33,7 @@ fn write_first(steps: &[u32; 24], network: &BTreeMap<u8, Cell>) -> Vec<u8> {
 
 fn add_routes(sums: &mut BTreeMap<String, RouteCells>, rows: Vec<(String, RouteCells)>) {
     for (route, cells) in rows {
-        let sum = sums.entry(route).or_default();
-        for (hour, (cell, reports)) in cells {
-            let into = sum.entry(hour).or_default();
-            into.0.merge(&cell);
-            into.1.iter_mut().zip(reports).for_each(|(a, b)| *a += b);
-        }
+        add_route(sums.entry(route).or_default(), cells);
     }
 }
 
@@ -67,7 +62,7 @@ pub fn merge(days: &[Hours], output: &Path) -> ReadResult<()> {
         }
     }
     network.retain(|_, cell| is_kept(cell));
-    let mut groups = vec![write_first(&steps, &network)];
+    let mut packed = Packed::default();
     for group in 0..STOP_GROUPS {
         let mut sums: BTreeMap<(String, String), BTreeMap<u8, Cell>> = BTreeMap::new();
         for day in days {
@@ -87,7 +82,7 @@ pub fn merge(days: &[Hours], output: &Path) -> ReadResult<()> {
                 write_cells(&mut out, &cells);
             }
         }
-        groups.push(out);
+        packed.push(&out)?;
     }
     for group in 0..ROUTE_GROUPS {
         let mut sums = BTreeMap::new();
@@ -101,9 +96,9 @@ pub fn merge(days: &[Hours], output: &Path) -> ReadResult<()> {
                 write_route(&mut out, &route, &cells);
             }
         }
-        groups.push(out);
+        packed.push(&out)?;
     }
-    Ok(write(output, MONTH, &groups)?)
+    Ok(packed.write(output, MONTH, &write_first(&steps, &network))?)
 }
 
 /// Leaves of a day the total of each line and of the network, under the hour 0.
@@ -112,8 +107,8 @@ pub fn thin(day: &Hours, output: &Path) -> ReadResult<()> {
     let mut network = Cell::default();
     day.network.values().for_each(|cell| network.merge(cell));
     let network = if is_kept(&network) { [(0, network)].into() } else { BTreeMap::new() };
-    let mut groups = vec![write_first(&day.steps, &network)];
-    groups.resize(1 + STOP_GROUPS, Vec::new());
+    let mut packed = Packed::default();
+    (0..STOP_GROUPS).try_for_each(|_| packed.push(&[]))?;
     for group in 0..ROUTE_GROUPS {
         let mut out = Vec::new();
         for (route, cells) in day.route_group(group)? {
@@ -124,7 +119,7 @@ pub fn thin(day: &Hours, output: &Path) -> ReadResult<()> {
                 write_route(&mut out, &route, &[(0, (total, Crowding::default()))].into());
             }
         }
-        groups.push(out);
+        packed.push(&out)?;
     }
-    Ok(write(output, THIN, &groups)?)
+    Ok(packed.write(output, THIN, &write_first(&day.steps, &network))?)
 }

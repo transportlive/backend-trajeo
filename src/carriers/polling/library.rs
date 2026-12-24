@@ -139,6 +139,8 @@ pub async fn prepare(config: &Config, carriers: &Registry) -> Result<Timetable> 
     let parts = library.parts(carriers);
     let network = library.network();
     is_new |= parts.iter().any(|part| modified(part) > modified(&network));
+    // Earlier versions compressed it: it would then stay in memory.
+    is_new |= !snapshot::is_in_place(&network);
     if !is_new && let Ok(known) = load(network).await {
         // The list of carriers may have changed since.
         let ids = carriers.iter().map(|c| c.profile().id);

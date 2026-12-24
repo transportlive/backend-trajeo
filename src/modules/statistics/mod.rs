@@ -10,6 +10,7 @@ pub mod dto;
 mod file;
 pub mod model;
 mod month;
+mod rebuild;
 pub mod report;
 pub mod response;
 pub mod service;

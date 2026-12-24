@@ -177,5 +177,6 @@ CREATE TABLE punctuality (
   passages INTEGER NOT NULL,
   delay_sum INTEGER NOT NULL,
   on_time INTEGER NOT NULL,
-  PRIMARY KEY (month, route_id, stop_id, hour)
+  -- The hour first: what is counted together is written together.
+  PRIMARY KEY (month, hour, route_id, stop_id)
 ) STRICT, WITHOUT ROWID;

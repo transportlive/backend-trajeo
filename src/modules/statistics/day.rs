@@ -1,4 +1,5 @@
-//! What was measured on one day, and its two files.
+//! What was measured on one day, and how it is read in its two files; `rebuild`
+//! writes them.
 //!
 //! The *detail* keeps each scheduled time at a stop with its delay, for as long
 //! as the recorded positions. The *hourly* file only holds counters; after a
@@ -8,15 +9,15 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use super::cell::{Cell, delay_step};
-use super::file::{Groups, group_of, write};
+use super::cell::Cell;
+use super::file::{Groups, group_of};
 use super::model::{Crowding, Measure, Quarter, is_on_time};
 use crate::carriers::qualified;
 use crate::core::files::{ReadError, ReadResult, present};
 use crate::core::geo::{read_signed, read_varint, write_signed, write_varint};
 use crate::core::time::{Day, local_hour, local_time_on};
 
-const DETAIL: [u8; 4] = *b"BSD1";
+pub const DETAIL: [u8; 4] = *b"BSD1";
 pub const HOURLY: [u8; 4] = *b"BSH1";
 /// What `month` leaves of a day, and what it makes of a month.
 pub const THIN: [u8; 4] = *b"BSH2";
@@ -28,26 +29,26 @@ const DAMAGED: ReadError = ReadError::Damaged("unreadable statistics");
 pub const BLOCK_SECONDS: i64 = crate::modules::history::model::BLOCK_SECONDS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Row {
-    stop: u32,
-    route: u32,
-    minute: u16,
+pub(super) struct Row {
+    pub stop: u32,
+    pub route: u32,
+    pub minute: u16,
     /// Quarter in which it was measured, from local midnight.
-    quarter: u8,
-    main: bool,
-    cancelled: bool,
-    on_time: bool,
-    delay: i16,
+    pub quarter: u8,
+    pub main: bool,
+    pub cancelled: bool,
+    pub on_time: bool,
+    pub delay: i16,
 }
 
 #[derive(Debug, Default)]
-struct Names {
+pub(super) struct Names {
     list: Vec<String>,
     index: HashMap<String, u32>,
 }
 
 impl Names {
-    fn add(&mut self, name: &str) -> u32 {
+    pub fn add(&mut self, name: &str) -> u32 {
         if let Some(index) = self.index.get(name) {
             return *index;
         }
@@ -56,20 +57,173 @@ impl Names {
         self.list.len() as u32 - 1
     }
 
-    fn get(&self, index: u32) -> &str {
+    pub fn get(&self, index: u32) -> &str {
         &self.list[index as usize]
+    }
+
+    /// The place of each name in the alphabetic order.
+    pub fn places(&self) -> Vec<u32> {
+        let mut order: Vec<u32> = (0..self.list.len() as u32).collect();
+        order.sort_unstable_by_key(|i| self.get(*i));
+        let mut places = vec![0; order.len()];
+        order.iter().zip(0u32..).for_each(|(i, at)| places[*i as usize] = at);
+        places
     }
 }
 
-/// A whole day in memory: a few megabytes, only while it is written.
+/// The measures of a group of stops.
 #[derive(Debug, Default)]
-pub struct DayData {
-    day: Day,
-    stops: Names,
-    routes: Names,
-    rows: Vec<Row>,
-    steps: BTreeMap<u8, u32>,
-    crowding: BTreeMap<(u8, String), Crowding>,
+pub(super) struct Rows {
+    pub stops: Names,
+    pub routes: Names,
+    pub list: Vec<Row>,
+}
+
+impl Rows {
+    /// By name, so that the same day always gives the same bytes.
+    pub fn sort(&mut self) {
+        let (stops, routes) = (self.stops.places(), self.routes.places());
+        self.list.sort_unstable_by_key(|r| {
+            let place = (stops[r.stop as usize], routes[r.route as usize]);
+            (place, r.minute, Row { stop: 0, route: 0, ..*r })
+        });
+    }
+
+    /// Those of the same stop and route together. Once sorted.
+    pub fn chunks(&self) -> impl Iterator<Item = (&str, &str, &[Row])> {
+        let chunks = self.list.chunk_by(|a, b| (a.stop, a.route) == (b.stop, b.route));
+        chunks.map(|rows| (self.stops.get(rows[0].stop), self.routes.get(rows[0].route), rows))
+    }
+
+    /// Adds what a group of a detail file says, but for the refused quarters.
+    pub fn read(&mut self, mut input: &[u8], is_kept: impl Fn(u8) -> bool) -> ReadResult<()> {
+        let mut read = || {
+            while !input.is_empty() {
+                let (stop, route) = (read_id(&mut input)?, read_id(&mut input)?);
+                let (stop, route) = (self.stops.add(&stop), self.routes.add(&route));
+                let mut minute = 0u16;
+                for _ in 0..read_varint(&mut input)? {
+                    minute = minute.checked_add(u16::try_from(read_varint(&mut input)?).ok()?)?;
+                    let packed = read_signed(&mut input)?;
+                    let quarter = u8::try_from(i64::from(minute / 15) + (packed >> 3)).ok()?;
+                    let cancelled = packed & 2 != 0;
+                    let delay = if cancelled { 0 } else { read_signed(&mut input)? };
+                    let row = Row {
+                        stop,
+                        route,
+                        minute,
+                        quarter,
+                        main: packed & 1 != 0,
+                        cancelled,
+                        on_time: packed & 4 != 0,
+                        delay: i16::try_from(delay).ok()?,
+                    };
+                    self.list.extend(is_kept(quarter).then_some(row));
+                }
+            }
+            Some(())
+        };
+        read().ok_or(DAMAGED)
+    }
+
+    /// The opposite.
+    pub fn write(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (stop, route, rows) in self.chunks() {
+            write_text(&mut out, stop);
+            write_text(&mut out, route);
+            write_varint(&mut out, rows.len() as u64);
+            let mut minute = 0;
+            for r in rows {
+                write_varint(&mut out, u64::from(r.minute - minute));
+                minute = r.minute;
+                let bits = u8::from(r.main) | u8::from(r.cancelled) << 1 | u8::from(r.on_time) << 2;
+                let away = i64::from(r.quarter) - i64::from(r.minute / 15);
+                write_signed(&mut out, away << 3 | i64::from(bits));
+                if !r.cancelled {
+                    write_signed(&mut out, i64::from(r.delay));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// First group of a detail file: what is not about a stop.
+#[derive(Debug, Default)]
+pub(super) struct Watched {
+    /// Recorded steps of each quarter.
+    pub steps: BTreeMap<u8, u32>,
+    pub crowding: BTreeMap<(u8, String), Crowding>,
+}
+
+impl Watched {
+    pub fn read(mut input: &[u8]) -> ReadResult<Self> {
+        let mut found = Self::default();
+        let mut read = || {
+            for _ in 0..read_varint(&mut input)? {
+                let quarter = u8::try_from(read_varint(&mut input)?).ok()?;
+                found.steps.insert(quarter, read_u32(&mut input)?);
+            }
+            for _ in 0..read_varint(&mut input)? {
+                let quarter = u8::try_from(read_varint(&mut input)?).ok()?;
+                let route = read_id(&mut input)?;
+                found.crowding.insert((quarter, route), read_crowding(&mut input)?);
+            }
+            Some(())
+        };
+        read().ok_or(DAMAGED)?;
+        Ok(found)
+    }
+
+    pub fn write(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        write_varint(&mut out, self.steps.len() as u64);
+        for (quarter, steps) in &self.steps {
+            write_varint(&mut out, u64::from(*quarter));
+            write_varint(&mut out, u64::from(*steps));
+        }
+        write_varint(&mut out, self.crowding.len() as u64);
+        for ((quarter, route), reports) in &self.crowding {
+            write_varint(&mut out, u64::from(*quarter));
+            write_text(&mut out, route);
+            write_crowding(&mut out, reports);
+        }
+        out
+    }
+}
+
+/// A detail file, open.
+pub(super) fn open_detail(path: &Path) -> ReadResult<(Groups, Watched)> {
+    let file = Groups::open(path, &[DETAIL])?;
+    let watched = Watched::read(&file.first)?;
+    Ok((file, watched))
+}
+
+/// What is known about a quarter. Delays come back rounded, but on the same side
+/// of the limits of "on time". An absent file knows nothing.
+pub fn read_quarter(path: &Path, quarter: u8) -> ReadResult<Quarter> {
+    let Some((file, watched)) = present(open_detail(path))? else { return Ok(<_>::default()) };
+    let Some(steps) = watched.steps.get(&quarter).copied() else { return Ok(<_>::default()) };
+    let crowding = watched.crowding.into_iter().filter(|((q, _), _)| *q == quarter);
+    let crowding = crowding.map(|((_, route), reports)| (route, reports)).collect();
+    let mut measures = Vec::new();
+    for group in 1..=STOP_GROUPS {
+        let mut rows = Rows::default();
+        rows.read(&file.read(group)?, |q| q == quarter)?;
+        measures.extend(rows.list.iter().map(|r| {
+            let rounded = i32::from(r.delay) * super::cell::DELAY_STEP;
+            let nudge = [0, 1, -1].into_iter().find(|n| is_on_time(rounded + n) == r.on_time);
+            Measure {
+                stop: rows.stops.get(r.stop).to_owned(),
+                route: rows.routes.get(r.route).to_owned(),
+                minute: r.minute,
+                delay: (!r.cancelled).then_some(rounded + nudge.unwrap_or(0)),
+                main: r.main,
+            }
+        }));
+    }
+    Ok(Quarter { steps, measures, crowding })
 }
 
 /// Number of a quarter in its local day. A day has 92 to 100 of them.
@@ -78,7 +232,7 @@ pub fn quarter_of(day: Day, start: i64) -> Option<u8> {
     u8::try_from(index).ok().filter(|i| *i < 100)
 }
 
-fn hour_of(day: Day, quarter: u8) -> u8 {
+pub fn hour_of(day: Day, quarter: u8) -> u8 {
     local_hour(local_time_on(day, 0) + i64::from(quarter) * BLOCK_SECONDS)
 }
 
@@ -103,192 +257,12 @@ fn read_u32(input: &mut &[u8]) -> Option<u32> {
     u32::try_from(read_varint(input)?).ok()
 }
 
-fn write_crowding(out: &mut Vec<u8>, reports: &Crowding) {
+pub fn write_crowding(out: &mut Vec<u8>, reports: &Crowding) {
     reports.iter().for_each(|n| write_varint(out, u64::from(*n)));
 }
 
 fn read_crowding(input: &mut &[u8]) -> Option<Crowding> {
     Some([read_u32(input)?, read_u32(input)?, read_u32(input)?])
-}
-
-impl DayData {
-    pub fn new(day: Day) -> Self {
-        Self { day, ..Default::default() }
-    }
-
-    /// Reads the detail file; an absent one is an empty day.
-    pub fn load(path: &Path, day: Day) -> ReadResult<Self> {
-        let mut data = Self::new(day);
-        let Some(groups) = present(Groups::open(path, &[DETAIL]))? else { return Ok(data) };
-        data.read_first(&mut &groups.first[..]).ok_or(DAMAGED)?;
-        for index in 1..=STOP_GROUPS {
-            let bytes = groups.read(index)?;
-            for (stop, route, row) in read_rows(&mut &bytes[..]).ok_or(DAMAGED)? {
-                let (stop, route) = (data.stops.add(&stop), data.routes.add(&route));
-                data.rows.push(Row { stop, route, ..row });
-            }
-        }
-        Ok(data)
-    }
-
-    fn read_first(&mut self, input: &mut &[u8]) -> Option<()> {
-        for _ in 0..read_varint(input)? {
-            let quarter = u8::try_from(read_varint(input)?).ok()?;
-            self.steps.insert(quarter, read_u32(input)?);
-        }
-        for _ in 0..read_varint(input)? {
-            let quarter = u8::try_from(read_varint(input)?).ok()?;
-            let route = read_id(input)?;
-            self.crowding.insert((quarter, route), read_crowding(input)?);
-        }
-        Some(())
-    }
-
-    /// Replaces everything that is known about a quarter: writing the same one
-    /// again changes nothing.
-    pub fn put(&mut self, quarter: u8, data: &Quarter) {
-        self.rows.retain(|r| r.quarter != quarter);
-        self.crowding.retain(|(q, _), _| *q != quarter);
-        self.steps.insert(quarter, data.steps);
-        for measure in &data.measures {
-            let row = Row {
-                stop: self.stops.add(&measure.stop),
-                route: self.routes.add(&measure.route),
-                minute: measure.minute,
-                quarter,
-                main: measure.main,
-                cancelled: measure.delay.is_none(),
-                on_time: measure.delay.is_some_and(is_on_time),
-                delay: measure.delay.map_or(0, delay_step),
-            };
-            self.rows.push(row);
-        }
-        for (route, reports) in &data.crowding {
-            self.crowding.insert((quarter, route.clone()), *reports);
-        }
-    }
-
-    /// What is known about a quarter. Delays come back rounded, but on the same
-    /// side of the limits of "on time".
-    pub fn quarter(&self, quarter: u8) -> Quarter {
-        let measure = |r: &Row| {
-            let rounded = i32::from(r.delay) * super::cell::DELAY_STEP;
-            let nudge = [0, 1, -1].into_iter().find(|n| is_on_time(rounded + n) == r.on_time);
-            Measure {
-                stop: self.stops.get(r.stop).to_owned(),
-                route: self.routes.get(r.route).to_owned(),
-                minute: r.minute,
-                delay: (!r.cancelled).then_some(rounded + nudge.unwrap_or(0)),
-                main: r.main,
-            }
-        };
-        let crowding = self.crowding.iter().filter(|((q, _), _)| *q == quarter);
-        Quarter {
-            steps: self.steps.get(&quarter).copied().unwrap_or(0),
-            measures: self.rows.iter().filter(|r| r.quarter == quarter).map(measure).collect(),
-            crowding: crowding.map(|((_, route), reports)| (route.clone(), *reports)).collect(),
-        }
-    }
-
-    pub fn save(&mut self, detail: &Path, hourly: &Path) -> std::io::Result<()> {
-        // By name, so that the same day always gives the same bytes.
-        let order = |names: &Names| {
-            let mut order: Vec<u32> = (0..names.list.len() as u32).collect();
-            order.sort_unstable_by_key(|i| names.get(*i));
-            let mut place = vec![0; order.len()];
-            order.iter().zip(0u32..).for_each(|(i, at)| place[*i as usize] = at);
-            place
-        };
-        let (stops, routes) = (order(&self.stops), order(&self.routes));
-        self.rows.sort_unstable_by_key(|r| {
-            let place = (stops[r.stop as usize], routes[r.route as usize]);
-            (place, r.minute, Row { stop: 0, route: 0, ..*r })
-        });
-        write(detail, DETAIL, &self.detail())?;
-        write(hourly, HOURLY, &self.hourly())
-    }
-
-    fn detail(&self) -> Vec<Vec<u8>> {
-        let mut groups = vec![Vec::new(); 1 + STOP_GROUPS];
-        let first = &mut groups[0];
-        write_varint(first, self.steps.len() as u64);
-        for (quarter, steps) in &self.steps {
-            write_varint(first, u64::from(*quarter));
-            write_varint(first, u64::from(*steps));
-        }
-        write_varint(first, self.crowding.len() as u64);
-        for ((quarter, route), reports) in &self.crowding {
-            write_varint(first, u64::from(*quarter));
-            write_text(first, route);
-            write_crowding(first, reports);
-        }
-        for rows in self.rows.chunk_by(|a, b| (a.stop, a.route) == (b.stop, b.route)) {
-            let stop = self.stops.get(rows[0].stop);
-            let out = &mut groups[1 + group_of(stop, STOP_GROUPS)];
-            write_text(out, stop);
-            write_text(out, self.routes.get(rows[0].route));
-            write_varint(out, rows.len() as u64);
-            let mut minute = 0;
-            for r in rows {
-                write_varint(out, u64::from(r.minute - minute));
-                minute = r.minute;
-                let bits = u8::from(r.main) | u8::from(r.cancelled) << 1 | u8::from(r.on_time) << 2;
-                let away = i64::from(r.quarter) - i64::from(r.minute / 15);
-                write_signed(out, away << 3 | i64::from(bits));
-                if !r.cancelled {
-                    write_signed(out, i64::from(r.delay));
-                }
-            }
-        }
-        groups
-    }
-
-    fn hourly(&self) -> Vec<Vec<u8>> {
-        let hours: Vec<u8> = (0..100).map(|q| hour_of(self.day, q)).collect();
-        let hour = |quarter: u8| hours[usize::from(quarter).min(99)];
-        let mut steps = [0u32; 24];
-        for (quarter, mask) in &self.steps {
-            steps[usize::from(hour(*quarter))] += mask.count_ones();
-        }
-        let mut groups = vec![Vec::new(); 1 + STOP_GROUPS + ROUTE_GROUPS];
-        steps.iter().for_each(|n| write_varint(&mut groups[0], u64::from(*n)));
-
-        let add = |cell: &mut Cell, r: &Row| {
-            if r.cancelled {
-                cell.cancelled += 1;
-            } else {
-                cell.add(r.delay, r.on_time);
-            }
-        };
-        let mut routes: BTreeMap<&str, BTreeMap<u8, (Cell, Crowding)>> = BTreeMap::new();
-        let mut network: BTreeMap<u8, Cell> = BTreeMap::new();
-        for rows in self.rows.chunk_by(|a, b| (a.stop, a.route) == (b.stop, b.route)) {
-            let mut cells: BTreeMap<u8, Cell> = BTreeMap::new();
-            for r in rows {
-                add(cells.entry(hour(r.quarter)).or_default(), r);
-                if r.main {
-                    let route = routes.entry(self.routes.get(r.route)).or_default();
-                    add(&mut route.entry(hour(r.quarter)).or_default().0, r);
-                    add(network.entry(hour(r.quarter)).or_default(), r);
-                }
-            }
-            let stop = self.stops.get(rows[0].stop);
-            let out = &mut groups[1 + group_of(stop, STOP_GROUPS)];
-            write_text(out, stop);
-            write_text(out, self.routes.get(rows[0].route));
-            write_cells(out, &cells);
-        }
-        for ((quarter, route), reports) in &self.crowding {
-            let cell = routes.entry(route).or_default().entry(hour(*quarter)).or_default();
-            cell.1.iter_mut().zip(reports).for_each(|(sum, n)| *sum += n);
-        }
-        write_cells(&mut groups[0], &network);
-        for (route, cells) in routes {
-            let out = &mut groups[1 + STOP_GROUPS + group_of(route, ROUTE_GROUPS)];
-            write_route(out, route, &cells);
-        }
-        groups
-    }
 }
 
 pub fn write_route(out: &mut Vec<u8>, route: &str, cells: &RouteCells) {
@@ -319,36 +293,18 @@ fn read_cells(input: &mut &[u8]) -> Option<BTreeMap<u8, Cell>> {
     (0..read_varint(input)?).map(|_| Some((read_hour(input)?, Cell::read(input)?))).collect()
 }
 
-fn read_rows(input: &mut &[u8]) -> Option<Vec<(String, String, Row)>> {
-    let mut rows = Vec::new();
-    while !input.is_empty() {
-        let (stop, route) = (read_id(input)?, read_id(input)?);
-        let mut minute = 0u16;
-        for _ in 0..read_varint(input)? {
-            minute = minute.checked_add(u16::try_from(read_varint(input)?).ok()?)?;
-            let packed = read_signed(input)?;
-            let quarter = u8::try_from(i64::from(minute / 15) + (packed >> 3)).ok()?;
-            let cancelled = packed & 2 != 0;
-            let row = Row {
-                stop: 0,
-                route: 0,
-                minute,
-                quarter,
-                main: packed & 1 != 0,
-                cancelled,
-                on_time: packed & 4 != 0,
-                delay: if cancelled { 0 } else { i16::try_from(read_signed(input)?).ok()? },
-            };
-            rows.push((stop.clone(), route.clone(), row));
-        }
-    }
-    Some(rows)
-}
-
 /// Stop, route, and their counters by hour.
 type StopCells = (String, String, BTreeMap<u8, Cell>);
 /// Counters of a route by hour.
 pub type RouteCells = BTreeMap<u8, (Cell, Crowding)>;
+
+pub(super) fn add_route(sum: &mut RouteCells, cells: RouteCells) {
+    for (hour, (cell, reports)) in cells {
+        let into = sum.entry(hour).or_default();
+        into.0.merge(&cell);
+        into.1.iter_mut().zip(reports).for_each(|(a, b)| *a += b);
+    }
+}
 
 fn read_route(input: &mut &[u8]) -> Option<(String, RouteCells)> {
     let name = read_id(input)?;
@@ -371,17 +327,19 @@ pub struct Timed {
     pub delay: Option<i32>,
 }
 
-/// Details of some stops on one day.
+/// Details of some stops on one day, and the number of recorded steps.
 pub fn read_stops(path: &Path, day: Day, stops: &[String]) -> ReadResult<(u32, Vec<Timed>)> {
-    let file = Groups::open(path, &[DETAIL])?;
-    let mut data = DayData::new(day);
-    data.read_first(&mut &file.first[..]).ok_or(DAMAGED)?;
-    let steps = data.steps.values().map(|mask| mask.count_ones()).sum();
+    let (file, watched) = open_detail(path)?;
+    let steps = watched.steps.values().map(|mask| mask.count_ones()).sum();
     let mut found = Vec::new();
     for group in groups_of(stops, STOP_GROUPS) {
-        let bytes = file.read(1 + group)?;
-        let rows = read_rows(&mut &bytes[..]).ok_or(DAMAGED)?;
-        for (stop, route, row) in rows.into_iter().filter(|(stop, ..)| stops.contains(stop)) {
+        let mut rows = Rows::default();
+        rows.read(&file.read(1 + group)?, |_| true)?;
+        for row in &rows.list {
+            let (stop, route) = (rows.stops.get(row.stop), rows.routes.get(row.route));
+            if !stops.iter().any(|s| s == stop) {
+                continue;
+            }
             let delay = (!row.cancelled).then_some(i32::from(row.delay) * super::cell::DELAY_STEP);
             // Measured on the other side of midnight.
             let shift = match i32::from(row.minute / 15) - i32::from(row.quarter) {
@@ -389,6 +347,7 @@ pub fn read_stops(path: &Path, day: Day, stops: &[String]) -> ReadResult<(u32, V
                 ..=-48 => 1,
                 _ => 0,
             };
+            let (stop, route) = (stop.to_owned(), route.to_owned());
             found.push(Timed { day: day + shift, stop, route, minute: row.minute, delay });
         }
     }
@@ -404,7 +363,8 @@ fn groups_of(ids: &[String], count: usize) -> Vec<usize> {
 
 /// The counters of one day, or of one month.
 pub struct Hours {
-    file: Groups,
+    /// More than one for a day in progress: each holds other quarters.
+    files: Vec<Groups>,
     /// Recorded steps in each hour of the clock.
     pub steps: [u32; 24],
     /// All routes together.
@@ -413,18 +373,31 @@ pub struct Hours {
 
 impl Hours {
     pub fn open(path: &Path) -> ReadResult<Self> {
-        let file = Groups::open(path, &[HOURLY, THIN, MONTH])?;
+        Self::read(Groups::open(path, &[HOURLY, THIN, MONTH])?)
+    }
+
+    fn read(file: Groups) -> ReadResult<Self> {
         let input = &mut &file.first[..];
         let mut steps = [0; 24];
         for step in &mut steps {
             *step = read_u32(input).ok_or(DAMAGED)?;
         }
         let network = read_cells(input).ok_or(DAMAGED)?;
-        Ok(Self { file, steps, network })
+        Ok(Self { files: vec![file], steps, network })
+    }
+
+    /// Adds other quarters of the same day.
+    pub fn join(mut self, other: Self) -> Self {
+        self.files.extend(other.files);
+        self.steps.iter_mut().zip(other.steps).for_each(|(a, b)| *a += b);
+        for (hour, cell) in &other.network {
+            self.network.entry(*hour).or_default().merge(cell);
+        }
+        self
     }
 
     pub fn magic(&self) -> [u8; 4] {
-        self.file.magic
+        self.files[0].magic
     }
 
     /// Reads everything, hence checks every checksum.
@@ -434,22 +407,31 @@ impl Hours {
     }
 
     pub(super) fn route_group(&self, group: usize) -> ReadResult<Vec<(String, RouteCells)>> {
-        let bytes = self.file.read(1 + STOP_GROUPS + group)?;
-        let (input, mut found) = (&mut &bytes[..], Vec::new());
-        while !input.is_empty() {
-            found.push(read_route(input).ok_or(DAMAGED)?);
+        let mut found: BTreeMap<String, RouteCells> = BTreeMap::new();
+        for file in &self.files {
+            let bytes = file.read(1 + STOP_GROUPS + group)?;
+            let input = &mut &bytes[..];
+            while !input.is_empty() {
+                let (route, cells) = read_route(input).ok_or(DAMAGED)?;
+                add_route(found.entry(route).or_default(), cells);
+            }
         }
-        Ok(found)
+        Ok(found.into_iter().collect())
     }
 
     pub(super) fn stop_group(&self, group: usize) -> ReadResult<Vec<StopCells>> {
-        let bytes = self.file.read(1 + group)?;
-        let (input, mut found) = (&mut &bytes[..], Vec::new());
-        while !input.is_empty() {
-            let row = (|| Some((read_id(input)?, read_id(input)?, read_cells(input)?)))();
-            found.push(row.ok_or(DAMAGED)?);
+        let mut found: BTreeMap<(String, String), BTreeMap<u8, Cell>> = BTreeMap::new();
+        for file in &self.files {
+            let bytes = file.read(1 + group)?;
+            let input = &mut &bytes[..];
+            while !input.is_empty() {
+                let row = (|| Some(((read_id(input)?, read_id(input)?), read_cells(input)?)))();
+                let (key, cells) = row.ok_or(DAMAGED)?;
+                let sum = found.entry(key).or_default();
+                cells.iter().for_each(|(hour, cell)| sum.entry(*hour).or_default().merge(cell));
+            }
         }
-        Ok(found)
+        Ok(found.into_iter().map(|((stop, route), cells)| (stop, route, cells)).collect())
     }
 
     /// Counters of one route by hour.

@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use super::margins::Margins;
 use super::scratch::{EMPTY, Label, Scratch, UNREACHED};
 use crate::core::geo::distance;
 use crate::core::time::{Day, service_origin};
@@ -27,8 +28,6 @@ const WALK_METERS_PER_SECOND: f64 = 1.25;
 const FASTEST_METERS_PER_SECOND: f64 = 70.0;
 /// The timetables are rounded to the minute: a short hop may take no time at all.
 const ROUNDING_SECONDS: i32 = 180;
-const MAX_LATE: i32 = 10_800;
-const MAX_EARLY: i32 = 1_800;
 
 /// Margin between a ride that ends or starts at `stop` and another one at `to`,
 /// the walk not included. A stop tells which vehicles serve it, so it is enough
@@ -97,6 +96,7 @@ struct Search<'a, const REVERSE: bool> {
     base: i64,
     /// Service days, with their origin after `base`.
     days: Vec<(Day, i32, Arc<DayTrips>)>,
+    margins: Margins,
 }
 
 impl<'a, const REVERSE: bool> Search<'a, REVERSE> {
@@ -187,6 +187,8 @@ impl<'a, const REVERSE: bool> Search<'a, REVERSE> {
     /// First bus of a pattern that can be taken from `ready`.
     fn catch(&self, pattern: u32, position: u32, ready: i32) -> Option<(Run<'a>, i32)> {
         let t = &self.state.timetable;
+        // No trip of this line is later or earlier than these.
+        let (late, early) = self.margins.of(pattern);
         let mut best: Option<(Run, i32)> = None;
         for slot in 0..self.days.len() {
             let (_, offset, trips) = &self.days[slot];
@@ -196,18 +198,15 @@ impl<'a, const REVERSE: bool> Search<'a, REVERSE> {
             let (longest, trips) = (trips.longest(pattern), trips.of(pattern));
             let start = |trip: u32| offset + t.trips[trip as usize].start as i32;
             let (first, last) = if REVERSE {
-                (0, trips.partition_point(|&i| start(i) <= MAX_EARLY.saturating_sub(ready)))
+                (0, trips.partition_point(|&i| start(i) <= early.saturating_sub(ready)))
             } else {
-                let from = ready.saturating_sub(MAX_LATE + longest);
+                let from = ready.saturating_sub(late + longest);
                 (trips.partition_point(|&i| start(i) < from), trips.len())
             };
             for step in 0..last - first {
                 let trip = trips[if REVERSE { last - 1 - step } else { first + step }];
-                let soonest = if REVERSE {
-                    -(start(trip) + longest) - MAX_LATE
-                } else {
-                    start(trip) - MAX_EARLY
-                };
+                let soonest =
+                    if REVERSE { -(start(trip) + longest) - late } else { start(trip) - early };
                 if best.is_some_and(|(_, time)| soonest >= time) {
                     break;
                 }
@@ -215,8 +214,7 @@ impl<'a, const REVERSE: bool> Search<'a, REVERSE> {
                 let planned =
                     if REVERSE { t.arrival(trip, position) } else { t.departure(trip, position) };
                 let planned = Self::sign(offset + planned as i32);
-                let (sooner, later) =
-                    if REVERSE { (MAX_LATE, MAX_EARLY) } else { (MAX_EARLY, MAX_LATE) };
+                let (sooner, later) = if REVERSE { (late, early) } else { (early, late) };
                 if planned + later < ready || best.is_some_and(|(_, time)| planned - sooner >= time)
                 {
                     continue;
@@ -433,9 +431,10 @@ pub fn solve(query: &Query, scratch: &mut Scratch) -> Vec<Vec<Ride>> {
         .map(|d| (d, (service_origin(d) - base) as i32, state.days.get(&state.timetable, d)))
         .filter(|(_, _, trips)| !trips.is_empty())
         .collect();
+    let margins = Margins::of_state(state);
     if query.arrive_by {
-        Search::<true> { state, base, days }.solve(query, scratch)
+        Search::<true> { state, base, days, margins }.solve(query, scratch)
     } else {
-        Search::<false> { state, base, days }.solve(query, scratch)
+        Search::<false> { state, base, days, margins }.solve(query, scratch)
     }
 }

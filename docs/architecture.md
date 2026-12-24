@@ -99,32 +99,33 @@ The free key of the Belgian Mobility Company allows about 12,000 requests a day 
 
 ## 6. Memory
 
-Measured on 2026-12-24 with the four real archives and recordings, in a container of 512 MB and 2 CPUs. **The limit holds; it was not raised and no data was cut.**
+Measured on 2026-12-24 with the four real archives and recordings, in a container of 512 MB and 2 CPUs (`scripts/measure.sh`). `performance.md` says what was changed to get there, what it costs and how to measure again. **No data was cut.**
 
-| Timetable | Build | Peak of the build, file cache included | File |
+| Timetable | Build | Memory of the build, file cache not included | File |
 |---|---|---|---|
-| `tec` | 3.1 s | 283 MB | 4.5 MB |
-| `stib` | 0.5 s | 88 MB | 1.3 MB |
-| `delijn` | 4.3 s | 376 MB (also succeeds in 200 MB) | 7.6 MB |
-| `sncb` | 0.5 s | 81 MB | 1.8 MB |
-| the four merged | 0.7 s | 170 MB | 18 MB, 57 MB in memory |
+| `tec` | 3 to 4 s | 64 MB | 4.5 MB |
+| `stib` | 0.6 s | 49 MB | 1.3 MB |
+| `delijn` | 4 to 5 s | 88 MB | 7.6 MB |
+| `sncb` | 0.5 s | 88 MB at most | 1.8 MB |
+| the four merged | 0.2 s | 117 MB, its file included | 60.5 MB, used in place |
 
-| Server | Memory of the container |
+The network is one file that the server maps: its pages are file cache, which the system takes back when it needs room. The table below counts what cannot be taken back.
+
+| Server | Memory of the process |
 |---|---|
-| At rest, 2,600 vehicles | 115 to 125 MB |
-| 4,000 sockets that read, one in five on the whole country | 285 MB |
-| 4 clients that plan without pause | 150 MB |
-| 2 of them during a De Lijn build | 212 MB |
-| 5,000 sockets that ask and never read | 378 MB |
-| 10,000 of them | 349 MB |
-| 10,000 connections that ask for all the lines and never read | 399 MB |
+| At rest, 2,600 vehicles | 29 to 32 MB |
+| After 1,000 plans, then a minute later | 52 MB, 32 MB |
+| 1,000 sockets that read, one in ten on the whole country | 45 MB |
+| 4,000 sockets that read, one in five on the whole country | 99 MB |
+| 5,000 sockets that ask and never read | 119 to 227 MB |
 
-- First start with nothing prepared: 11 s.
-- A planner keeps about 17 MB of buffers, one per simultaneous search (two).
+- First start with nothing prepared: about 10 s.
+- Not measured again since the timetable is mapped, so probably lower now: 10,000 connections that ask for all the lines and never read, 399 MB; two planners during a De Lijn build, 212 MB.
+- A planner takes about 17 MB of buffers, one per simultaneous search (two), and gives them back when nobody searched for 30 to 60 seconds.
 - A snapshot of the whole network has 2,600 records of 24 bytes, 62 KB, for 18 KB with one carrier. The live frames of all the sockets therefore leave at a bounded pace (`core/limits/pace.rs`): without it, the 5,000 silent sockets above filled the memory before `pressure` could act. A message holds 128 vehicles, because each socket keeps a buffer as large as the largest one.
 - Under the attack by sockets, another client gets all its answers. Under the one by HTTP, about half; the others are 503 or cut, and the service recovers by itself.
-- Huge pages are off in the image (`thp:never`): a page freed in part still counts for the container.
-- Disk: positions of one carrier take 7 MB a day; about 13 MB with those of the STIB (extrapolated from the number of vehicles). Statistics take at most 6 MB a day.
+- Huge pages are off in the image (`thp:never`): a page freed in part still counts for the container. The allocator has two arenas (`narenas:2`), one for each processor of the container.
+- Disk: positions of one carrier take 7 MB a day; about 13 MB with those of the STIB (extrapolated from the number of vehicles). Statistics take at most 6 MB a day; what is written in a day is in `performance.md`.
 
 | `POST /v1/plan` | Median | 95 % | Worst |
 |---|---|---|---|

@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 
 use bytemuck::{Pod, Zeroable};
 
+use super::array::Array;
 use super::naming::{TripIds, split_trip_id, wide};
 use crate::core::geo::{Point5, decode_shape};
 use crate::core::time::Day;
@@ -18,9 +19,9 @@ pub const NONE: u32 = u32::MAX;
 
 #[derive(Default)]
 pub struct Strings {
-    pub bytes: Vec<u8>,
+    pub bytes: Array<u8>,
     /// End offset of each string; the start is the previous end.
-    pub ends: Vec<u32>,
+    pub ends: Array<u32>,
 }
 
 impl Strings {
@@ -32,7 +33,7 @@ impl Strings {
     }
 
     pub fn push(&mut self, text: &str) -> u32 {
-        self.bytes.extend_from_slice(text.as_bytes());
+        self.bytes.extend(text.as_bytes());
         self.ends.push(self.bytes.len() as u32);
         self.ends.len() as u32 - 1
     }
@@ -40,7 +41,7 @@ impl Strings {
     /// Adds all the strings of another list. Their indexes grow by the result.
     pub fn append(&mut self, other: &Self) -> u32 {
         let (first, offset) = (self.ends.len() as u32, self.bytes.len() as u32);
-        self.bytes.extend_from_slice(&other.bytes);
+        self.bytes.extend(&other.bytes);
         self.ends.extend(other.ends.iter().map(|end| end + offset));
         first
     }
@@ -199,7 +200,7 @@ pub fn kind_bit(route_type: u32) -> u8 {
 #[derive(Default)]
 pub struct Timetable {
     pub strings: Strings,
-    pub parts: Vec<Part>,
+    pub parts: Array<Part>,
     /// Changes whenever the content changes; validity token for route indexes.
     pub version: String,
     /// First day covered by `service_bits`, and number of days.
@@ -207,42 +208,42 @@ pub struct Timetable {
     pub day_count: u32,
     pub last_day: Day,
 
-    pub routes: Vec<Route>,
+    pub routes: Array<Route>,
     /// Route indexes sorted by id.
-    pub routes_by_id: Vec<u32>,
-    pub stops: Vec<Stop>,
-    pub stops_by_id: Vec<u32>,
+    pub routes_by_id: Array<u32>,
+    pub stops: Array<Stop>,
+    pub stops_by_id: Array<u32>,
     /// Platforms of each station.
-    pub children_ends: Vec<u32>,
-    pub children: Vec<u32>,
+    pub children_ends: Array<u32>,
+    pub children: Array<u32>,
     /// Accent-free lower-case names, same index as `stops`: one line for each
     /// language in which the name differs.
     pub search_names: Strings,
     /// Not in the file; see `importance`.
     pub importance: OnceLock<Vec<(u8, u8)>>,
 
-    pub patterns: Vec<Pattern>,
-    pub pattern_stops: Vec<u32>,
-    pub pattern_sequences: Vec<u16>,
-    pub pattern_rules: Vec<u8>,
+    pub patterns: Array<Pattern>,
+    pub pattern_stops: Array<u32>,
+    pub pattern_sequences: Array<u16>,
+    pub pattern_rules: Array<u8>,
     /// Distance along the simplified shape, decimetres.
-    pub pattern_along: Vec<u32>,
-    pub uses_ends: Vec<u32>,
-    pub uses: Vec<StopUse>,
+    pub pattern_along: Array<u32>,
+    pub uses_ends: Array<u32>,
+    pub uses: Array<StopUse>,
 
-    pub trips: Vec<Trip>,
+    pub trips: Array<Trip>,
     /// Trip indexes, sorted by key inside each part.
-    pub trips_by_id: Vec<u32>,
+    pub trips_by_id: Array<u32>,
     /// Sorted by text inside each part.
-    pub suffixes: Vec<u32>,
-    pub arrivals: Vec<u16>,
-    pub departures: Vec<u16>,
-    pub service_bits: Vec<u32>,
+    pub suffixes: Array<u32>,
+    pub arrivals: Array<u16>,
+    pub departures: Array<u16>,
+    pub service_bits: Array<u32>,
 
-    pub shape_ends: Vec<u32>,
-    pub shape_bytes: Vec<u8>,
-    pub transfer_ends: Vec<u32>,
-    pub transfers: Vec<Transfer>,
+    pub shape_ends: Array<u32>,
+    pub shape_bytes: Array<u8>,
+    pub transfer_ends: Array<u32>,
+    pub transfers: Array<Transfer>,
 }
 
 fn row(ends: &[u32], index: u32) -> Range<usize> {

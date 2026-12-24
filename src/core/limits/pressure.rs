@@ -7,8 +7,9 @@
 //! reset first, and above a second threshold no new one is accepted.
 
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
 use std::os::fd::AsFd;
+use std::os::unix::fs::FileExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
@@ -37,6 +38,11 @@ const PATIENCE_AT_THE_END: Duration = Duration::from_secs(30);
 const MAX_LEAVING: usize = 4_096;
 const PATIENCE_WHEN_FULL: Duration = Duration::from_millis(200);
 const PERIOD: Duration = Duration::from_millis(50);
+/// The same with little memory in use and few clients. Looking twenty times a
+/// second, day and night, took a third of the processor time of an idle server.
+const CALM_PERIOD: Duration = Duration::from_millis(250);
+const CALM: f64 = 0.4;
+const FEW: usize = 64;
 
 const GROUP: &str = "/sys/fs/cgroup";
 /// `TIOCOUTQ`: bytes that the other side has not acknowledged.
@@ -44,12 +50,17 @@ const UNSENT: Opcode = 0x5411;
 
 /// None without a memory limit: there is then nothing to compare with.
 pub fn container_gauge() -> Option<Gauge> {
-    let number = |name: &str| -> Option<u64> {
-        fs::read_to_string(format!("{GROUP}/{name}")).ok()?.trim().parse().ok()
+    let limit = fs::read_to_string(format!("{GROUP}/memory.max")).ok()?;
+    let limit = limit.trim().parse::<u64>().ok()? as f64;
+    // Kept open: each read from the start gives the present value.
+    let current = File::open(format!("{GROUP}/memory.current")).ok()?;
+    let current = move || -> Option<u64> {
+        let mut text = [0; 24];
+        let length = current.read_at(&mut text, 0).ok()?;
+        std::str::from_utf8(&text[..length]).ok()?.trim().parse().ok()
     };
-    let limit = number("memory.max")? as f64;
     Some(Arc::new(move || {
-        let used = number("memory.current").unwrap_or(0) as f64 / limit;
+        let used = current().unwrap_or(0) as f64 / limit;
         if used < HIGH {
             return used;
         }
@@ -173,10 +184,13 @@ impl Connections {
     fn run(open: &Weak<Self>, gauge: &Gauge) {
         let mut waiting = HashMap::new();
         let (mut dropped, mut warned) = (0, None::<Instant>);
+        let mut period = PERIOD;
         loop {
-            thread::sleep(PERIOD);
+            thread::sleep(period);
             let used = gauge();
             let Some(open) = open.upgrade() else { return };
+            let is_calm = used < CALM && lock(&open.open).len() < FEW;
+            period = if is_calm { CALM_PERIOD } else { PERIOD };
             let (level, patience) = match used {
                 _ if used < HIGH => (0, PATIENCE),
                 _ if used < FULL => (1, PATIENCE),

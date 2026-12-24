@@ -65,7 +65,7 @@ pub(super) fn read_shapes(
             encode_shape(&kept, &mut bytes);
             let next = stored.len() as u32;
             let slot = *stored.entry(bytes).or_insert_with_key(|bytes| {
-                t.shape_bytes.extend_from_slice(bytes);
+                t.shape_bytes.extend(bytes);
                 t.shape_ends.push(t.shape_bytes.len() as u32);
                 report.kept_points += kept.len();
                 next

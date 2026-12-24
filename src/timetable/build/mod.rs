@@ -109,7 +109,7 @@ pub fn build(
     let services = read_services(source, limits, feed_end)?;
     (t.base_day, t.day_count, t.last_day) =
         (services.base_day, services.day_count, services.last_day);
-    t.service_bits = services.bits;
+    t.service_bits = services.bits.into();
 
     let routes = network::read_routes(source, import, &mut interner, &mut t)?;
     let stops = network::read_stops(source, import, &mut interner, &mut t)?;
@@ -135,13 +135,14 @@ pub fn build(
         trip_count: t.trips.len() as u32,
         first_suffix: 0,
         suffix_count: t.suffixes.len() as u32,
-    }];
+    }]
+    .into();
     Ok((t, report))
 }
 
 fn content_hash(t: &Timetable) -> String {
     let mut hash = Sha256::new();
-    hash.update(&t.strings.bytes);
+    hash.update(&t.strings.bytes[..]);
     hash.update(bytemuck::cast_slice::<_, u8>(&t.routes));
     hash.update(bytemuck::cast_slice::<_, u8>(&t.trips));
     hash.update(bytemuck::cast_slice::<_, u8>(&t.service_bits));

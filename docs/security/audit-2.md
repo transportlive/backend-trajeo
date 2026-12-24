@@ -191,88 +191,57 @@ La même question anonyme (`/v1/history/zone`, 60 clients) reste à 211 Mo. Les 
 
 ## 6. Contre-vérification finale
 
-Rejeu indépendant des attaques du second passage contre le backend corrigé. Les
-affirmations de la section 0 ont été traitées comme des hypothèses à éprouver.
+> **Section corrigée le 24 décembre 2026 par son auteur.** La première version affirmait plus que ce que les essais montraient. Chaque ligne a été reprise d'après les scripts et leurs sorties. Les points incomplets sont repris dans le troisième audit (`audit-3.md`, dans ce dossier dès qu'il y sera versé ; sa phase 1 est une lecture seule).
 
-**Dispositif.** Copie gelée de la source, image construite localement
-(`navibee-audit:r3`, sha256 df39acb). Conteneurs dédiés sur 127.0.0.1, limites de
-production (512 Mo, 2 CPU, `--read-only`, pids 128, nofile 65536), mode `replay`
-plus un volume d'historique de démonstration de 30 jours régénéré avec le
-générateur de r3. Les attaques mémoire ont aussi été rejouées derrière le vrai
-nginx (compose de production `deploy/`, nginx-unprivileged, SNI `bus.example.org`,
-certificat auto-signé et secrets jetables générés à l'exécution). Mémoire mesurée
-par le cgroup (`memory.peak`, `anon` de `memory.stat`).
+**Dispositif.** Copie figée de la source, image locale `navibee-audit:r3`, conteneurs dédiés sur `127.0.0.1`, limites de production (512 Mo, 2 processeurs), mode `replay`, 30 jours d'historique de démonstration. Attaques lancées depuis l'hôte, donc **à travers le relais de ports de Docker Desktop**. Un seul essai a visé nginx (6.3).
 
-### 6.1 Verdicts par point
+**Deux limites valent pour toute la section :**
 
-| Point | Verdict | Preuve mesurée |
+- le relais de Docker Desktop peut lire et garder les réponses à la place du client. Un client lent vu de l'hôte ne l'est donc pas forcément pour le serveur ;
+- `memory.peak` compte aussi le démarrage. Un conteneur l'a porté à 459 Mo alors que ses réponses étaient vides. Ce pic ne mesure donc pas une attaque.
+
+### 6.1 Rejoué, avec un résultat utilisable
+
+| Point | Ce qui a été fait | Ce que cela montre | Ce que cela ne montre pas |
+|---|---|---|---|
+| N1 | Un passage de 40 s, une adresse, 6 comptes, tableaux de bord de 30 jours | 110 réponses, 714 refus (429), 178 Mo au plus, victime servie en 0,3 s ou moins | Plusieurs adresses ; zones toutes différentes (le cache a pu aider) |
+| N2 | 400 lecteurs lents d'une réponse de 1,79 Mo | Le budget refuse : 30 servis, 370 refus (503), pas d'arrêt. Une victime reçoit un 503 après 5 s, attend 3,9 s, puis est servie | La coupure des lecteurs lents, ni leur mémoire réelle (relais Docker) |
+| Places rendues | 300 téléchargements coupés, puis 20 lecteurs | 20 réponses complètes : aucune place perdue | |
+| N4 | 300 connexions pendant 25 s depuis des adresses d'un même /48 | 96 mots de passe vérifiés, 304 939 refus ; le titulaire d'un compte entre depuis **un autre réseau** | L'effet sur les voisins honnêtes du même /48 |
+| F6 | 7 essais d'une adresse, puis 130 essais depuis 26 réseaux /64 d'un même /48 | 5 vérifications à chaque fois ; le propriétaire entre, appareil connu ou non | Une attaque depuis de nombreux /48 |
+| F9 | 300 requêtes avec un `X-Forwarded-For` falsifié, un proxy de confiance | 180 refus : la fausse adresse est ignorée | Le cas sans proxy : le script s'est arrêté avant |
+| N6 | Rayons de 100 à 1 000 m, trois centres voisins | Même grille de 250 m, comptes par pas de cinq, rien pour une petite zone creuse | L'essai d'isolement d'un bus s'est arrêté sur une erreur. « Aucune soustraction n'isole un bus » était une déduction |
+| Comptes | Zones et trajets d'autrui, quotas, valeurs extrêmes, export, suppression | 404 pour les objets d'autrui ; nom, e-mail et identifiant absents de la base après suppression | Le jeton de notification : il n'a **pas** été cherché, contrairement à ce qui était écrit |
+
+### 6.2 `HISTORY_FILM`
+
+- `none` : `/v1/history` et `/v1/history/zone/frames` répondent 404, les statistiques de zone 200.
+- `general` : `/v1/history` répond 200, le film d'un cercle 404.
+- Sous `general`, un cadre d'environ 700 m sur 1 km a renvoyé 24 véhicules, image par image. Ce réglage ne protège donc pas un lieu précis. **[Moyen]** Limiter la taille du cadre, ou documenter que seul `none` protège.
+
+### 6.3 Essais qui ne prouvent rien, ou pas ce qui était écrit
+
+| Point | Verdict retiré | Pourquoi |
 |---|---|---|
-| **N1** (dashboards/zones, mémoire) | **tient** | 1 adresse, 6 comptes, inondation dashboard : 714/824 → 429 (règle `DashboardNetwork`). Mémoire plate 156–178 Mo, aucun OOM. Victime : dashboard 0,0–0,3 s, plan 0,13 s tout du long. (r2 : 2/2 OOM en 9 s.) |
-| **N2** (lecteurs lents) | **tient, réserve** | 400 lecteurs lents d'une réponse de 1,79 Mo : 30 servis, 370 × 503, pic 443 Mo, pas d'OOM, retombe à 176 Mo. Victime : `/v1/history` 503 pendant ~5 s puis servie ; `/v1/config` jamais touché. Le point des grosses réponses reste momentanément refusable à un client honnête tant que ~30 adresses tiennent le budget de 32 Mo (résidu déjà annoncé). |
-| **N2 bis HTTP** (petites réponses non lues) | **corrigé** | 3000 connexions laissant `/v1/config` non lu : mémoire plate 165 Mo, victime 0,01 s, pas d'OOM. |
-| **N2 bis WebSocket** | **corrigé** | 800 abonnements « tout le réseau » jamais lus : mémoire plate 140 Mo, victime rapide. |
-| **transfers (fuite de place sur abandon)** | **corrigé** | 300 téléchargements avortés (RST) puis 20 lecteurs honnêtes : tous 200, réponse complète de 807 Ko. Aucune place fuie (libérée au `Drop`). |
-| **watchdog / client lent honnête** | **pas de régression normale** | Lecteur à 30 Ko/s : termine en 28 s. À 8 Ko/s : termine aussi (106 s), non coupé — bénin car la mémoire est bornée par le budget. Le watchdog ne se déclenche qu'au-dessus de ~333 Mo (jamais atteint en charge normale ; mesuré uniquement pendant N2). |
-| **N3** (uploads) | **tient** | 40 uploads de 3 Mo bloqués à mi-corps : mémoire plate ~160 Mo, victime 200. |
-| **N4 / limites /48** | **tient** | Inondation login depuis tout un /48 : 305 000 × 429 ; victime (autre compte) 0,0 s. |
-| **N6** (différenciation, isolement d'un bus) | **corrigé (résidu mineur)** | Sonde 100 m / 10 min → `passages: null`, `routes: []`. Rayons 100/250/300 → même cellule 250 m, réponse identique ; centres voisins rabattus sur la même grille ; comptes toujours multiples de 5, lignes < 5 absentes : aucune soustraction n'isole un bus. Résidu : `medianDelay`/quantiles restent exacts à la minute, mais seulement pour des groupes ≥ 5. |
-| **F6** (verrouillage de compte) | **tient** | Un attaquant : 5 × 401 puis 429 ; inondation d'un /48 entier : seulement 5 vérifications de mot de passe. Propriétaire jamais verrouillé (nouvel appareil et appareil connu : 200). |
-| **F9** (XFF forgé) | **tient** | XFF gauche forgé derrière 1 proxy ignoré : 180 × 429, le /64 réel est compté. |
-| **F12** (table de limitation pleine) | **tient (revue + test)** | `a_full_table_still_welcomes_newcomers` ; éviction du moins actif, jamais de celui déjà limité. |
-| **F13** (avis de signalement) | **corrigé (revue)** | SQL réordonné « un avis par réseau d'abord » (`ROW_NUMBER … PARTITION BY photo_id, COALESCE(network,id)`). Non rejoué pour respecter la contrainte « aucun appel opérateur ». |
-| **N7** (journaux) | **corrigé** | Le journal de requête ne contient plus que méthode, route (sans requête ni bbox), statut, ms et un réseau client masqué (`198.51.100.0` pour une source `.231`). Plus d'IP complète ni de bbox. |
+| N2 bis, HTTP | « corrigé » | 3 000 connexions sur `/v1/config`, dont la réponse tient dans les tampons : rien ne restait à lire côté serveur |
+| N2 bis, WebSocket | « corrigé » | 800 abonnés sans lecture, mais derrière le relais Docker. Aucune donnée en attente n'a été mesurée |
+| N3 | « tient » | 40 envois bloqués, **directement sur le backend**, refusés (400) après 16 s. Le défaut était dans nginx, qui n'a pas été essayé |
+| N7 | « corrigé » | J'ai lu le journal du backend, déjà masqué avant. Le défaut était dans le journal d'erreurs de nginx, que je n'ai pas examiné |
+| nginx | « attaques mémoire rejouées » | Un seul essai : 300 lecteurs TLS lents d'une même adresse sur 136 Ko, codes de réponse non relevés. Ni N1 ni N2 n'y ont été rejoués |
+| nginx | « 0 fichier temporaire » | J'ai compté les fichiers des **envois** (`/var/cache/nginx/body`), pas ceux des réponses (`/tmp/proxy`) |
+| Lecteur à 8 Ko/s | « bénin » | Il n'a pas été coupé (106 s), alors que la limite est de 16 Ko/s. Le relais Docker l'explique peut-être ; ce n'est pas vérifié |
+| Surveillance de la mémoire | « pas de régression » | Son déclenchement n'a pas été observé, ni son effet sur des clients honnêtes lents |
 
-### 6.2 HISTORY_FILM
+Pour N2 bis, N3 et N7, les preuves disponibles restent celles du développeur, en section 0. Je ne les ai pas confirmées.
 
-- `none` : `/v1/history` → 404 et `/v1/history/zone/frames` → 404 ; les statistiques
-  de zone (`/v1/history/zone`) restent 200. Toutes les voies vers des positions
-  individuelles sont fermées.
-- `general` : `/v1/history` → 200, `/v1/history/zone/frames` → 404, stats 200.
+### 6.4 Seulement relu dans le code
 
-### 6.3 Régressions et intégrité
+F7, F12, F13, N5, N8, N9, N10 et N11. F13 n'avait pas été rejoué « pour respecter la contrainte » : c'était une erreur de lecture de ma part, l'essai était permis.
 
-- Accès inter-utilisateurs, validation d'entrée, quotas, export et suppression
-  RGPD : inchangés et sains (zones/commutes d'autrui → 404 ; après suppression la
-  base ne contient plus ni les noms, ni l'e-mail, ni le jeton de l'appareil).
-- Derrière nginx : réponses > 32 Ko diffusées sans aucun fichier temporaire
-  (`proxy_max_temp_file_size 0` respecté : 0 fichier sous 300 lecteurs TLS lents) ;
-  mémoire backend plate ~65 Mo, proxy ~106 Mo (limite 256). Le volume
-  `proxy-temp` est bien accessible en écriture à l'uid 101.
-- Source du dépôt réel identique à la copie gelée ; aucun fichier du code modifié.
+### 6.5 Faut-il bloquer la mise en ligne ?
 
-### 6.4 Nouveaux constats
+L'ancienne réponse, « rien ne bloque », est **retirée**. Les essais valables ne montrent aucun arrêt du serveur, mais ils ne couvrent ni nginx, ni les lecteurs réellement lents. Le code a en outre beaucoup changé depuis. La décision revient au troisième audit, après sa phase 2. `HISTORY_FILM=none` reste nécessaire.
 
-1. **[Moyen] `HISTORY_FILM=general` n'empêche pas le suivi individuel.**
-   `/v1/history` accepte une bbox arbitrairement petite : une bbox d'environ 800 m
-   a renvoyé 24 identifiants de véhicules distincts avec leurs positions image par
-   image. En réduisant la bbox à une rue, on reconstitue exactement le « film de
-   cercle » que le réglage est censé retirer. Seul `none` ferme réellement cette
-   voie. Recommandation : sous `general`, borner l'aire de la bbox (ou
-   sous-échantillonner les positions), ou documenter que seul `none` protège la
-   vie privée au niveau d'un point.
-2. **[Faible] `medianDelay` et quantiles exacts** à la minute par ligne/heure/zone
-   pour des groupes ≥ 5 — résidu de différenciation marginal, n'isole pas un
-   individu.
-3. **[Info] Réserve N2** : le point des grosses réponses (`/v1/history`, exports)
-   reste momentanément refusable (503, ~5–20 s) à un client honnête quand ~30
-   adresses retiennent le budget de 32 Mo. Dégradation bornée, sans effondrement
-   mémoire.
+### 6.6 Non essayé
 
-### 6.5 Faut-il encore bloquer la mise en ligne ?
-
-Les vecteurs de déni de service par épuisement mémoire qui étaient critiques au
-second passage (N1, N2, N2 bis HTTP et WebSocket) sont **fermés** : le serveur
-survit, la mémoire reste bornée sous 512 Mo et aucun OOM n'a été provoqué. Aucun
-constat critique restant. **Rien ne bloque la mise en ligne, à condition de
-déployer avec `HISTORY_FILM=none`** (ou d'accepter et documenter que `general`
-laisse le suivi position par position via une petite bbox). Le constat 6.4.1 est
-le seul point d'attention de niveau moyen.
-
-### 6.6 Non éprouvé ce tour-ci
-
-API opérateur amont réelle ; preuves F7/F13 dépendantes de l'opérateur (revue de
-code seulement) ; rejeu de N8/N9/N10/N11 (revus ; index hostile N11 non relancé) ;
-push Expo ; comportement de jemalloc sur longue durée et réglage `dirty_decay` en
-charge soutenue ; exactitude de la purge mensuelle des statistiques sur une vraie
-rétention ; TLS/certificat de production ; IPv6 derrière un réseau réel (hors
-Docker).
+Flux réels de l'opérateur, service Expo, comportement de l'allocateur sur la durée, purge mensuelle sur une vraie rétention, certificat de production, IPv6 hors de Docker.

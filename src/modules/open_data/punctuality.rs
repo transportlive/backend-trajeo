@@ -141,7 +141,9 @@ impl PunctualityBook {
         if pending.is_empty() {
             return Ok(());
         }
-        let rows: Vec<_> = pending.into_iter().collect();
+        let mut rows: Vec<_> = pending.into_iter().collect();
+        // In the order of the table: each page is then written once.
+        rows.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         let result = store.add_punctuality(&rows);
         if result.is_err() {
             // Tried again at the next call, with what was counted meanwhile.

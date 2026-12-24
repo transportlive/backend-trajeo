@@ -189,7 +189,7 @@ pub struct LiveState {
     pub records: Vec<Record>,
     pub by_trip: HashMap<(u32, Day), u32>,
     pub trips: Arc<HashMap<(u32, Day), TripState>>,
-    pub alerts: Arc<Vec<Alert>>,
+    pub alerts: Arc<Vec<Arc<Alert>>>,
     pub passages: Arc<Passages>,
     /// Handles gone since the previous generation.
     pub removed: Vec<u32>,

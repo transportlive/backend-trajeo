@@ -59,3 +59,49 @@ fn alert_periods_and_languages() {
     assert_eq!((alert.routes.len(), alert.stops.len()), (1, 2));
     assert_eq!((alert.header.get("nl"), alert.header.get("de")), ("Omleiding", "Déviation"));
 }
+
+/// The entities are read one by one, whatever comes before or after them.
+#[test]
+fn a_feed_is_read_in_any_order_and_never_in_part() {
+    let entity = r#"{"id":"a","vehicle":{"trip":{"tripId":"gt:tec:7-A","startDate":"20261223"},
+        "position":{"latitude":50.5,"longitude":4.2}TIME}}"#;
+    let list = [r#","timestamp":0"#, "", r#","timestamp":90"#, r#","timestamp":900"#]
+        .map(|time| entity.replace("TIME", time))
+        .join(",");
+    let last = format!(r#"{{"entity":[{list}],"other":[1,{{}}],"header":{{"timestamp":"100"}}}}"#);
+    let times = |json: &str| -> Vec<i64> {
+        let parsed = vehicles(json.as_bytes(), &IMPORT.naming).unwrap();
+        assert_eq!(parsed.feed_time, 100);
+        parsed.items.iter().map(|vehicle| vehicle.time).collect()
+    };
+    assert_eq!(times(&last), [100, 100, 90, 160], "the header may come last");
+    let first = format!(r#"{{"header":{{"timestamp":100}},"entity":[{list}]}}"#);
+    assert_eq!(times(&first), [100, 100, 90, 160]);
+    assert!(times(r#"{"header":{"timestamp":100}}"#).is_empty(), "a quiet night");
+
+    for bad in [&first[..first.len() - 2], &format!("{first}x"), "[]", r#"{"entity":{}}"#, ""] {
+        assert!(vehicles(bad.as_bytes(), &IMPORT.naming).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn too_many_entities_are_left_out() {
+    let list = vec![r#"{"id":"a","alert":{}}"#; MAX_ENTITIES + 5].join(",");
+    let json = format!(r#"{{"header":{{"timestamp":1}},"entity":[{list}]}}"#);
+    assert_eq!(alerts(json.as_bytes(), &IMPORT.naming).unwrap().items.len(), MAX_ENTITIES);
+}
+
+#[test]
+fn alerts_with_the_same_words_share_them() {
+    let entity = r#"{"id":"ID","alert":{"headerText":{"translation":[{"language":"fr","text":"WORDS"}]},
+        "descriptionText":{"translation":[{"language":"fr","text":"Same"}]}}}"#;
+    let list = [("a", "One"), ("b", "Two"), ("c", "One")]
+        .map(|(id, words)| entity.replace("ID", id).replace("WORDS", words))
+        .join(",");
+    let json = format!(r#"{{"header":{{"timestamp":1}},"entity":[{list}]}}"#);
+    let items = alerts(json.as_bytes(), &IMPORT.naming).unwrap().items;
+    let heads: Vec<&str> = items.iter().map(|alert| alert.header.get("fr")).collect();
+    assert_eq!(heads, ["One", "Two", "One"]);
+    assert!(std::sync::Arc::ptr_eq(&items[0].header.0, &items[2].header.0));
+    assert!(std::sync::Arc::ptr_eq(&items[0].description.0, &items[1].description.0));
+}

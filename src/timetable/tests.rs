@@ -100,6 +100,40 @@ fn snapshot_round_trip_and_damage() {
     assert!(snapshot::load(&path).is_err());
 }
 
+/// Any other byte, any missing one: the file used in place is refused as a whole.
+#[test]
+fn a_snapshot_used_in_place_is_checked_when_it_is_opened() {
+    let (mut t, _) = build_fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.bin");
+    snapshot::save(&mut t, &path).unwrap();
+    let compressed = snapshot::load(&path).unwrap();
+    snapshot::save_in_place(&mut t, &path).unwrap();
+    let loaded = snapshot::load(&path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+
+    let other = dir.path().join("other.bin");
+    for at in (0..bytes.len()).step_by(7).chain(0..40) {
+        let mut damaged = bytes.clone();
+        damaged[at] ^= 0x10;
+        std::fs::write(&other, &damaged).unwrap();
+        assert!(snapshot::load(&other).is_err(), "byte {at}");
+    }
+    for length in [0, 7, 8, 15, 16, 17, bytes.len() / 2, bytes.len() - 8, bytes.len() - 1] {
+        std::fs::write(&other, &bytes[..length]).unwrap();
+        assert!(snapshot::load(&other).is_err(), "{length} bytes");
+    }
+
+    // A new file, or none, changes nothing for who reads the old one.
+    snapshot::save(&mut t, &path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(loaded.version, compressed.version);
+    assert_eq!(loaded.pattern_along, compressed.pattern_along);
+    assert_eq!(loaded.strings.bytes, compressed.strings.bytes);
+    assert_eq!(loaded.departures, compressed.departures);
+    assert!((0..4).all(|trip| loaded.trip_id(trip) == t.trip_id(trip)));
+}
+
 #[test]
 fn version_changes_with_the_content() {
     let (t, _) = build_fixture();

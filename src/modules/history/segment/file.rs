@@ -7,7 +7,8 @@ use crate::carriers::qualified;
 use crate::core::files::compress;
 use crate::core::geo::{read_signed, read_varint, write_signed, write_varint};
 
-const LEVEL: i32 = 3;
+/// Written once or twice, kept for weeks. Three hundredths of a second for an hour.
+const LEVEL: i32 = 15;
 
 /// Writes a segment tile by tile.
 pub(super) struct Writer {

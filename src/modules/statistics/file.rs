@@ -2,11 +2,12 @@
 //! are read without the rest of the day.
 
 use std::fs::File;
+use std::io::Write;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 use crate::carriers::LEGACY;
-use crate::core::files::{ReadError, ReadResult, compress, decompress, intact, write_atomic};
+use crate::core::files::{ReadError, ReadResult, compress, decompress, intact, write_atomic_with};
 
 const HEAD: usize = 12;
 /// Enough for the start of every file: most are opened with a single read.
@@ -21,22 +22,40 @@ pub fn group_of(id: &str, groups: usize) -> usize {
     (hash ^ hash >> 16) as usize % groups
 }
 
-/// The first group is always read with the file.
-pub fn write(path: &Path, magic: [u8; 4], groups: &[Vec<u8>]) -> std::io::Result<()> {
-    let mut ends = Vec::with_capacity(groups.len() * 4);
-    let mut body = Vec::new();
-    for group in groups {
-        if !group.is_empty() {
-            body.extend(compress(group, 6)?);
-        }
-        ends.extend((body.len() as u32).to_le_bytes());
+/// A file being made, one group after the other: only their compressed form is
+/// kept.
+#[derive(Default)]
+pub struct Packed {
+    ends: Vec<u32>,
+    body: Vec<u8>,
+}
+
+fn pack(group: &[u8]) -> std::io::Result<Vec<u8>> {
+    if group.is_empty() { Ok(Vec::new()) } else { compress(group, 6) }
+}
+
+impl Packed {
+    pub fn push(&mut self, group: &[u8]) -> std::io::Result<()> {
+        self.body.extend(pack(group)?);
+        self.ends.push(self.body.len() as u32);
+        Ok(())
     }
-    let mut out = magic.to_vec();
-    out.extend((groups.len() as u32).to_le_bytes());
-    out.extend([0; 4]);
-    out.extend(ends);
-    out.extend(body);
-    write_atomic(path, &out)
+
+    /// `first` is always read with the file, and often known last.
+    pub fn write(&self, path: &Path, magic: [u8; 4], first: &[u8]) -> std::io::Result<()> {
+        let first = pack(first)?;
+        let length = first.len() as u32;
+        write_atomic_with(path, |file| {
+            file.write_all(&magic)?;
+            file.write_all(&(self.ends.len() as u32 + 1).to_le_bytes())?;
+            file.write_all(&[0; 4])?;
+            for end in std::iter::once(0).chain(self.ends.iter().copied()) {
+                file.write_all(&(length + end).to_le_bytes())?;
+            }
+            file.write_all(&first)?;
+            file.write_all(&self.body)
+        })
+    }
 }
 
 pub struct Groups {

@@ -3,6 +3,7 @@
 pub mod controller;
 pub mod dto;
 pub mod itinerary;
+mod margins;
 pub mod model;
 pub mod raptor;
 pub mod response;

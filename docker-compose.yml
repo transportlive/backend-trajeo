@@ -25,8 +25,8 @@ services:
       - ./data/carriers:/input/carriers:ro
       # The folder, not the file: a new index replaces the old one by its name.
       - ./data/addresses:/input/addresses:ro
-    # With four carriers: about 120 MB at rest, 210 MB while the largest
-    # timetable is built under load; see docs/architecture.md, section 6.
+    # With four carriers: about 30 MB at rest, and 80 MB of files that the system
+    # can take back; see docs/architecture.md, section 6.
     mem_limit: 512m
     memswap_limit: 512m
     cpus: 2

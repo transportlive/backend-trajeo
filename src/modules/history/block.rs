@@ -95,10 +95,33 @@ pub struct Block {
     pub vehicles: Vec<Vehicle>,
 }
 
+/// Levels of compression.
+const QUICK: i32 = 3;
+const SMALL: i32 = 15;
+
 /// Encodes frames whose points still carry live handles. `routes` gives the
 /// route id of each handle, `previous` its position in the previous block.
 /// Returns the bytes and the new position of each handle.
 pub fn encode(
+    frames: &[Frame],
+    routes: &HashMap<u32, String>,
+    previous: &HashMap<u32, u32>,
+) -> Result<(Vec<u8>, HashMap<u32, u32>)> {
+    encode_at(QUICK, frames, routes, previous)
+}
+
+/// The same for a block that stays on the disk: a sixth smaller, some
+/// milliseconds longer to write, as quick to read.
+pub fn encode_to_keep(
+    frames: &[Frame],
+    routes: &HashMap<u32, String>,
+    previous: &HashMap<u32, u32>,
+) -> Result<(Vec<u8>, HashMap<u32, u32>)> {
+    encode_at(SMALL, frames, routes, previous)
+}
+
+fn encode_at(
+    level: i32,
     frames: &[Frame],
     routes: &HashMap<u32, String>,
     previous: &HashMap<u32, u32>,
@@ -171,7 +194,7 @@ pub fn encode(
     }
 
     let mut out = MAGIC.to_vec();
-    out.extend(compress(&body, 3)?);
+    out.extend(compress(&body, level)?);
     Ok((out, positions))
 }
 

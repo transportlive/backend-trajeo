@@ -2,14 +2,22 @@ name: CI
 
 on:
   pull_request:
+    branches: [main]
   push:
-    branches-ignore: [latest]
+    # On main, publish.yml runs these same checks before it publishes.
+    branches-ignore: [latest, main]
+  workflow_call:
   schedule:
     # New advisories appear without any change here.
     - cron: "17 5 * * 1"
 
 permissions:
   contents: read
+
+# A new push makes the previous run pointless.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Actions are pinned by commit: a tag can be moved to other code.
 jobs:
@@ -57,3 +65,32 @@ jobs:
           severity-cutoff: high
           only-fixed: true
           output-format: table
+      # The program starts on this system and prints its usage.
+      - run: docker run --rm bus-backend unknown 2>&1 | grep -q 'usage:'
+      # Production must refuse to start without its secrets.
+      - run: "! docker run --rm -e APP_ENV=production -e FEED_MODE=live bus-backend"
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # The whole history: a secret removed later is still public.
+      - run: docker run --rm -v "$PWD:/repo:ro" "$GITLEAKS" git /repo --redact --no-banner
+        env:
+          GITLEAKS: zricethezav/gitleaks:v8.30.0@sha256:691af3c7c5a48b16f187ce3446d5f194838f91238f27270ed36eef6359a574d9
+
+  # The only check to require in the rules of the main branch.
+  gate:
+    name: CI passed
+    if: always()
+    needs: [check, dependencies, image, secrets]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULTS" = "success success success success"
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}

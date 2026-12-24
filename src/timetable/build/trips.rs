@@ -242,14 +242,14 @@ pub(super) fn read_trips(
         }
         pattern.trip_count += 1;
     }
-    t.trips = trips;
+    t.trips = trips.into();
     let mut by_id: Vec<u32> = (0..t.trips.len() as u32).collect();
     by_id.sort_unstable_by_key(|&i| t.trips[i as usize].key());
     // Two different ids with the same hash would show up here.
     if by_id.windows(2).any(|w| t.trips[w[0] as usize].key() == t.trips[w[1] as usize].key()) {
         bail!("two trips share the same id");
     }
-    t.trips_by_id = by_id;
+    t.trips_by_id = by_id.into();
     Ok(())
 }
 
@@ -308,7 +308,7 @@ fn add_patterns(index: HashMap<PatternKey, u32>, t: &mut Timetable) {
         encode_shape(&line, &mut bytes);
         t.patterns[index].is_straight = 1;
         t.patterns[index].shape = *straight.entry(bytes).or_insert_with_key(|bytes| {
-            t.shape_bytes.extend_from_slice(bytes);
+            t.shape_bytes.extend(bytes);
             t.shape_ends.push(t.shape_bytes.len() as u32);
             t.shape_ends.len() as u32 - 1
         });

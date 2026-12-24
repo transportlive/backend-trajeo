@@ -7,6 +7,7 @@ use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
 
 use crate::core::time::Day;
+use crate::timetable::array::Array;
 use crate::timetable::build::sorted_by_text;
 use crate::timetable::model::*;
 use crate::timetable::{Timetable, snapshot};
@@ -21,7 +22,7 @@ const REVISION: u8 = 2;
 struct Services {
     base_day: Day,
     day_count: u32,
-    bits: Vec<u32>,
+    bits: Array<u32>,
 }
 
 /// Adds the parts one after the other: only one is in memory with the network.
@@ -139,9 +140,9 @@ impl Merger {
         walks::add(&mut t);
 
         let route_text = |i: u32| t.strings.get(t.routes[i as usize].id).to_owned();
-        t.routes_by_id = sorted_by_text(t.routes.len(), route_text);
+        t.routes_by_id = sorted_by_text(t.routes.len(), route_text).into();
         let stop_text = |i: u32| t.strings.get(t.stops[i as usize].id).to_owned();
-        t.stops_by_id = sorted_by_text(t.stops.len(), stop_text);
+        t.stops_by_id = sorted_by_text(t.stops.len(), stop_text).into();
         t.version = version_of(&t);
         Ok(t)
     }
@@ -154,16 +155,17 @@ impl Merger {
         t.last_day = last.min(t.base_day + MAX_DAYS);
         t.day_count = (t.last_day - t.base_day + 1).max(1) as u32;
         let words = t.day_count.div_ceil(32) as usize;
-        t.service_bits.reserve(self.service_count as usize * words);
+        let bits = t.service_bits.as_vec();
+        bits.reserve(self.service_count as usize * words);
         for services in self.services.drain(..) {
             let shift = (services.base_day - t.base_day) as usize;
             for old in services.bits.chunks(services.day_count.div_ceil(32) as usize) {
-                let first = t.service_bits.len();
-                t.service_bits.resize(first + words, 0);
+                let first = bits.len();
+                bits.resize(first + words, 0);
                 let days = (services.day_count as usize).min(t.day_count as usize - shift);
                 for day in (0..days).filter(|d| old[d / 32] >> (d % 32) & 1 == 1) {
                     let day = day + shift;
-                    t.service_bits[first + day / 32] |= 1 << (day % 32);
+                    bits[first + day / 32] |= 1 << (day % 32);
                 }
             }
         }
@@ -196,6 +198,6 @@ pub fn merge_files(inputs: &[&std::path::Path], output: &std::path::Path) -> Res
         }
     }
     let mut network = merger.finish()?;
-    snapshot::save(&mut network, output)?;
+    snapshot::save_in_place(&mut network, output)?;
     Ok(network)
 }

@@ -1,6 +1,7 @@
 //! Compact timetable: built from GTFS, kept in a snapshot file, read by every
 //! module. It knows neither the modules nor the carriers.
 
+pub mod array;
 pub mod build;
 pub mod days;
 pub mod model;

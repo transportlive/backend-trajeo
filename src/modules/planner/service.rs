@@ -13,29 +13,47 @@ use crate::core::http::extract::Client;
 use crate::core::http::{ApiError, ApiResult};
 use crate::core::limits::rate::Rule;
 use crate::core::limits::slots::Slots;
+use crate::core::sync::lock;
 use crate::core::time::local_day;
 use crate::timetable::Timetable;
 
 /// Search buffers (about 17 MB each for four carriers), one per simultaneous search.
 pub struct Planners {
     slots: Slots,
-    pool: Mutex<Vec<Scratch>>,
+    pool: Mutex<Pool>,
+}
+
+/// Seventeen megabytes for each buffer, for the whole network.
+#[derive(Default)]
+struct Pool {
+    free: Vec<Scratch>,
+    is_used: bool,
 }
 
 impl Planners {
     pub fn new(count: usize) -> Self {
-        Self { slots: Slots::new(count), pool: Mutex::new(Vec::new()) }
+        Self { slots: Slots::new(count), pool: Mutex::default() }
     }
 
     fn with<T>(&self, timetable: &Timetable, run: impl FnOnce(&mut Scratch) -> T) -> T {
         let (stops, patterns) = (timetable.stops.len(), timetable.patterns.len());
-        let taken = self.pool.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        let taken = lock(&self.pool).free.pop();
         let mut scratch = taken
             .filter(|s| s.fits(stops, patterns))
             .unwrap_or_else(|| Scratch::new(stops, patterns));
         let result = run(&mut scratch);
-        self.pool.lock().unwrap_or_else(|e| e.into_inner()).push(scratch);
+        let mut pool = lock(&self.pool);
+        pool.free.push(scratch);
+        pool.is_used = true;
         result
+    }
+
+    /// Gives the buffers back when nobody searched since the last call.
+    pub fn rest(&self) {
+        let mut pool = lock(&self.pool);
+        if !std::mem::take(&mut pool.is_used) {
+            pool.free = Vec::new();
+        }
     }
 }
 
@@ -56,4 +74,25 @@ pub async fn plan(app: &Arc<App>, client: &Client, body: PlanBody) -> ApiResult<
     };
     let itineraries = app.planners.slots.run(work).await?;
     Ok(response::plan(feed_time, arrive_by, &itineraries))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::line_timetable;
+
+    #[test]
+    fn buffers_are_kept_while_people_search_and_given_back_after() {
+        let (t, planners) = (line_timetable(), Planners::new(2));
+        let free = || lock(&planners.pool).free.len();
+        planners.with(&t, |_| assert_eq!(free(), 0));
+        planners.rest();
+        assert_eq!(free(), 1, "used since the last call");
+        planners.with(&t, |_| assert_eq!(free(), 0, "the same one again"));
+        planners.rest();
+        planners.rest();
+        assert_eq!(free(), 0);
+        planners.with(&t, |_| {});
+        assert_eq!(free(), 1);
+    }
 }

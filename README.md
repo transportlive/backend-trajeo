@@ -91,6 +91,22 @@ L'identifiant est celui de `GET /v1/me`, communiqué par la personne elle-même 
 - Port 8080 : publié sur cette machine seulement. Pour un téléphone du même réseau, démarrer avec `BIND_ADDRESS=0.0.0.0`.
 - Sauvegarde : le volume `bus-data` contient la base `bus.db`, l'historique et les photos.
 
+## Tests, fusion et publication (GitHub)
+
+| Workflow | Quand | Ce qu'il fait |
+|---|---|---|
+| `ci.yml` | chaque branche et chaque pull request vers `main` | format, clippy, tests, dépendances, image et ses failles connues, recherche de secrets ; le contrôle `CI passed` les résume |
+| `merge.yml` | étiquette `merge` posée sur une pull request, ou fin de CI | fusionne dans `main` si l'étiquette est là **et** si `CI passed` est vert |
+| `publish.yml` | nouveau commit sur `main`, ou étiquette de version `v1.2.3` | refait tous les contrôles, construit pour amd64 et arm64, publie sur Docker Hub |
+
+Noms publiés : `edge` et `sha-…` depuis `main`, `1.2.3` et `1.2` depuis une version. Jamais `latest`. L'image ne contient que le programme : ni horaires, ni clé, ni donnée d'usager.
+
+À régler une fois dans GitHub :
+
+1. Settings > Environments : créer `docker-hub`, limité à la branche `main` et aux étiquettes `v*`. Y mettre les variables `DOCKERHUB_IMAGE` (par exemple `compte/navibee-backend`) et `DOCKERHUB_USERNAME`, et le secret `DOCKERHUB_TOKEN`, un jeton d'accès Docker Hub limité à la lecture et à l'écriture. Jamais dans un fichier.
+2. Settings > Rules : protéger `main` (pull request obligatoire, contrôle `CI passed` exigé, pas de push direct) et interdire tout push sur `latest`.
+3. Dans Docker Hub : créer le dépôt en public.
+
 ## Limites connues
 
 - Pas de vérification de l'adresse e-mail ni de réinitialisation du mot de passe : il faut un service d'envoi d'e-mails.

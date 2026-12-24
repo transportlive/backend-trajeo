@@ -8,6 +8,7 @@ use crate::modules::statistics::report::{Question, answer, published, zone_repor
 use crate::modules::statistics::*;
 
 mod damage;
+mod pieces;
 use std::fs;
 
 use crate::core::time::{Day, format_day, local_day, months_before, parse_iso_date};

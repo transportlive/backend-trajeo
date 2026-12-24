@@ -165,6 +165,47 @@ fn old_ids_get_the_prefix_of_their_carrier() {
     }
 }
 
+/// The counters keep their values, and the export its order.
+#[test]
+fn counters_of_the_version_4_are_kept_by_hour() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    drop(Database::open(&path).unwrap());
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(
+        "DROP TABLE punctuality;
+         CREATE TABLE punctuality (month TEXT NOT NULL, route_id TEXT NOT NULL,
+           stop_id TEXT NOT NULL, hour INTEGER NOT NULL, passages INTEGER NOT NULL,
+           delay_sum INTEGER NOT NULL, on_time INTEGER NOT NULL,
+           PRIMARY KEY (month, route_id, stop_id, hour)) STRICT, WITHOUT ROWID;
+         WITH RECURSIVE n (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 999)
+         INSERT INTO punctuality SELECT '2026-1' || (i % 2), 'tec:R' || (i % 7),
+           'tec:S' || (i % 11), i % 24, sum(1 + i % 9), sum(i * 10), sum(1) FROM n
+           GROUP BY 1, 2, 3, 4;",
+    )
+    .unwrap();
+    old.pragma_update(None, "user_version", 4).unwrap();
+    let lines = |db: &Connection, month: &str| -> Vec<String> {
+        let sql =
+            "SELECT printf('%s,%s,%s,%d,%d,%d,%.3f', month, route_id, stop_id, hour, passages,
+             delay_sum / passages, 1.0 * on_time / passages) FROM punctuality
+             WHERE month = ? AND passages >= 5 ORDER BY month, route_id, stop_id, hour";
+        let mut statement = db.prepare(sql).unwrap();
+        statement.query_map([month], |r| r.get(0)).unwrap().map(|line| line.unwrap()).collect()
+    };
+    let before = ["2026-10", "2026-11"].map(|month| lines(&old, month));
+    assert!(before.iter().all(|list| list.len() > 100));
+    drop(old);
+    let store = Database::open(&path).unwrap();
+    for (month, before) in ["2026-10", "2026-11"].into_iter().zip(before) {
+        let mut csv = Vec::new();
+        assert_eq!(store.export_punctuality(month, 5, &mut csv).unwrap(), before.len() as u64);
+        assert_eq!(String::from_utf8(csv).unwrap().lines().collect::<Vec<_>>(), before);
+    }
+    let (_dir, new) = self::store();
+    assert_eq!(structure(&store.write()), structure(&new.write()));
+}
+
 #[test]
 fn notifications_are_not_repeated() {
     let (_dir, store) = store();

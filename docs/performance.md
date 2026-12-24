@@ -1,0 +1,180 @@
+# What the server costs
+
+Measured on 2026-12-24. The limits and the memory of each situation are summed up
+in `architecture.md`, section 6. `research/performance.md` keeps the figures and
+the choices of the first version.
+
+"Before" is the code of the same morning. Both were measured in the same way: the
+release image in a container of 512 MB and 2 processors, the four real archives and
+recordings (about 2,600 vehicles, 595,000 trips), in replay mode.
+
+## 1. Before and after
+
+| Memory that cannot be given back (`anon`) | Before | After |
+|---|---|---|
+| At rest, four minutes after the start, median of 3 | 108 MB | 32 MB |
+| Just after 1,000 plans and other requests | 132 MB | 52 MB |
+| A minute later | 130 MB | 32 MB |
+| 1,000 sockets, one in ten on the whole country | 116 MB | 45 MB |
+| 4,000 sockets, one in five on the whole country | 183 MB | 99 MB |
+| 5,000 sockets that ask and never read | 264 to 285 MB | 119 to 227 MB |
+
+The timetable is no longer in this memory. It is a file of 60.5 MB that the system
+maps, and whose pages it takes back when it needs room: about 80 MB of file cache in
+all after a start, 25 MB after a restart. A server with less memory works, and
+reads the disk more often.
+
+| Processor | Before | After |
+|---|---|---|
+| Nobody connected, per minute (3 runs of 3 minutes) | 0.17 to 0.23 s | 0.14 to 0.20 s |
+| 4,000 sockets, per minute | 1.4 to 2.2 s | 1.7 to 2.3 s |
+| Statistics and punctuality of one day | 59.5 s | 9.7 s |
+| First start, everything to build | about 10 s | about 10 s |
+| Start with the timetables ready | 0.6 to 0.7 s | 0.4 s |
+
+At rest the gain is within the spread of the runs. The work of a refresh itself did
+not change much; section 4 gives its parts.
+
+| Disk | Before | After |
+|---|---|---|
+| Written in a day for the statistics | 616 MB | 91 MB |
+| Written in a day for the punctuality (`bus.db`) | 3,320 MB | 430 MB |
+| Positions kept, 30 days | 100 % | about 83 % for the blocks, 95 % for the index of the zones |
+| Timetables | 33 MB | 76 MB |
+| Image | 71.3 MB | 71.4 MB |
+
+| Latency, one client | Before | After |
+|---|---|---|
+| `POST /v1/plan`, median | 127 to 145 ms | 115 to 126 ms |
+| `POST /v1/plan`, 95 % | 271 to 292 ms | 237 to 274 ms |
+| `GET /v1/search`, median | 3.4 to 3.7 ms | 3.8 to 4.4 ms |
+| `GET /v1/vehicles`, whole country, median | 1.7 to 1.8 ms | 1.9 to 2.1 ms |
+| The others (departures, stops, zone, lines), median | 0.1 to 0.6 ms | the same |
+
+The two series of this table were taken 40 minutes apart on a shared computer.
+Search stayed about 0.3 ms slower in the later runs too: probably real, cause not
+looked for. For the
+planner alone, 1,024 plans with the two versions in turns (`cpus 2`, three pairs)
+took 27, 31 and 37 % less time.
+
+Requests per second, 64 clients that never pause: 21,000 before and after; the noise
+is 4 %. Data for a client: 0.7 MB an hour in a city, 13 to 14 MB an hour on the
+whole country, not changed. The list of the lines is 80 KB, compressed.
+
+## 2. What was changed
+
+- **The timetable is mapped, not read** (`timetable/array.rs`, `snapshot.rs`). The
+  file `network.bin` holds the arrays as they are in memory. It is checked whole
+  when it is opened, and replaced by its name: a file in use never changes. This is
+  one of the few places with `unsafe`; the reasons are written there. The check uses
+  ordinary reads, so an unreadable disk is an error and not a crash. The timetables
+  of the carriers stay compressed, and an old `network.bin` is built again.
+- **The feeds are read as a stream** (`carriers/gtfs_rt`): each entity is
+  converted and forgotten. Alerts with the same words share them.
+- **Two arenas for the allocator** (`Dockerfile`). By default there are four for each
+  processor of the computer, whatever the container may use, and each keeps
+  half-empty pages. 12 MB less with
+  4,000 sockets, for the same processor time.
+- **The buffers of the planner go away** when nobody searched for 30 to 60 seconds.
+  They take 17 MB for each simultaneous search.
+- **The planner looks at fewer trips** (`planner/margins.rs`). It looked for buses
+  up to three hours late on each line; it now looks as far back as the worst delay
+  that line has. 1,024 plans gave the same 3,509 journeys with both.
+- **The statistics of a quarter are a small file** until eight of them join
+  their day. Before, each quarter wrote the whole day again.
+- **The punctuality is sorted by hour first** (version 5 of the database), so a
+  quarter changes neighbouring pages. The conversion took 1.2 s and 11 MB of memory
+  for a base of 44 MB. The file doubles meanwhile, and uses the free pages later.
+- **The blocks of positions are compressed more**, once, when they are closed.
+- **The memory is looked at every 250 ms** when little is used and fewer than 64
+  clients are there, and every 50 ms otherwise. It was the busiest thread at rest.
+
+## 3. Measuring again
+
+```
+scripts/measure.sh build
+scripts/measure.sh rest | latency | rush | sockets 4000 20 | attack 5000 | stages | disk
+MEMORY=192m scripts/measure.sh latency <another image>
+```
+
+The script starts its own server, on no port of the computer, and removes it.
+`stages` and `disk` run the code of the repository and not the image. Compare
+two versions in turns (one, the other, one, the other): two series half an hour apart
+differ by more than most changes. `examples/load.rs` holds the clients,
+`examples/costs.rs` the parts.
+
+## 4. Where the time goes
+
+| Part of a refresh | Time |
+|---|---|
+| Delays of the TEC, 8.1 MB | 14 ms |
+| Delays of De Lijn, 7.6 MB | 12 ms |
+| Alerts of De Lijn, 3.5 MB | 9 ms |
+| Waiting times of the STIB, 1.1 MB | 8 ms |
+| Alerts of the TEC, 2.0 MB | 6 ms |
+| All the other feeds | 5 ms |
+| Counting the passages | 2.4 ms |
+| Estimating, placing the vehicles and encoding the frames | 6 to 9 ms |
+| History | 0.6 ms |
+
+Reading the JSON is most of it. A feed that did not change is not sent again by the
+operator and costs nothing.
+
+## 5. Tried or considered, and left out
+
+| Idea | Why not |
+|---|---|
+| One arena for the allocator | 2 MB less, for a lock shared by all the threads |
+| Smaller caches for each thread | 2 MB less |
+| zstd level 19 for the positions | 1 % smaller than level 15, and slower |
+| Higher levels for the statistics | 4 % smaller; these files are written more than once |
+| Estimating positions only when someone looks | they feed the history, the statistics and `/v1/vehicles`; 9 ms per refresh at most |
+| Protocol buffers instead of JSON | no real sample on the disk. It could spare most of the reading time; to be tried with real answers of the operators |
+| `panic`, `opt-level`, `lto` | not changed: a panic must cost one request and not the server |
+
+## 6. Risks
+
+- An unreadable sector under `network.bin` stops the process (`SIGBUS`), where a read
+  would have given an error. The service starts again, checks the file with ordinary
+  reads, and makes it again if it cannot be read. This case was reasoned, not tried.
+- Version 5 of the database cannot be opened by an older version of the server: keep
+  a copy of `bus.db` before the update.
+- The statistics of the day are read from up to nine files instead of one.
+
+## 7. How small a server
+
+First start, everything to build, then 1,000 plans and other requests:
+
+| Limit of the container | Before | After |
+|---|---|---|
+| 256 MB | works | works |
+| 192 MB | not measured | works, same latency |
+| 128 MB | killed while the four timetables are merged | works, same latency |
+| 96 MB | not measured | killed at the same place |
+
+These runs have no socket. With 5,000 silent sockets at 256 MB the
+server stays up, but another client gets only half of its answers; at 512 MB it
+gets all of them, or all but one. The limit of 512 MB therefore stays: 192 MB is enough for a
+trial, not for a public address.
+
+## 8. How to measure the memory
+
+`docker stats` shows memory and part of the file cache together, and depends on the
+moment: after a start the cache alone is 80 MB, and it goes away when something else
+needs room. Compare `anon` in `memory.stat` of the container, which cannot be given
+back, and say what was done before: `scripts/measure.sh` prints it. The version before
+these changes held 105 to 116 MB at rest, and 150 to 163 MB after some hours of use:
+the timetable (61 MB), two buffers of the planner (17 MB each) never given back,
+half-empty pages of up to 49 arenas (about 42 MB), and the alerts (6 MB).
+
+## 9. Left undone
+
+- Not measured: 24 hours with the real operators, a new timetable that arrives while
+  the server runs, the HTTP attack of `architecture.md` since these changes.
+- Protocol buffers, see section 5.
+- `a_flood_of_subscriptions_is_not_answered_one_by_one` (`tests/security.rs`) fails at
+  times on a busy computer with "0 snapshots". It sends 60 messages, the client
+  answers the first ping, and the 61st message is over the allowance of a socket
+  (`MESSAGES`, 60 at once), which closes it. When the server reads all of them before
+  its first snapshot is due, none was sent. The server does what it should; sending
+  fewer than 60 messages, still far more than the 10 snapshots allowed, should be enough.

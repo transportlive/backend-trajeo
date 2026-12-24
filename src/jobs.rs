@@ -35,6 +35,7 @@ pub fn start(app: &Arc<App>) -> JoinSet<()> {
         let mut ticks = interval(30);
         loop {
             ticks.tick().await;
+            notifier.planners.rest();
             if let Err(error) = notify::tick(&notifier).await {
                 warn!(%error, "notifications not sent");
             }
