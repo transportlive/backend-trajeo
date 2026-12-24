@@ -1,0 +1,91 @@
+# Production example: only the proxy is reachable from outside.
+#   docker compose -f deploy/docker-compose.production.yml up -d --build
+# Secrets come from .env at the root of the repository (see .env.example),
+# which is never committed. The certificate is mounted from TLS_DIR.
+name: navibee
+
+services:
+  proxy:
+    image: nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+    restart: unless-stopped
+    depends_on: [backend]
+    ports:
+      - "80:8080"
+      - "443:8443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      # fullchain.pem and privkey.pem, readable by uid 101.
+      - ${TLS_DIR:?folder of the certificate}:/etc/nginx/tls:ro
+      # Uploads in progress, 240 MB at most; see `uploads` in nginx.conf.
+      - proxy-temp:/var/cache/nginx
+    networks:
+      front:
+        ipv4_address: 172.30.0.2
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,uid=101,gid=101,mode=0700
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 64
+    ulimits:
+      nofile: 65536
+    # The rare critical errors of nginx hold a whole address. Rotation is by size:
+    # delete these files after 7 days where the logs are collected.
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  backend:
+    build: ..
+    image: bus-backend
+    restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: true
+    environment:
+      APP_ENV: production
+      FEED_MODE: live
+      DATA_DIR: /data
+      ADDRESS_INDEX: /input/addresses/addresses.idx
+      # Exactly one proxy, and only that one is believed.
+      TRUSTED_PROXIES: "1"
+      TRUSTED_PROXY_NETWORKS: 172.30.0.2
+    # No `ports`: published ports bypass the firewall of the host.
+    networks:
+      front:
+        ipv4_address: 172.30.0.3
+    volumes:
+      - bus-data:/data
+      # Filled and refreshed by scripts/update_addresses.sh.
+      - ../data/addresses:/input/addresses:ro
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 2
+    pids_limit: 128
+    ulimits:
+      nofile: 65536
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  front:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  proxy-temp:
+  bus-data:

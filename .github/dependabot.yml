@@ -1,0 +1,14 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      minor: { update-types: [minor, patch] }
+  # Digests and commit hashes are pinned: these keep them current.
+  - package-ecosystem: docker
+    directories: [/, /scripts, /deploy]
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
