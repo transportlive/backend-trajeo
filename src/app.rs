@@ -22,6 +22,7 @@ use crate::core::limits::slots::Slots;
 use crate::modules::accounts::credentials::Tokens;
 use crate::modules::addresses::AddressBook;
 use crate::modules::history::recorder::History;
+use crate::modules::network_statistics::NetworkStatistics;
 use crate::modules::notifications::push::PushSender;
 use crate::modules::open_data::PunctualityBook;
 use crate::modules::planner::service::Planners;
@@ -42,6 +43,7 @@ pub struct App {
     pub history: History,
     pub punctuality: PunctualityBook,
     pub stats: Stats,
+    pub network_statistics: NetworkStatistics,
     pub tokens: Tokens,
     pub push: Box<dyn PushSender>,
     pub sockets: AtomicUsize,
@@ -104,6 +106,10 @@ impl App {
             board,
             history: History::open(&recorded.join("history"))?,
             stats: Stats::open(&recorded.join("stats"), clock.now())?,
+            network_statistics: NetworkStatistics::open(
+                &recorded.join("network-statistics"),
+                clock.now(),
+            )?,
             punctuality: PunctualityBook::default(),
             tokens: Tokens::new(&config.jwt_secret.0)?,
             push,

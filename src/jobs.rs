@@ -68,9 +68,24 @@ pub fn start(app: &Arc<App>) {
     });
 }
 
+/// Moves the statistics of the network on. Apart from the rest: neither can keep
+/// the other from running.
+pub async fn save_network_statistics(app: &Arc<App>) {
+    // A replay shows made-up history: its trips are not added to it.
+    if app.config.is_demo() {
+        return;
+    }
+    let shared = app.clone();
+    let work = move || shared.network_statistics.flush(shared.clock.now());
+    if let Err(error) = tokio::task::spawn_blocking(work).await.map_err(Into::into).flatten() {
+        warn!(%error, "statistics of the network not saved");
+    }
+}
+
 /// Idempotent: can run at any time and any number of times.
 pub async fn maintain(app: &Arc<App>) -> Result<()> {
     app.limiter.purge();
+    save_network_statistics(app).await;
     let network_now = app.clock.now();
     let shared = app.clone();
     app.store(move |store| {

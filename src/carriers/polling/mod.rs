@@ -110,6 +110,7 @@ fn apply(shared: &Shared, carrier: &dyn Carrier, spec: &FeedSpec, feed: Realtime
         && profile.capabilities.delays
     {
         let measures = app.punctuality.observe(profile.id, &engine.timetable, &updates.items, now);
+        app.network_statistics.observe(now, feed_time, profile.id, &engine.timetable, &measures);
         app.stats.observe(now, measures);
     }
     engine.apply(profile.id, feed);
@@ -179,6 +180,11 @@ async fn follow(shared: Arc<Shared>, carrier: &'static dyn Carrier) {
                 if !spec.dated {
                     let now = shared.app.clock.now();
                     shared.engine().feeds(id).confirm(spec.kind, now);
+                }
+                if spec.kind == FeedKind::TripUpdates && carrier.profile().capabilities.delays {
+                    // Nothing new to count, but this moment was observed.
+                    let (app, time) = (&shared.app, shared.engine().feeds(id).time(spec.kind));
+                    app.network_statistics.count(app.clock.now(), time, id, &[]);
                 }
                 period
             }

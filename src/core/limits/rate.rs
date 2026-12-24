@@ -24,6 +24,8 @@ pub enum Rule {
     History,
     /// Statistics of a zone, asked for alone or by a dashboard, per address.
     Zone,
+    /// Statistics of the network and of its lines.
+    Statistics,
     /// Dashboards, per account, then per address.
     Dashboard,
     DashboardNetwork,
@@ -61,6 +63,7 @@ impl Rule {
             Self::Search | Self::Geocode => (30.0, 120.0),
             Self::Plan => (10.0, 30.0),
             Self::Zone => (30.0, 40.0),
+            Self::Statistics => (60.0, 120.0),
             Self::Dashboard => (10.0, 20.0),
             Self::DashboardNetwork => (60.0, 120.0),
             Self::History => (20.0, 60.0),
@@ -266,6 +269,7 @@ const ALL: [Rule; RULES] = [
     Rule::Plan,
     Rule::History,
     Rule::Zone,
+    Rule::Statistics,
     Rule::Dashboard,
     Rule::DashboardNetwork,
     Rule::Credentials,

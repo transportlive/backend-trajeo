@@ -221,6 +221,7 @@ async fn serve(config: Config) -> Result<()> {
         // Open sockets never end by themselves.
         let _ = tokio::time::timeout(Duration::from_secs(5), &mut server).await;
     }
+    jobs::save_network_statistics(&app).await;
     let shared = app.clone();
     app.store(move |store| {
         if !shared.config.is_demo() {

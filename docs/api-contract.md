@@ -1,4 +1,4 @@
-# API contract v1.2
+# API contract v1.3
 
 Shared by `backend-bus` (Rust) and `frontend-bus` (Expo). Change this file first, then the code.
 
@@ -152,6 +152,53 @@ Same data as JSON, for the list alternative to the map and for open data users.
 - `GET /v1/stops/{id}/departures?limit=` -> `{feedTime,items:[{routeId,tripId,headsign,scheduled,expected,cancelled,live,vehicleHandle,stopId}]}`. For a station, departures of all its platforms are merged. `cancelled` is also true when only this stop is skipped; such an entry is sorted by its scheduled time and `expected` is null. A trip without a bus on the map leaves the list one minute after its expected time.
 - `GET /v1/search?q=` -> routes and stops, accent-insensitive. When no stop matches every word as typed, words of 4 letters and more may hold one typing mistake, and those of 8 and more two; numbers never.
 - `GET /v1/alerts?routeId=&stopId=&state=active|upcoming|all&lang=&cursor=&limit=`, active alerts by default
+
+## Network statistics (v1.3)
+
+Punctuality of the network and of each line by day, ISO week, month and year, public and without an account. Built from trips observed by this service: nothing exists before its first whole day. Computed once a day, after midnight; a period in progress goes up to yesterday.
+
+A **period** is written `2027-03-05`, `2027-W09` (ISO week), `2027-03` or `2027`, from 2020 on, in Brussels time.
+
+### `GET /v1/statistics/range`
+
+-> `{demo,from?,to?,collecting,latest?:{day,week,month,year},carriers:[{id,from,to}]}`. `from`, `to` (dates) and `latest` (periods) are null before the first whole day; `collecting` says that trips are being counted now. Carriers that publish no delay are not in the list.
+
+### `GET /v1/statistics/network?period=&carrier=&kind=&days=&years=`
+
+`carrier` and `kind` default to all; `days` = `all` (default), `working` (Monday to Friday without Belgian public holidays) or `resting`; `years` 1 to 10, default 5. -> `Report`.
+
+### `GET /v1/statistics/lines/{routeId}?period=&days=&years=`
+
+`Report` with `line`. `routeId` may be an id of an earlier timetable; `line.routeId` is the last known one. 404 when nothing was ever counted under this id.
+
+### `GET /v1/statistics/lines?period=&carrier=&kind=&days=&order=&limit=`
+
+Ranking. `order` = `late` (default, least punctual first), `punctual` or `cancelled`; `limit` 1 to 50, default 10. -> `{demo,period:Period,minimumTrips,ranked,tooSmall,items:[Line + Figures]}`. Only lines with `minimumTrips` measured trips are ranked (30 for a day or a week, 100 beyond); `tooSmall` counts the others.
+
+```
+Report     {demo,line?:Line,period:Period,navigation:{previous?,next?,units:{day,week,month,year}},
+            figures?:Totals,parts:[{period,figures?:Totals}],hours?:[Figures + {hour:0..23}],
+            previous?:Comparison,years:[Comparison]}
+            figures null = nothing observed
+            parts: days of a week or month, months of a year, those to come included; empty for a day
+            hours: null for a line, except for whole months that are over with days=all; then only trips and onTimeShare
+            navigation: null = no data that way; units = the periods of each length around this one
+Period     {id,unit:"day"|"week"|"month"|"year",from,to,until?,complete}     dates; until = last counted day when not complete
+Figures    {trips?,onTimeShare?,medianDelay?,p90Delay?,cancelled?,cancelledShare?}
+Totals     Figures + {observedShare,observedDays,workingDays,carriers:[id]}
+Comparison {period:Period,figures?:Totals,caveats:["coverage"|"carriers"|"days"|"sample"]}
+Line       {routeId,carrierId,kind,shortName,longName}
+```
+
+- **A trip** counts once, when it passes the middle of its route, at the time it was observed. `trips` = measured trips, without the cancelled ones; `cancelledShare` = cancelled / (measured + cancelled). On time: less than 1 min early and less than 3 min late. Delays in seconds.
+- **Rounding**: counts to the nearest 5, null under 5, zero included. Shares by steps of 0.05 under 100 trips, 0.01 under 1,000, 0.001 beyond. Median from 5 trips, `p90Delay` from 10. The sum of the parts may differ from the total.
+- **A line**: its days with fewer than 5 trips are left out, and only join the total of a whole month once that month is over.
+- **Coverage**: `observedShare` = part of the time during which delays were received, mean of `carriers`.
+- **`previous`** = the period before; for a day, the same weekday a week earlier. **`years`** = the same month, week number or year, newest first; for a day, the same weekday of the same ISO week. The asked period is in the list. Week 53 only meets years that have one. When the asked period is not over, the others stop at the same point (`until`).
+- **`caveats`**: `coverage` (observed shares more than 0.15 apart, or one under 0.5), `carriers` (not the same ones), `days` (share of weekends and holidays more than 0.1 apart), `sample` (no share can be given). With `coverage`, `carriers` or `sample`, do not show a difference. Ignore the difference too for a value you do not know.
+- **Caching**: strong `ETag`, `If-None-Match` -> 304. `Cache-Control: public, max-age=86400` when every month behind the answer is over, else 600.
+- **Errors**: 400 for an unknown period, carrier, kind or value; 404 for an unknown line; 429 beyond the limit (`Statistics`: 60 at once, 120 a minute, per address); 503 when the server is busy.
+- `demo: true`: made-up figures of a server in replay mode; the app says so on every page.
 
 ## Address search
 

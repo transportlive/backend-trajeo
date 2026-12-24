@@ -11,6 +11,7 @@ pub mod favorites;
 pub mod history;
 pub mod moderation;
 pub mod network;
+pub mod network_statistics;
 pub mod notifications;
 pub mod open_data;
 pub mod photos;
