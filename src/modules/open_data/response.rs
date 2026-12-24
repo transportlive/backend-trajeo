@@ -1,4 +1,4 @@
-//! A dataset as described to the public.
+//! Live figures, and a dataset as described to the public.
 
 use serde::Serialize;
 
@@ -17,4 +17,19 @@ pub struct Dataset {
     pub license: &'static str,
     pub attribution: String,
     pub method: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveStats {
+    pub feed_time: i64,
+    pub vehicles: usize,
+    /// Vehicles with a known delay.
+    pub measured: usize,
+    pub on_time: usize,
+    pub late: usize,
+    pub early: usize,
+    pub on_time_definition_seconds: i32,
+    pub cancelled_trips: usize,
+    pub active_routes: usize,
 }

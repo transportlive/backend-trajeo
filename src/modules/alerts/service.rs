@@ -2,15 +2,12 @@
 
 use std::cmp::Reverse;
 
-use serde_json::{Value, json};
-
 use super::dto::AlertFilter;
-use super::response::{AlertView, alert_view};
+use super::response::{AlertList, AlertView, alert_view};
 use crate::app::App;
 use crate::carriers::model::Alert;
-use crate::core::http::ApiResult;
-use crate::modules::network::model::Selection;
-use crate::modules::network::service::platforms_of;
+use crate::carriers::selection::Selection;
+use crate::core::http::{ApiError, ApiResult};
 use crate::modules::vehicles::model::LiveState;
 
 pub fn alerts_where(
@@ -36,7 +33,7 @@ fn is_in(state: &LiveState, alert: &Alert, selection: &Selection) -> bool {
         && (routes.peek().is_none() || routes.any(|r| selection.has_route(t, r)))
 }
 
-pub fn list(app: &App, filter: &AlertFilter) -> ApiResult<Value> {
+pub fn list(app: &App, filter: &AlertFilter) -> ApiResult<AlertList> {
     let state = app.state();
     let now = app.clock.now();
     let wanted = filter.period()?;
@@ -44,9 +41,9 @@ pub fn list(app: &App, filter: &AlertFilter) -> ApiResult<Value> {
     // An alert names platforms: a station stands for all of its own.
     let stops: Option<Vec<String>> = match &filter.stop_id {
         Some(id) => {
-            let (index, platforms) = platforms_of(&state, id)?;
             let t = &state.timetable;
-            let ids = platforms.into_iter().chain([index]);
+            let index = t.find_stop(id).ok_or_else(|| ApiError::not_found("unknown stop"))?;
+            let ids = t.boarding(index).into_iter().chain([index]);
             Some(ids.map(|s| t.text(t.stops[s as usize].id).to_owned()).collect())
         }
         None => None,
@@ -63,6 +60,7 @@ pub fn list(app: &App, filter: &AlertFilter) -> ApiResult<Value> {
     matching.sort_by_key(|a| (Reverse(a.active_since(now)), &a.id));
     let page = matching.iter().skip(offset).take(limit);
     let items: Vec<_> = page.map(|a| alert_view(a, filter.language(), now)).collect();
-    let next = (offset + items.len() < matching.len()).then(|| (offset + items.len()).to_string());
-    Ok(json!({"feedTime": state.alerts_time, "items": items, "nextCursor": next}))
+    let end = offset + items.len();
+    let next_cursor = (end < matching.len()).then(|| end.to_string());
+    Ok(AlertList { feed_time: state.alerts_time, items, next_cursor })
 }

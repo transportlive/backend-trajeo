@@ -4,7 +4,9 @@
 //! are stored together, sorted by start time. A trip points to a *profile*:
 //! arrival and departure offsets shared by all trips with the same rhythm.
 
+use std::collections::HashSet;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use bytemuck::{Pod, Zeroable};
 
@@ -216,6 +218,8 @@ pub struct Timetable {
     /// Accent-free lower-case names, same index as `stops`: one line for each
     /// language in which the name differs.
     pub search_names: Strings,
+    /// Not in the file; see `importance`.
+    pub importance: OnceLock<Vec<(u8, u8)>>,
 
     pub patterns: Vec<Pattern>,
     pub pattern_stops: Vec<u32>,
@@ -264,6 +268,56 @@ impl Timetable {
             .binary_search_by(|&i| self.text(self.stops[i as usize].id).cmp(id))
             .ok()
             .map(|at| self.stops_by_id[at])
+    }
+
+    /// Id of a route, unless it is `NONE`.
+    pub fn route_id(&self, route: u32) -> Option<String> {
+        self.routes.get(route as usize).map(|r| self.text(r.id).to_owned())
+    }
+
+    /// Route indexes of the ids, `None` for an empty list. Unknown ids simply
+    /// match nothing.
+    pub fn route_set(&self, ids: &[String]) -> Option<HashSet<u32>> {
+        (!ids.is_empty()).then(|| ids.iter().filter_map(|id| self.find_route(id)).collect())
+    }
+
+    /// Smaller = more likely to be the one meant by the name of a town; see `rank`.
+    /// Computed once for all, some tens of milliseconds at the first call.
+    pub fn importance(&self, stop: u32) -> (u8, u8) {
+        let all = || (0..self.stops.len() as u32).map(|s| self.rank(s)).collect();
+        self.importance.get_or_init(all)[stop as usize]
+    }
+
+    /// A railway station, then the metro, then the others. For equal kinds, where
+    /// most vehicles call, there and within walking distance: the main station of a
+    /// town is where the other lines meet.
+    fn rank(&self, stop: u32) -> (u8, u8) {
+        if self.stops[stop as usize].parent != NONE {
+            return (u8::MAX, u8::MAX);
+        }
+        let kinds = self.stops[stop as usize].kinds;
+        let class = match kinds {
+            _ if kinds & TRAIN != 0 => 0,
+            _ if kinds & METRO != 0 => 1,
+            _ => 2,
+        };
+        let mut around = self.boarding(stop);
+        let links = around.iter().flat_map(|&p| self.stop_transfers(p)).map(|l| l.to);
+        around.extend(links.collect::<Vec<_>>());
+        around.sort_unstable();
+        around.dedup();
+        let uses = around.into_iter().flat_map(|p| self.stop_uses(p));
+        let trips: u32 = uses.map(|u| self.patterns[u.pattern as usize].trip_count).sum();
+        // Powers of two: a small difference must not outweigh the name.
+        (class, trips.leading_zeros() as u8)
+    }
+
+    /// The platforms behind a stop: those of a station, or the stop itself.
+    pub fn boarding(&self, stop: u32) -> Vec<u32> {
+        match self.platforms(stop) {
+            [] => vec![stop],
+            list => list.to_vec(),
+        }
     }
 
     pub fn find_trip(&self, id: &str) -> Option<u32> {

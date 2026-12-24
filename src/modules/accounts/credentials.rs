@@ -91,6 +91,7 @@ impl Tokens {
     }
 
     /// Keyed hash: means nothing without the secret of this server.
+    #[expect(clippy::expect_used, reason = "a key of any length is valid")]
     pub fn pseudonym(&self, parts: &[&str]) -> [u8; 16] {
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.device_key).expect("any key length");
         for part in parts {

@@ -5,17 +5,18 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 use tracing::{info, warn};
 
-use super::block::STEP_SECONDS;
-use super::circle::Circle;
-use super::recorder::{BLOCK_SECONDS, History};
+use super::model::{BLOCK_SECONDS, Passage, Passages, STEP_SECONDS, ZoneError};
+use super::recorder::History;
 use super::segment::{Before, Root, Segment, build, merge};
+use crate::core::circle::Circle;
+use crate::core::files::write_atomic;
 
 const HOUR_BLOCKS: i64 = 4;
 const HOUR: i64 = HOUR_BLOCKS * BLOCK_SECONDS;
@@ -23,39 +24,6 @@ const DAY: i64 = 86_400;
 /// Recent blocks that a question can read directly. The hourly work normally
 /// leaves at most six.
 const MAX_LOOSE: usize = 12;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Passage {
-    /// First instant inside the circle, estimated between two frames.
-    pub time: i64,
-    /// Position in `Passages::routes`.
-    pub route: u32,
-    /// Whole minutes.
-    pub delay: Option<i16>,
-}
-
-#[derive(Debug, Default)]
-pub struct Passages {
-    pub list: Vec<Passage>,
-    pub routes: Vec<String>,
-    /// Recorded steps of each block of the period: start and one bit for each.
-    pub recorded: Vec<(i64, u32)>,
-}
-
-#[derive(Debug)]
-pub enum ZoneError {
-    /// The client left.
-    Stopped,
-    /// The index of the recent history is still being written.
-    NotReady,
-    Failed(anyhow::Error),
-}
-
-impl<E: Into<anyhow::Error>> From<E> for ZoneError {
-    fn from(error: E) -> Self {
-        Self::Failed(error.into())
-    }
-}
 
 /// Segments on disk: end of each one by its start.
 pub struct ZoneIndex {
@@ -113,7 +81,7 @@ impl ZoneIndex {
 
     /// Writes a segment, then forgets those that it replaces.
     fn put(&self, start: i64, end: i64, bytes: &[u8], replaced: &[(i64, i64)]) -> Result<()> {
-        write_file(&self.path(start, end), bytes)?;
+        write_atomic(&self.path(start, end), bytes)?;
         let mut segments = self.lock();
         for old in replaced {
             segments.remove(&old.0);
@@ -130,16 +98,6 @@ impl ZoneIndex {
         let segment = found.and_then(|(start, end)| self.open_segment(start, end).ok());
         segment.map(|s| s.header.roots()).unwrap_or_default()
     }
-}
-
-/// Complete or absent, never half written.
-pub fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    let temporary = path.with_extension("tmp");
-    let mut file = File::create(&temporary)?;
-    std::io::Write::write_all(&mut file, bytes)?;
-    file.sync_all()?;
-    fs::rename(temporary, path)?;
-    Ok(())
 }
 
 impl History {

@@ -7,6 +7,8 @@
 //! Usage: demo_history <timetable.bin> <data dir> <end, unix time> [days]
 //!        demo_history accuracy <timetable.bin> <end, unix time>
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -16,15 +18,16 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use bus_backend::carriers::Registry;
 use bus_backend::carriers::model::Capabilities;
+use bus_backend::core::circle::Circle;
 use bus_backend::core::geo::{Point5, distance};
 use bus_backend::core::time::{
     Day, format_day, local_day, local_hour, local_minutes, service_origin,
 };
-use bus_backend::modules::history::block::{Frame, Point, STEP_SECONDS};
-use bus_backend::modules::history::circle::Circle;
-use bus_backend::modules::history::recorder::{BLOCK_SECONDS, History};
+use bus_backend::modules::history::block::{Frame, Point};
+use bus_backend::modules::history::model::{BLOCK_SECONDS, STEP_SECONDS};
+use bus_backend::modules::history::recorder::History;
 use bus_backend::modules::statistics::Stats;
-use bus_backend::modules::statistics::day::{Measure, Quarter};
+use bus_backend::modules::statistics::model::{Measure, Quarter};
 use bus_backend::modules::vehicles::frame::UNKNOWN_BYTE;
 use bus_backend::timetable::{Timetable, snapshot};
 

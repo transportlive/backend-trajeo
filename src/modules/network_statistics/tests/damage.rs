@@ -2,11 +2,12 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use super::super::container::{Container, ReadError};
+use super::super::container::Container;
 use super::super::journal;
 use super::super::model::{Period, Scope};
 use super::super::report::Subject;
 use super::*;
+use crate::core::files::ReadError;
 use crate::core::time::{format_day, local_day};
 
 /// Trips and coverage of a period, for the network and each line.

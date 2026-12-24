@@ -4,9 +4,9 @@ use serde::Deserialize;
 
 use crate::carriers::Registry;
 use crate::carriers::model::Alert;
+use crate::carriers::selection::Selection;
 use crate::core::http::extract::{parse_cursor, parse_ids};
 use crate::core::http::{ApiError, ApiResult};
-use crate::modules::network::model::Selection;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

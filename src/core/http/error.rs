@@ -75,6 +75,7 @@ impl ApiError {
         Self { retry_after: Some(5), ..Self::unavailable("too busy, try again in a moment") }
     }
 
+    /// The user already has as many as allowed.
     pub fn quota(message: impl Into<String>) -> Self {
         Self::new(StatusCode::CONFLICT, "conflict", message)
     }
@@ -96,7 +97,8 @@ impl ApiError {
 
     /// Logs the cause, tells the client nothing about it.
     pub fn internal(cause: impl std::fmt::Display) -> Self {
-        error!(%cause, "internal error");
+        // With the chain of causes, for the errors that have one.
+        error!(cause = %format_args!("{cause:#}"), "internal error");
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", "internal error")
     }
 }

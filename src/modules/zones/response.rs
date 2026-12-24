@@ -1,36 +1,62 @@
 //! A saved zone, and the figures of a circle.
 
-use serde_json::{Value, json};
+use serde::Serialize;
 
 use super::model::Zone;
-use crate::modules::statistics::area::Area;
-use crate::modules::statistics::response::ZoneReport;
+use crate::core::http::extract::Position;
+use crate::modules::statistics::model::{Coverage, DayCount, HourCount, RouteDelay, ZoneReport};
 
-pub fn zone_view(zone: &Zone) -> Value {
-    json!({
-        "id": zone.id,
-        "name": zone.name,
-        "center": {"lat": zone.lat, "lon": zone.lon},
-        "radiusMeters": zone.radius,
-    })
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZoneView {
+    pub id: String,
+    pub name: String,
+    pub center: Position,
+    pub radius_meters: u32,
 }
 
-/// `carriers`: those whose positions are recorded.
-pub fn statistics(
-    area: &Area,
-    report: &ZoneReport,
+impl From<&Zone> for ZoneView {
+    fn from(zone: &Zone) -> Self {
+        Self {
+            id: zone.id.clone(),
+            name: zone.name.clone(),
+            center: Position { lat: zone.lat, lon: zone.lon },
+            radius_meters: zone.radius,
+        }
+    }
+}
+
+/// `A` = the circle that was really counted.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZoneFigures<'a, A> {
     demo: bool,
-    carriers: &[&'static str],
-) -> Value {
-    json!({
-        "demo": demo,
-        "carriers": carriers,
-        "zone": area.view(),
-        "coverage": report.coverage,
-        "passages": report.passages,
-        "medianDelay": report.median_delay,
-        "vehiclesPerHour": report.hours,
-        "routes": report.routes,
-        "days": report.days,
-    })
+    /// Those whose positions are recorded.
+    carriers: &'a [&'static str],
+    zone: A,
+    coverage: Coverage,
+    passages: Option<u64>,
+    median_delay: Option<i32>,
+    vehicles_per_hour: &'a [HourCount],
+    routes: &'a [RouteDelay],
+    days: &'a [DayCount],
+}
+
+pub fn statistics<'a, A>(
+    zone: A,
+    report: &'a ZoneReport,
+    demo: bool,
+    carriers: &'a [&'static str],
+) -> ZoneFigures<'a, A> {
+    ZoneFigures {
+        demo,
+        carriers,
+        zone,
+        coverage: report.coverage,
+        passages: report.passages,
+        median_delay: report.median_delay,
+        vehicles_per_hour: &report.hours,
+        routes: &report.routes,
+        days: &report.days,
+    }
 }

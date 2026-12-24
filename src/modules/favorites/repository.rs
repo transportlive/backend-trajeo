@@ -1,8 +1,8 @@
 //! Followed lines and stops.
 
-use rusqlite::{Row, params};
+use rusqlite::{OptionalExtension, Row, params};
 
-use super::model::{Favorite, FavoriteKind};
+use super::model::{Favorite, FavoriteKind, MAX_FAVORITES};
 use crate::core::database::{Database, Result};
 
 fn favorite_row(row: &Row) -> rusqlite::Result<Favorite> {
@@ -32,25 +32,28 @@ impl Database {
         )
     }
 
-    pub fn put_favorite(&self, f: &Favorite) -> Result<()> {
-        self.write().execute(
-            "INSERT INTO favorites (user_id, kind, id, alerts, delay_minutes, days, from_minute,
-             to_minute, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+    /// When it was first saved, or `None` for a new one past the limit.
+    pub fn put_favorite(&self, f: &Favorite) -> Result<Option<i64>> {
+        // One statement: two requests at once cannot both take the last place.
+        let sql = "INSERT INTO favorites (user_id, kind, id, alerts, delay_minutes, days,
+             from_minute, to_minute, created_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+             WHERE EXISTS (SELECT 1 FROM favorites WHERE user_id = ?1 AND kind = ?2 AND id = ?3)
+             OR (SELECT COUNT(*) FROM favorites WHERE user_id = ?1) < ?10
              ON CONFLICT DO UPDATE SET alerts = ?4, delay_minutes = ?5, days = ?6,
-             from_minute = ?7, to_minute = ?8",
-            params![
-                f.user_id,
-                f.kind.as_str(),
-                f.id,
-                f.alerts,
-                f.delay_minutes,
-                f.days,
-                f.from_minute,
-                f.to_minute,
-                f.created_at
-            ],
-        )?;
-        Ok(())
+             from_minute = ?7, to_minute = ?8 RETURNING created_at";
+        let values = params![
+            f.user_id,
+            f.kind.as_str(),
+            f.id,
+            f.alerts,
+            f.delay_minutes,
+            f.days,
+            f.from_minute,
+            f.to_minute,
+            f.created_at,
+            MAX_FAVORITES
+        ];
+        Ok(self.write().query_row(sql, values, |r| r.get(0)).optional()?)
     }
 
     pub fn delete_favorite(&self, user_id: &str, kind: FavoriteKind, id: &str) -> Result<bool> {

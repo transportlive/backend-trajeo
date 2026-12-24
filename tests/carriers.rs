@@ -1,6 +1,8 @@
 //! Several carriers together. The second one only exists here: what it takes to
 //! add a carrier is its own description and a place in the registry.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 mod common;
 
 use std::collections::HashMap;
@@ -16,7 +18,7 @@ use bus_backend::carriers::{Carrier, Decoder, Registry, gtfs_rt, tec};
 use bus_backend::core::clock::Clock;
 use bus_backend::testing::fixture;
 use bus_backend::timetable::Timetable;
-use bus_backend::timetable::build::{Import, Limits, build};
+use bus_backend::timetable::build::{Import, Limits, build, whole};
 use bus_backend::timetable::days::DayCache;
 use bus_backend::timetable::naming::{Naming, TripIds};
 use common::{Bench, now};
@@ -64,7 +66,7 @@ impl Carrier for Hills {
 
     fn import(&self) -> Import {
         let limits = Limits { file_bytes: 1_000_000, rows: 10_000 };
-        Import { naming: NAMING, limits, clean_name: str::to_owned }
+        Import { naming: NAMING, limits, clean_name: str::to_owned, platform: whole }
     }
 
     fn feeds(&self) -> &'static [FeedSpec] {

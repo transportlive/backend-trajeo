@@ -94,8 +94,8 @@ L'identifiant est celui de `GET /v1/me`, communiqué par la personne elle-même 
 ## Limites connues
 
 - Pas de vérification de l'adresse e-mail ni de réinitialisation du mot de passe : il faut un service d'envoi d'e-mails.
-- La marche est estimée à vol d'oiseau × 1,3, aussi entre deux opérateurs. Les temps de marche que la SNCB donne entre deux gares voisines ne sont pas utilisés.
+- La marche est estimée à vol d'oiseau × 1,3, aussi entre deux opérateurs. Les temps de marche que la SNCB donne entre deux gares voisines ne sont pas utilisés : presque tous valent 4 minutes, la marge déjà comptée avec un train, en plus de la marche.
 - De Lijn et la SNCB ne publient pas de positions : elles sont estimées d'après l'horaire et le dernier retard connu, et signalées comme telles.
-- La part observée des statistiques (`observedShare`) est commune à tous les opérateurs : si un seul se tait, elle ne baisse pas.
+- La part observée des statistiques (`observedShare`) est commune à tous les opérateurs : si un seul se tait, elle ne baisse pas. Les statistiques du réseau, elles, la comptent par opérateur.
 - Les retards calculés d'après la position s'écartent de ceux de l'opérateur (médiane 15 s plus tôt, de 3 min 30 plus tôt à 3 min 9 plus tard pour 90 % des bus de l'échantillon).
 - En mode `replay`, l'horloge n'atteint jamais le lendemain : les points ne sont donc pas attribués.

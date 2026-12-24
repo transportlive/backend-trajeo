@@ -4,7 +4,7 @@
 
 ## 0. Suivi des corrections (24 décembre 2026)
 
-Les sections 1 à 5 décrivent l'état **avant** correction. N1 à N11 et les réserves sur F6, F9, F12 et F13 sont corrigés ; N6 est réduit, le reste relève d'une décision du propriétaire. Chaque correction part d'un test vu en échec (`tests/audit2.rs`, douze tests, et des tests unitaires) ou d'un essai scripté sur l'ancienne image. Essais mémoire : conteneur seul, sans proxy, attaque lancée depuis un autre conteneur.
+Les sections 1 à 5 décrivent l'état **avant** correction. N1 à N11 et les réserves sur F6, F9, F12 et F13 sont corrigés ; N6 est réduit, le reste relève d'une décision du propriétaire. Chaque correction part d'un test vu en échec (`tests/abuse.rs`, douze tests, et des tests unitaires) ou d'un essai scripté sur l'ancienne image. Essais mémoire : conteneur seul, sans proxy, attaque lancée depuis un autre conteneur.
 
 | # | État | Correction | Preuve |
 |---|---|---|---|
@@ -13,17 +13,17 @@ Les sections 1 à 5 décrivent l'état **avant** correction. N1 à N11 et les r�
 | N2 bis | Corrigé, **trouvé pendant la correction** | Dix mille connexions (50 adresses) qui demandent de petites réponses sans les lire : ni N2 ni le budget ne les voient, la mémoire est dans le noyau. Bornes à la source : 512 connexions qui démarrent, 1 024 requêtes en traitement, 128 en attente. En dernier recours, `src/pressure.rs` surveille la mémoire du conteneur : à 65 %, coupe les connexions qui ne lisent pas ; à 75 %, refuse les nouvelles | 384 Mo, HTTP puis WebSocket, reconnexion continue pendant 45 s. Avant : arrêt. Après : pic de 300 à 331 Mo ; l'autre client reçoit 10 réponses sur 13 en HTTP, 15 sur 15 en WebSocket. Dans 512 Mo : 395 Mo au plus, 11 sur 12 et 15 sur 15 |
 | N3 | Corrigé | 32 Ko par défaut, 6 Mo pour les seules photos ; 2 envois par client, 40 en tout, sur un volume ; plus aucune réponse rangée dans `/tmp` | Vrai nginx, 8 adresses. Avant : 160 lecteurs lents remplissent `/tmp`, une photo reçoit 500, 52 erreurs « No space left ». Après : `/tmp` vide, les autres clients servis |
 | N4 | Corrigé | Chaque règle vaut aussi pour le /48, quatre fois plus large | Connexions depuis un /48 pendant 12 s : 1 963 mots de passe vérifiés avant, 87 après ; attente d'un autre client de 2,1 s à 0 |
-| N5 | Corrigé | Tableau de bord limité aussi par adresse ; une zone non lue y compte comme une question de zone | `n5_…` ; pendant l'attaque N1, la victime reçoit toutes ses réponses |
-| N6 | **Réduit** | Zone sur une grille de 250 m, heures entières, comptes par pas de cinq et absents sous cinq, partout ; la zone comptée est renvoyée. `HISTORY_FILM` retire le film | `n6_…` (deux tests). Le film montre chaque bus : coupé par défaut (`none`) depuis la décision du propriétaire du 24 décembre 2026 |
+| N5 | Corrigé | Tableau de bord limité aussi par adresse ; une zone non lue y compte comme une question de zone | `one_address_does_not_take_every_dashboard` ; pendant l'attaque N1, la victime reçoit toutes ses réponses |
+| N6 | **Réduit** | Zone sur une grille de 250 m, heures entières, comptes par pas de cinq et absents sous cinq, partout ; la zone comptée est renvoyée. `HISTORY_FILM` retire le film | `a_single_bus_is_not_described`, `two_close_questions_have_the_same_answer`, `the_film_can_be_turned_off_without_the_statistics` (deux tests). Le film montre chaque bus : coupé par défaut (`none`) depuis la décision du propriétaire du 24 décembre 2026 |
 | N7 | Corrigé | Journal d'erreurs limité aux erreurs critiques ; refus de débit non journalisés | Même rafale : 958 lignes avec adresse avant, 0 après |
-| N8 | Corrigé | Poids d'au moins 0,6, donc une position vérifiée | `n8_…` |
-| N9 | Corrigé | Seul un vote avec position vérifiée entre dans les statistiques | `n9_…` ; collecte réelle non essayée |
-| N10 | Corrigé | Après la durée des positions, un mois devient un seul bloc sans case de moins de 5 | `n10_…`, `old_months_answer_like_their_days` |
+| N8 | Corrigé | Poids d'au moins 0,6, donc une position vérifiée | `a_body_needs_someone_who_is_there` |
+| N9 | Corrigé | Seul un vote avec position vérifiée entre dans les statistiques | `only_checked_reports_enter_the_statistics` ; collecte réelle non essayée |
+| N10 | Corrigé | Après la durée des positions, un mois devient un seul bloc sans case de moins de 5 | `counters_of_a_single_passage_do_not_last`, `old_months_answer_like_their_days` |
 | N11 | Corrigé | Plafonds par ligne, par champ et au total ; conteneur limité ; index entièrement relu avant d'être adopté | Fichier piégé de 1,5 Go : arrêt (137) avant, erreur claire après. Registre **synthétique** de 1,56 million d'adresses : 1,2 s dans 512 Mo |
 | F6 | Corrigé | Essais comptés par /48. Après 100 échecs, un appareil nouveau attend 3 s, il n'est plus refusé | Depuis un /48 puis 130 réseaux : le propriétaire entre à chaque fois |
 | F9 | Corrigé | Voir N4 | Voir N4 |
 | F12 | Corrigé | Table pleine : l'entrée la moins utilisée cède sa place | `a_full_table_still_welcomes_newcomers` : 2 000 nouveaux venus sur 2 000 refusés avant, 0 après |
-| F13 | Corrigé | Un signalement de chaque réseau avant le deuxième d'un autre | `f13_…` |
+| F13 | Corrigé | Un signalement de chaque réseau avant le deuxième d'un autre | `every_network_is_heard_first` |
 
 **Ce qui reste possible.** Une centaine d'adresses peuvent occuper le budget de réponses : le replay répond alors 503 une vingtaine de secondes, le reste du service continue. Vingt adresses peuvent occuper les 40 places d'envoi de photos. Le film (N6) est coupé par défaut, par décision du propriétaire.
 

@@ -3,8 +3,7 @@
 use serde::Deserialize;
 
 use crate::core::http::{ApiError, ApiResult};
-use crate::modules::photos::images::Area;
-use crate::modules::photos::model::PhotoStatus;
+use crate::modules::photos::model::{Area, PhotoStatus};
 
 fn check_reason(reason: &str) -> ApiResult<()> {
     if reason.trim().is_empty() || reason.chars().count() > 1_000 {

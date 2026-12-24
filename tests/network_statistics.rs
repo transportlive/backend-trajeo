@@ -1,5 +1,7 @@
 //! `/v1/statistics/*` over HTTP, and its place in the service.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 mod common;
 
 use std::time::Duration;
@@ -9,7 +11,7 @@ use axum::http::Request;
 use bus_backend::core::clock::Clock;
 use bus_backend::core::time::{Day, format_day, local_time_on};
 use bus_backend::jobs;
-use bus_backend::modules::statistics::day::Measure;
+use bus_backend::modules::statistics::model::Measure;
 use bus_backend::testing::DAY;
 use common::*;
 use serde_json::{Value, json};
@@ -158,7 +160,7 @@ async fn the_live_poller_feeds_the_statistics() {
             }
         }
         assert_eq!(is_seen, expected);
-        jobs::save_network_statistics(&app).await;
+        jobs::save_network_statistics(&app).await.unwrap();
         assert!(dir.path().read_dir().unwrap().count() > 0);
         poller.abort();
     }

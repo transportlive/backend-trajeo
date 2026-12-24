@@ -1,5 +1,7 @@
 //! Accounts, favourites, notifications, reports, photos.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 mod common;
 
 use axum::body::Body;
@@ -198,7 +200,7 @@ async fn points_come_the_next_morning() {
     for token in &tokens {
         bench.post_as(token, REPORTS, report(handle, 1, ON_BOARD)).await.expect(200);
     }
-    bus_backend::jobs::settle_points(&bench.app).await.unwrap();
+    bus_backend::modules::reports::service::settle_points(&bench.app).await.unwrap();
     let today = bench.get_as(&tokens[0], "/v1/me/progress").await.expect(200);
     assert_eq!(today["points"], 0, "not on the same day");
 

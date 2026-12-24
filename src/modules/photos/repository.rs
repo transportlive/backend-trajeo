@@ -89,6 +89,15 @@ impl Database {
         Ok(self.one(sql, &[&user_id], |r| r.get(0))?.unwrap_or_default())
     }
 
+    /// Approved photos of a user, and different models of vehicles on them.
+    pub fn approved_photos(&self, user_id: &str) -> Result<(usize, usize)> {
+        let sql = "SELECT COUNT(*), COUNT(DISTINCT vehicle_model) FROM photos
+                   WHERE user_id = ?1 AND status = 'approved'";
+        let counts: Option<(i64, i64)> =
+            self.one(sql, &[&user_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(counts.map_or((0, 0), |(photos, models)| (photos as usize, models as usize)))
+    }
+
     pub fn photo_ids(&self) -> Result<Vec<String>> {
         self.list("SELECT id FROM photos", &[], |r| r.get(0))
     }
@@ -97,7 +106,7 @@ impl Database {
         self.one(&format!("{PHOTO} WHERE p.id = ?1"), &[&id], photo_row)
     }
 
-    pub fn photos(&self, f: &PhotoFilter, offset: u32, limit: u32) -> Result<Vec<Photo>> {
+    pub fn photos(&self, f: &PhotoFilter, offset: u32, limit: i64) -> Result<Vec<Photo>> {
         let sql = format!(
             "{PHOTO} WHERE (?1 IS NULL OR p.user_id = ?1) AND (?2 IS NULL OR p.status = ?2)
              AND (?3 IS NULL OR p.route_id = ?3) AND (?4 IS NULL OR p.vehicle_model = ?4)

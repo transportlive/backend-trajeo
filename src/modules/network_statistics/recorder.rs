@@ -3,21 +3,22 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
+use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard};
 
 use anyhow::{Context, Result};
 use tracing::{info, warn};
 
 use super::answers::Answers;
 use super::block::{Head, with_day};
-use super::container::ReadError;
 use super::day::{DayTotals, QUARTER, Quarter, STEP};
 use super::directory::Directory;
 use super::journal;
 use super::model::LineInfo;
 use super::repository::Files;
+use crate::core::files::ReadError;
+use crate::core::sync::lock;
 use crate::core::time::{Day, local_day, month_start};
-use crate::modules::statistics::day::Measure;
+use crate::modules::statistics::model::Measure;
 use crate::timetable::Timetable;
 use crate::timetable::model::{METRO, TRAIN, TRAM, kind_bit};
 
@@ -130,10 +131,6 @@ pub struct NetworkStatistics {
     pub(super) answers: Answers,
     /// One writer at a time.
     writer: Mutex<()>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The lines of a timetable.

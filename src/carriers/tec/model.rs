@@ -1,6 +1,8 @@
 //! Who the operator is, and what it publishes.
 
+use super::names::town;
 use crate::carriers::model::{Capabilities, FeedKind, FeedSpec, Profile};
+use crate::core::names::split_platform;
 use crate::timetable::build::{Import, Limits};
 use crate::timetable::naming::{Naming, TripIds};
 
@@ -57,7 +59,8 @@ pub const IMPORT: Import = Import {
     naming: NAMING,
     // The largest file has 500 MB and 5.6 million rows.
     limits: Limits { file_bytes: 1_000_000_000, rows: 12_000_000 },
-    clean_name: str::to_owned,
+    clean_name: town,
+    platform: |name| split_platform(name, &["quai", "perron", "perron/quai"]),
 };
 
 /// Former regional companies, by the first letter of the route ids. Each

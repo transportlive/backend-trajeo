@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 
-use crate::modules::network::model::Selection;
+use crate::carriers::selection::Selection;
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 pub struct Position {

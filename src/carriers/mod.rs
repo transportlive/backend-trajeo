@@ -10,6 +10,7 @@ pub mod merge;
 pub mod model;
 pub mod polling;
 pub mod replay;
+pub mod selection;
 pub mod sncb;
 pub mod stib;
 pub mod tec;

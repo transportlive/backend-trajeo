@@ -3,9 +3,8 @@
 use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
 
 use super::model::{Activity, MAX_KNOWN_DEVICES, Rotation, User};
-use crate::core::database::{DAY_SECONDS, Database, Result, unique};
-use crate::core::time::Day;
-use crate::modules::notifications::model::SentNotification;
+use crate::core::database::{Database, Result, unique};
+use crate::core::time::{Day, local_day};
 
 const KNOWN_DEVICE_DAYS: Day = 180;
 
@@ -66,28 +65,20 @@ impl Database {
         self.one(&sql, &[&id, &session, &now], user_row)
     }
 
-    pub fn update_user(&self, id: &str, display_name: &str, gamification: bool) -> Result<()> {
-        self.write().execute(
-            "UPDATE users SET display_name = ?2, gamification = ?3 WHERE id = ?1",
-            params![id, display_name, gamification],
-        )?;
-        Ok(())
-    }
-
-    /// Also ends every session.
-    pub fn set_password(&self, id: &str, password: &str) -> Result<()> {
+    /// Changes everything or nothing. A new password also ends every session.
+    /// `Conflict` when another account has the new address.
+    pub fn update_user(&self, user: &User, password: Option<&str>) -> Result<()> {
         let mut db = self.write();
         let tx = db.transaction()?;
-        tx.execute("UPDATE users SET password = ?2 WHERE id = ?1", params![id, password])?;
-        tx.execute("DELETE FROM refresh_tokens WHERE user_id = ?1", [id])?;
+        unique(tx.execute(
+            "UPDATE users SET email = ?2, display_name = ?3, gamification = ?4 WHERE id = ?1",
+            params![user.id, user.email, user.display_name, user.gamification],
+        ))?;
+        if let Some(password) = password {
+            tx.execute("UPDATE users SET password = ?2 WHERE id = ?1", params![user.id, password])?;
+            tx.execute("DELETE FROM refresh_tokens WHERE user_id = ?1", [&user.id])?;
+        }
         Ok(tx.commit()?)
-    }
-
-    /// `Conflict` when another account has this address.
-    pub fn set_email(&self, id: &str, email: &str) -> Result<()> {
-        unique(
-            self.write().execute("UPDATE users SET email = ?2 WHERE id = ?1", params![id, email]),
-        )
     }
 
     pub fn is_known_device(&self, user_id: &str, hash: &[u8]) -> Result<bool> {
@@ -154,7 +145,7 @@ impl Database {
         )?;
         tx.execute(
             "UPDATE users SET last_active_day = ?2 WHERE id = ?1",
-            params![user_id, now / DAY_SECONDS],
+            params![user_id, local_day(now)],
         )?;
         Ok(tx.commit()?)
     }
@@ -190,7 +181,7 @@ impl Database {
                 )?;
                 tx.execute(
                     "UPDATE users SET last_active_day = ?2 WHERE id = ?1",
-                    params![user_id, now / DAY_SECONDS],
+                    params![user_id, local_day(now)],
                 )?;
                 Rotation::Done { user_id, session: family }
             }
@@ -216,24 +207,6 @@ impl Database {
                 .unwrap_or_default(),
             sessions: self.list(
                 "SELECT expires_at FROM refresh_tokens WHERE user_id = ?1 AND used = 0",
-                &[&user_id],
-                |r| r.get(0),
-            )?,
-            notifications: self.list(
-                "SELECT key, subject, day, delay FROM sent_notifications WHERE user_id = ?1
-                 ORDER BY day",
-                &[&user_id],
-                |r| {
-                    Ok(SentNotification {
-                        key: r.get(0)?,
-                        subject: r.get(1)?,
-                        day: r.get(2)?,
-                        delay: r.get(3)?,
-                    })
-                },
-            )?,
-            confirmations: self.list(
-                "SELECT day FROM confirmations WHERE ?1 IN (first_user, second_user) ORDER BY day",
                 &[&user_id],
                 |r| r.get(0),
             )?,

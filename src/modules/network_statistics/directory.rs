@@ -6,8 +6,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::container::{ReadError, ReadResult, read_size, read_text, write_text};
+use super::container::{read_size, read_text, write_text};
 use super::model::{LineInfo, Series};
+use crate::core::files::{ReadError, ReadResult};
 use crate::core::geo::write_varint;
 
 /// Old ids that still lead to a line.

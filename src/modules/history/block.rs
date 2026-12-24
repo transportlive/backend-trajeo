@@ -12,7 +12,9 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 
+use super::model::STEP_SECONDS;
 use crate::carriers::qualified;
+use crate::core::files::{compress, decompress};
 use crate::core::geo::{read_signed, read_varint, write_signed, write_varint};
 use crate::modules::vehicles::frame::{FLAG_STALE, UNKNOWN_BYTE, UNKNOWN_DELAY};
 
@@ -22,8 +24,6 @@ const EXACT_MAGIC: &[u8; 4] = b"BHB1";
 const COLUMNS: usize = 7;
 const MAX_DECODED: usize = 64 * 1024 * 1024;
 
-/// Interval between recorded frames.
-pub const STEP_SECONDS: i64 = 30;
 /// Positions are multiples of 0.001 degree: about 110 m by 70 m.
 const GRID5: i32 = 100;
 /// Bearings are multiples of 30 degrees.
@@ -171,10 +171,7 @@ pub fn encode(
     }
 
     let mut out = MAGIC.to_vec();
-    let mut encoder = zstd::stream::write::Encoder::new(&mut out, 3)?;
-    encoder.include_checksum(true)?;
-    std::io::Write::write_all(&mut encoder, &body)?;
-    encoder.finish()?;
+    out.extend(compress(&body, 3)?);
     Ok((out, positions))
 }
 
@@ -182,9 +179,7 @@ pub fn decode(bytes: &[u8]) -> Result<Block> {
     let exact = is_exact(bytes);
     let compressed = bytes.strip_prefix(if exact { EXACT_MAGIC } else { MAGIC });
     let compressed = compressed.context("not a history block")?;
-    let mut body = Vec::new();
-    let reader = zstd::stream::read::Decoder::new(compressed)?;
-    std::io::Read::read_to_end(&mut std::io::Read::take(reader, MAX_DECODED as u64), &mut body)?;
+    let body = decompress(compressed, MAX_DECODED)?;
     let mut block = decode_body(&body).context("damaged history block")?;
     if exact {
         coarsen_all(&mut block.frames);

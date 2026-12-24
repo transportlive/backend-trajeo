@@ -14,6 +14,7 @@ pub mod network;
 pub mod network_statistics;
 pub mod notifications;
 pub mod open_data;
+pub mod personal_data;
 pub mod photos;
 pub mod planner;
 pub mod reports;

@@ -2,7 +2,6 @@
 //! place.
 
 pub mod block;
-pub mod circle;
 pub mod controller;
 pub mod dto;
 pub mod film;

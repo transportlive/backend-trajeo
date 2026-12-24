@@ -9,9 +9,8 @@ use super::dto::Request;
 use super::frame::{FrameKind, Record, encode_messages};
 use super::model::LiveState;
 use crate::carriers::Registry;
+use crate::carriers::selection::Selection;
 use crate::core::geo::BBox;
-use crate::modules::network::model::Selection;
-use crate::modules::network::service::route_set;
 
 pub(super) struct Subscription {
     bbox: Option<BBox>,
@@ -45,7 +44,7 @@ impl Subscription {
         });
         Some(Self {
             bbox: bbox.filter(|_| !covers_all),
-            routes: route_set(&state.timetable, routes),
+            routes: state.timetable.route_set(routes),
             selection: Selection::lenient(all, carriers, kinds),
             shown: Vec::new(),
             generation: 0,

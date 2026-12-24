@@ -10,7 +10,7 @@ use axum::routing::get;
 use serde_json::{Value, json};
 
 use super::dto::{FavoriteBody, parse_kind};
-use super::response::favorite_view;
+use super::response::FavoriteView;
 use super::service;
 use crate::app::App;
 use crate::core::http::ApiResult;
@@ -25,16 +25,16 @@ pub fn routes() -> Router<Arc<App>> {
 
 async fn list(State(app): State<Arc<App>>, Auth(user): Auth) -> ApiResult<Body<Value>> {
     let list = service::list(&app, user.id).await?;
-    Ok(Body(json!({"items": list.iter().map(favorite_view).collect::<Vec<_>>()})))
+    Ok(Body(json!({"items": list.iter().map(FavoriteView::from).collect::<Vec<_>>()})))
 }
 
 async fn one(
     State(app): State<Arc<App>>,
     Auth(user): Auth,
     Path((kind, id)): Path<(String, String)>,
-) -> ApiResult<Body<Value>> {
+) -> ApiResult<Body<FavoriteView>> {
     let favorite = service::get(&app, user.id, parse_kind(&kind)?, &id).await?;
-    Ok(Body(favorite_view(&favorite)))
+    Ok(Body(FavoriteView::from(&favorite)))
 }
 
 async fn put(
@@ -42,9 +42,9 @@ async fn put(
     Auth(user): Auth,
     Path((kind, id)): Path<(String, String)>,
     Json(body): Json<FavoriteBody>,
-) -> ApiResult<Body<Value>> {
+) -> ApiResult<Body<FavoriteView>> {
     let favorite = service::put(&app, user.id, parse_kind(&kind)?, id, body).await?;
-    Ok(Body(favorite_view(&favorite)))
+    Ok(Body(FavoriteView::from(&favorite)))
 }
 
 async fn delete(

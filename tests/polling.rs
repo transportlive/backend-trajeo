@@ -1,5 +1,7 @@
 //! The live poller against a local imitation of the operator's API.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 mod common;
 
 use std::time::Duration;

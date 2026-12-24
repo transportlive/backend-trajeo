@@ -3,11 +3,11 @@
 use serde::Deserialize;
 
 use super::model::Zone;
+use crate::core::circle::{Circle, MAX_RADIUS, MIN_RADIUS};
+use crate::core::http::extract::distinct;
 use crate::core::http::extract::{Position, clean_label};
 use crate::core::http::{ApiError, ApiResult};
 use crate::core::random::random_id;
-use crate::modules::history::circle::{Circle, MAX_RADIUS, MIN_RADIUS};
-use crate::modules::statistics::report::distinct;
 
 const MAX_ROUTES: usize = 50;
 

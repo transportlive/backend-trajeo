@@ -1,6 +1,6 @@
 //! Who may report what about a vehicle, and how much it counts.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -8,20 +8,20 @@ use super::bodies;
 use super::crowding::{LEVELS, is_near, is_near_estimate};
 use super::dto::{BodyReport, CrowdingBody};
 use super::model::Report;
+use super::progress::{SETTLEMENT_HOUR, settle};
 use super::response;
 use super::votes::{STRANGER, Vote};
 use crate::app::App;
 use crate::carriers::model::Capabilities;
+use crate::carriers::selection::vehicle_kind;
 use crate::core::clock::real_now;
+use crate::core::database;
 use crate::core::geo::distance;
 use crate::core::http::extract::{Client, DeviceId};
 use crate::core::http::{ApiError, ApiResult};
 use crate::core::limits::rate::Rule;
-use crate::core::time::Day;
+use crate::core::time::{Day, local_day, local_hour};
 use crate::modules::accounts::model::User;
-use crate::modules::network::model::vehicle_kind;
-use crate::modules::photos::model::{Photo, PhotoStatus};
-use crate::modules::photos::service::all_of;
 use crate::modules::vehicles::model::{LiveState, LiveVehicle};
 
 /// Weight of a report without location. A position proves little: that of the
@@ -160,11 +160,39 @@ pub fn body(app: &App, who: &Reporter, report: &BodyReport) -> ApiResult<Value> 
     Ok(response::body(report.vehicle_handle, summary, checked))
 }
 
+/// Credits the previous service days, from 06:00 on.
+pub async fn settle_points(app: &App) -> database::Result<()> {
+    let now = app.clock.now();
+    if u32::from(local_hour(now)) < SETTLEMENT_HOUR {
+        return Ok(());
+    }
+    let today = local_day(now);
+    app.store(move |store| {
+        let reports = store.reports_before(today)?;
+        if reports.is_empty() {
+            return Ok(());
+        }
+        let mut users = HashMap::new();
+        for id in reports.iter().map(|r| &r.user_id).collect::<HashSet<_>>() {
+            users.extend(store.user(id)?.map(|user| (id.clone(), user)));
+        }
+        let now = real_now();
+        let established = users.iter().filter(|(_, user)| user.is_established(now));
+        let established = established.map(|(id, _)| id.clone()).collect();
+        let (mut credits, pairs) = settle(&reports, &store.recent_confirmations()?, &established);
+        for credit in &mut credits {
+            // Riders who turned the game off collect nothing.
+            if !users.get(&credit.user_id).is_some_and(|user| user.gamification) {
+                credit.gain = Default::default();
+            }
+        }
+        store.settle(&credits, &pairs, today)
+    })
+    .await
+}
+
 pub async fn progress(app: &App, user_id: String) -> ApiResult<Value> {
-    let (counters, photos) =
-        app.store(move |s| Ok((s.progress(&user_id)?, all_of(s, &user_id)?))).await?;
-    let approved: Vec<&Photo> =
-        photos.iter().filter(|p| p.status == PhotoStatus::Approved).collect();
-    let models: HashSet<_> = approved.iter().filter_map(|p| p.vehicle_model.as_deref()).collect();
-    Ok(response::progress(&counters, approved.len(), models.len()))
+    let (counters, (photos, models)) =
+        app.store(move |s| Ok((s.progress(&user_id)?, s.approved_photos(&user_id)?))).await?;
+    Ok(response::progress(&counters, photos, models))
 }

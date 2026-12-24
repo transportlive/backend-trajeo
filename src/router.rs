@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{Method, StatusCode, header};
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -19,8 +19,7 @@ use crate::modules::*;
 const BODY_LIMIT: usize = 16 * 1024;
 
 fn cors(app: &App) -> CorsLayer {
-    let origins: Vec<HeaderValue> =
-        app.config.cors_origins.iter().filter_map(|o| o.parse().ok()).collect();
+    let origins = app.config.cors_origins.clone();
     // No credentials: authentication never uses cookies.
     CorsLayer::new()
         .allow_origin(AllowOrigin::list(origins))
@@ -51,6 +50,7 @@ pub fn router(app: Arc<App>) -> Router {
         network_statistics::controller::routes(),
         notifications::controller::routes(),
         open_data::controller::routes(),
+        personal_data::controller::routes(),
         photos::controller::routes(),
         planner::controller::routes(),
         reports::controller::routes(),

@@ -10,7 +10,7 @@ use std::path::Path;
 use super::NetworkStatistics;
 use super::model::LineInfo;
 use crate::core::time::{Day, local_time_on, parse_iso_date};
-use crate::modules::statistics::day::Measure;
+use crate::modules::statistics::model::Measure;
 
 pub struct Random(pub u64);
 

@@ -2,13 +2,10 @@
 
 use std::time::Duration;
 
-use serde_json::{Value, json};
-
 use super::credentials::{REFRESH_SECONDS, hash_password, token_hash, verify_password};
 use super::dto::{Credentials, Registration, UserPatch, check_password, clean_email, clean_name};
-pub use super::export::export;
 use super::model::{Rotation, User};
-use super::response::{self, UserView};
+use super::response::{Session, UpdatedUser, UserView};
 use crate::app::App;
 use crate::core::clock::real_now;
 use crate::core::config::MINIMUM_AGE;
@@ -18,7 +15,6 @@ use crate::core::http::{ApiError, ApiResult};
 use crate::core::limits::rate::Rule;
 use crate::core::random::{random_id, random_token};
 use crate::core::time::{age_on, local_day, parse_iso_date};
-use crate::modules::photos::service::delete_files;
 
 async fn hash(app: &App, password: String) -> ApiResult<String> {
     app.password_slots.run(move || hash_password(&password)).await?.map_err(ApiError::internal)
@@ -30,7 +26,7 @@ async fn verify(app: &App, password: String, hash: Option<String>) -> ApiResult<
 
 /// Asks a signed-in user for the password again: a stolen access token must not
 /// be enough to take or erase the account.
-async fn confirm(app: &App, user: &User, password: Option<String>) -> ApiResult<()> {
+pub async fn confirm(app: &App, user: &User, password: Option<String>) -> ApiResult<()> {
     // Not 401: the access token is fine, renewing it would not help.
     let refused = || ApiError::denied("invalid_credentials", "wrong current password");
     let password = password.filter(|p| !p.is_empty() && p.len() <= 512).ok_or_else(refused)?;
@@ -42,12 +38,12 @@ async fn confirm(app: &App, user: &User, password: Option<String>) -> ApiResult<
     Ok(())
 }
 
-fn session(app: &App, user: &User, id: &str, refresh: &str) -> ApiResult<Value> {
+fn session(app: &App, user: &User, id: &str, refresh: &str) -> ApiResult<Session> {
     let access = app.tokens.access(&user.id, id, real_now()).map_err(ApiError::internal)?;
-    Ok(response::session(user, &access, refresh))
+    Ok(Session::new(user, access, refresh))
 }
 
-async fn open_session(app: &App, user: &User) -> ApiResult<Value> {
+async fn open_session(app: &App, user: &User) -> ApiResult<Session> {
     let (refresh, session_id) = (random_token(), random_id());
     let (hash, id, family) = (token_hash(&refresh), user.id.clone(), session_id.clone());
     let now = real_now();
@@ -82,7 +78,7 @@ pub async fn register(
     client: &Client,
     device: DeviceId,
     body: Registration,
-) -> ApiResult<Value> {
+) -> ApiResult<Session> {
     client.check(app, Rule::Credentials)?;
     check_email_probes(app, client)?;
     let email = clean_email(&body.email).ok_or_else(|| ApiError::bad_request("invalid email"))?;
@@ -113,7 +109,7 @@ pub async fn register(
         trust: 1.0,
     };
     let row = user.clone();
-    match app.store(move |s| s.create_user(&row, (now / 86_400) as i32)).await {
+    match app.store(move |s| s.create_user(&row, local_day(now))).await {
         Ok(()) => {
             remember_device(app, &user, device).await?;
             open_session(app, &user).await
@@ -137,7 +133,7 @@ pub async fn login(
     client: &Client,
     device: DeviceId,
     body: Credentials,
-) -> ApiResult<Value> {
+) -> ApiResult<Session> {
     client.check(app, Rule::Credentials)?;
     let email = body.email.trim().to_lowercase();
     if email.len() > 254 || body.password.len() > 512 {
@@ -176,7 +172,7 @@ pub async fn login(
     open_session(app, &user).await
 }
 
-pub async fn refresh(app: &App, client: &Client, token: &str) -> ApiResult<Value> {
+pub async fn refresh(app: &App, client: &Client, token: &str) -> ApiResult<Session> {
     client.check(app, Rule::Refresh)?;
     let old = token_hash(token);
     let next = random_token();
@@ -209,7 +205,7 @@ pub async fn update(
     client: &Client,
     mut user: User,
     body: UserPatch,
-) -> ApiResult<Value> {
+) -> ApiResult<UpdatedUser> {
     if let Some(name) = &body.display_name {
         user.display_name = clean_name(name)?;
     }
@@ -229,41 +225,20 @@ pub async fn update(
     }
     if let Some(email) = email {
         check_email_probes(app, client)?;
-        let (id, new) = (user.id.clone(), email.clone());
-        match app.store(move |s| s.set_email(&id, &new)).await {
-            Ok(()) => user.email = email,
-            Err(StoreError::Conflict) => return Err(email_taken(app, client)),
-            Err(error) => return Err(error.into()),
-        }
+        user.email = email;
     }
-    let new_hash = match body.new_password {
+    let password = match body.new_password {
         Some(password) => Some(hash(app, password).await?),
         None => None,
     };
-    let changed = new_hash.is_some();
+    let is_new_password = password.is_some();
     let row = user.clone();
-    app.store(move |s| {
-        s.update_user(&row.id, &row.display_name, row.gamification)?;
-        // Ends every session at once, access tokens included.
-        new_hash.map_or(Ok(()), |hash| s.set_password(&row.id, &hash))
-    })
-    .await?;
-    let mut answer = json!(UserView::from(&user));
-    if changed {
-        // The one who knew the password stays signed in, with new tokens.
-        answer["session"] = open_session(app, &user).await?;
+    match app.store(move |s| s.update_user(&row, password.as_deref())).await {
+        Ok(()) => {}
+        Err(StoreError::Conflict) => return Err(email_taken(app, client)),
+        Err(error) => return Err(error.into()),
     }
-    Ok(answer)
-}
-
-pub async fn delete(app: &App, user: User, password: Option<String>) -> ApiResult<()> {
-    confirm(app, &user, password).await?;
-    let photos = app
-        .store(move |s| {
-            let photos = s.delete_user(&user.id)?;
-            s.compact()?;
-            Ok(photos)
-        })
-        .await?;
-    delete_files(app, photos).await.map_err(ApiError::internal)
+    // The one who knew the password stays signed in, with new tokens.
+    let session = if is_new_password { Some(open_session(app, &user).await?) } else { None };
+    Ok(UpdatedUser { user: UserView::from(&user), session })
 }

@@ -9,15 +9,15 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use anyhow::Result;
-
 use super::cell::Cell;
 use super::day::{
-    Crowding, HOURLY, Hours, MONTH, ROUTE_GROUPS, RouteCells, STOP_GROUPS, THIN, write_cells,
-    write_route, write_text,
+    HOURLY, Hours, MONTH, ROUTE_GROUPS, RouteCells, STOP_GROUPS, THIN, write_cells, write_route,
+    write_text,
 };
 use super::file::write;
+use super::model::Crowding;
 use super::report::is_enough;
+use crate::core::files::ReadResult;
 use crate::core::geo::write_varint;
 
 fn is_kept(cell: &Cell) -> bool {
@@ -57,7 +57,7 @@ fn erase_small(cells: &mut RouteCells) {
 
 /// Adds up some days. One group after the other: a whole month of counters
 /// would not fit in the memory of the server.
-pub fn merge(days: &[Hours], output: &Path) -> Result<()> {
+pub fn merge(days: &[Hours], output: &Path) -> ReadResult<()> {
     let mut steps = [0u32; 24];
     let mut network: BTreeMap<u8, Cell> = BTreeMap::new();
     for day in days {
@@ -103,11 +103,11 @@ pub fn merge(days: &[Hours], output: &Path) -> Result<()> {
         }
         groups.push(out);
     }
-    write(output, MONTH, &groups)
+    Ok(write(output, MONTH, &groups)?)
 }
 
 /// Leaves of a day the total of each line and of the network, under the hour 0.
-pub fn thin(day: &Hours, output: &Path) -> Result<()> {
+pub fn thin(day: &Hours, output: &Path) -> ReadResult<()> {
     debug_assert_eq!(day.magic(), HOURLY);
     let mut network = Cell::default();
     day.network.values().for_each(|cell| network.merge(cell));
@@ -126,5 +126,5 @@ pub fn thin(day: &Hours, output: &Path) -> Result<()> {
         }
         groups.push(out);
     }
-    write(output, THIN, &groups)
+    Ok(write(output, THIN, &groups)?)
 }

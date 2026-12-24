@@ -4,6 +4,8 @@
 //! Line R2 runs north along 4.02 E: C2 (50.001), E (50.03), F (50.05).
 //! C and C2 belong to the same station. 2026-12-23 is a Wednesday.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::collections::HashMap;
 
 use crate::carriers::merge::merge;

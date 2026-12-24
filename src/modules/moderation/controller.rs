@@ -10,14 +10,13 @@ use axum::routing::{get, post};
 use serde_json::{Value, json};
 
 use super::dto::{NoticeDecisionBody, PhotoDecisionBody};
-use super::response::{open_notice, waiting_photo};
+use super::response::{OpenNotice, WaitingPhoto};
 use super::service;
 use crate::app::App;
-use crate::core::http::ApiResult;
-use crate::core::http::extract::{Json, Query};
+use crate::core::http::extract::{Json, Page, Query};
+use crate::core::http::{ApiResult, Paged, webp};
 use crate::modules::accounts::extract::Moderator;
-use crate::modules::photos::response::{page, webp};
-use crate::modules::photos::service::{Page, enabled, parse_size};
+use crate::modules::photos::service::enabled;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -32,11 +31,11 @@ async fn photos(
     State(app): State<Arc<App>>,
     _: Moderator,
     Query(params): Query<Page>,
-) -> ApiResult<Body<Value>> {
+) -> ApiResult<Body<Paged<WaitingPhoto>>> {
     enabled(&app)?;
     let bounds = params.check()?;
     let photos = service::photos(&app, bounds).await?;
-    Ok(Body(page(photos.iter().map(waiting_photo).collect(), bounds)))
+    Ok(Body(Paged::new(photos.iter().map(WaitingPhoto::from).collect(), bounds)))
 }
 
 async fn image(
@@ -45,7 +44,7 @@ async fn image(
     Path((id, file)): Path<(String, String)>,
 ) -> ApiResult<Response> {
     enabled(&app)?;
-    let bytes = service::image(&app, id, parse_size(&file)?).await?;
+    let bytes = service::image(&app, id, &file).await?;
     Ok(webp(bytes, "no-store"))
 }
 
@@ -64,10 +63,10 @@ async fn notices(
     State(app): State<Arc<App>>,
     _: Moderator,
     Query(params): Query<Page>,
-) -> ApiResult<Body<Value>> {
+) -> ApiResult<Body<Paged<OpenNotice>>> {
     let bounds = params.check()?;
     let notices = service::notices(&app, bounds).await?;
-    Ok(Body(page(notices.iter().map(open_notice).collect(), bounds)))
+    Ok(Body(Paged::new(notices.into_iter().map(OpenNotice::from).collect(), bounds)))
 }
 
 async fn decide_notice(

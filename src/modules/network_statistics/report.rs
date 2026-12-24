@@ -8,10 +8,10 @@ use tracing::warn;
 use super::block::{Block, GROUP, Head};
 use super::calendar::is_working;
 use super::cell::Tally;
-use super::container::{ReadError, ReadResult};
 use super::day::{HOUR_ROWS, steps_in};
 use super::model::{Caveat, Cell, DayFilter, Period, Scope, Span, Unit};
 use super::recorder::NetworkStatistics;
+use crate::core::files::{ReadError, ReadResult};
 use crate::core::time::{Day, date_from_day, month_start};
 
 /// Observed shares further apart than this are not compared without a warning.

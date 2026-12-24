@@ -39,3 +39,6 @@ pub struct SentNotification {
     pub day: Day,
     pub delay: i64,
 }
+
+/// Phones of one account.
+pub const MAX_DEVICES: u32 = 10;

@@ -237,8 +237,7 @@ pub async fn tick(app: &Arc<App>) -> anyhow::Result<()> {
             }
             Ok((messages, claims))
         })
-        .await
-        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        .await?;
     if messages.is_empty() {
         return Ok(());
     }
@@ -268,7 +267,7 @@ pub async fn tick(app: &Arc<App>) -> anyhow::Result<()> {
         .filter(|(_, o)| *o == Outcome::DeadToken)
         .map(|(m, _)| m.to)
         .collect();
-    app.store(move |store| {
+    let cleaned = app.store(move |store| {
         for token in &dead {
             store.delete_device(None, token)?;
         }
@@ -276,9 +275,8 @@ pub async fn tick(app: &Arc<App>) -> anyhow::Result<()> {
             store.release_notification(user, key)?;
         }
         Ok(())
-    })
-    .await
-    .map_err(|e| anyhow::anyhow!("{e:?}"))
+    });
+    Ok(cleaned.await?)
 }
 
 #[cfg(test)]

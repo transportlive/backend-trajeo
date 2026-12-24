@@ -261,8 +261,9 @@ pub async fn serve(
     loop {
         let start = tokio::select! {
             () = &mut stop => break,
-            start = starting.clone().acquire_owned() => {
-                start.expect("this semaphore is never closed")
+            start = starting.clone().acquire_owned() => match start {
+                Ok(start) => start,
+                Err(_closed) => break,
             }
         };
         let (stream, peer) = tokio::select! {

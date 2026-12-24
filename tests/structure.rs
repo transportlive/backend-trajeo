@@ -1,5 +1,8 @@
 //! The rules of `docs/architecture.md` that a program can check.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -67,6 +70,9 @@ fn layers_keep_to_their_role() {
         if ["model.rs", "service.rs", "repository.rs"].contains(&name(&path)) {
             assert!(!text.contains("axum"), "{} knows about HTTP", path.display());
         }
+        if name(&path) == "service.rs" {
+            assert!(!code(&path).contains("json!("), "{} writes JSON", path.display());
+        }
         if name(&path) == "response.rs" {
             let reads = text.contains("Timetable") || text.contains("Database");
             assert!(!reads, "{} reads data", path.display());
@@ -78,20 +84,86 @@ fn layers_keep_to_their_role() {
     }
 }
 
-/// A module talks to another through its service and its model only.
+/// What a module offers to the others, besides its `service` and its `model`.
+const SHARED_PARTS: [(&str, &str); 10] = [
+    ("accounts", "extract"),
+    ("history", "film"),
+    ("reports", "bodies"),
+    ("reports", "crowding"),
+    ("statistics", "area"),
+    ("statistics", "commute"),
+    ("statistics", "report"),
+    ("statistics", "response"),
+    ("vehicles", "eta"),
+    ("vehicles", "frame"),
+];
+
+/// The live state shows what riders say, and a report is about a live vehicle.
+const KNOWN_CYCLE: (&str, &str) = ("vehicles", "reports");
+
+/// Code of a file without its unit tests, which may use anything.
+fn code(path: &Path) -> String {
+    let text = fs::read_to_string(path).unwrap();
+    text.split("#[cfg(test)]\nmod ").next().unwrap().to_owned()
+}
+
+/// The modules used by a module, each with the part that is used.
+fn uses(folder: &Path) -> BTreeSet<(String, String)> {
+    let mut found = BTreeSet::new();
+    let is_test = |p: &PathBuf| p.components().any(|c| c.as_os_str() == "tests");
+    let files = rust_files(folder).into_iter();
+    for path in files.filter(|p| name(p) != "tests.rs" && !is_test(p)) {
+        for after in code(&path).split("modules::").skip(1) {
+            if let Some((group, _)) = after.strip_prefix('{').and_then(|g| g.split_once('}')) {
+                let names = group.split(',').map(str::trim).filter(|n| !n.is_empty());
+                found.extend(names.map(|n| (n.to_owned(), "service".to_owned())));
+                continue;
+            }
+            let mut words = after.split(|c: char| !c.is_alphanumeric() && c != '_');
+            let module = words.next().unwrap().to_owned();
+            // Between the two words, `::` is an empty one.
+            let part = words.find(|w| !w.is_empty()).unwrap_or_default().to_owned();
+            found.insert((module, part));
+        }
+    }
+    found.retain(|(module, _)| module != name(folder));
+    found
+}
+
+/// A module talks to another through its service and its model, or a part that is
+/// meant for the others.
 #[test]
 fn modules_do_not_reach_into_each_other() {
+    let mut shared = BTreeSet::new();
     for folder in folders("src/modules") {
-        for path in rust_files(&folder) {
-            for line in fs::read_to_string(&path).unwrap().lines() {
-                for other in folders("src/modules").iter().filter(|o| **o != folder) {
-                    for layer in ["controller", "dto", "repository"] {
-                        let inside = format!("modules::{}::{layer}", name(other));
-                        assert!(!line.contains(&inside), "{}: {line}", path.display());
-                    }
-                }
+        for (module, part) in uses(&folder) {
+            if ["service", "model"].contains(&part.as_str()) {
+                continue;
             }
+            let known = SHARED_PARTS.iter().find(|p| **p == (module.as_str(), part.as_str()));
+            assert!(known.is_some(), "{} uses {module}::{part}", folder.display());
+            shared.insert(known);
         }
+    }
+    assert_eq!(shared.len(), SHARED_PARTS.len(), "a part is not shared any more");
+}
+
+/// Otherwise none of them can be understood, or changed, alone.
+#[test]
+fn modules_do_not_depend_on_each_other_in_a_circle() {
+    let mut left: BTreeMap<String, BTreeSet<String>> = folders("src/modules")
+        .iter()
+        .map(|f| (name(f).to_owned(), uses(f).into_iter().map(|(module, _)| module).collect()))
+        .collect();
+    let (from, to) = KNOWN_CYCLE;
+    assert!(left.get_mut(from).unwrap().remove(to), "the exception is of no use any more");
+    // Takes away those that need nobody, until none is left.
+    while !left.is_empty() {
+        let free: Vec<String> =
+            left.iter().filter(|(_, needs)| needs.is_empty()).map(|(m, _)| m.clone()).collect();
+        assert!(!free.is_empty(), "a circle among {left:#?}");
+        left.retain(|module, _| !free.contains(module));
+        left.values_mut().for_each(|needs| needs.retain(|module| !free.contains(module)));
     }
 }
 
@@ -113,6 +185,13 @@ fn the_core_and_the_carriers_know_no_module() {
                 let foreign = format!("carriers::{}", name(other));
                 assert!(!text.contains(&foreign), "{} uses {foreign}", path.display());
             }
+        }
+    }
+    // Those that keep the live state up to date know it, and nothing else.
+    let files = rust_files(&root("src/carriers")).into_iter();
+    for path in files.filter(|p| !name(p).contains("tests")) {
+        for after in code(&path).split("crate::modules::").skip(1) {
+            assert!(after.starts_with("vehicles::engine"), "{}", path.display());
         }
     }
 }

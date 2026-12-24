@@ -7,7 +7,7 @@ use super::super::model::{DayFilter, Period, Scope, Span};
 use super::super::report::{Subject, Sums};
 use super::*;
 use crate::core::time::{local_day, local_hour, month_start};
-use crate::modules::open_data::is_on_time;
+use crate::modules::statistics::model::is_on_time;
 
 fn sums(stats: &NetworkStatistics, subject: Subject, scope: &Scope, text: &str) -> Sums {
     let period = Period::parse(text).unwrap();

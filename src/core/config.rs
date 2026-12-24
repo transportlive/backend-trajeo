@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use anyhow::{Context, Result, bail, ensure};
+use axum::http::HeaderValue;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FeedMode {
@@ -84,7 +85,7 @@ pub struct Config {
     pub upstream_url: String,
     pub partner_key: Secret,
     pub jwt_secret: Secret,
-    pub cors_origins: Vec<String>,
+    pub cors_origins: Vec<HeaderValue>,
     /// Number of reverse proxies in front of the server that append to
     /// `X-Forwarded-For`. Zero = the header is ignored.
     pub trusted_proxies: usize,
@@ -151,6 +152,19 @@ where
     }
 }
 
+/// Web sites that may call the service, exactly as a browser names them.
+fn origins(text: &str) -> Result<Vec<HeaderValue>> {
+    let check = |origin: String| {
+        let host = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://"));
+        ensure!(
+            host.is_some_and(|h| !h.is_empty() && !h.contains(['/', '*', ' ', '@'])),
+            "CORS_ORIGINS: {origin} is not like https://example.org"
+        );
+        origin.parse().with_context(|| format!("CORS_ORIGINS: {origin}"))
+    };
+    list(text).into_iter().map(check).collect()
+}
+
 impl Config {
     /// The feeds are samples: whatever is computed from them is a demonstration.
     pub fn is_demo(&self) -> bool {
@@ -206,7 +220,7 @@ impl Config {
             upstream_url: text("UPSTREAM_URL", "https://api.belgianmobility.io/api"),
             partner_key: Secret(text("BMC_PARTNER_KEY", "")),
             jwt_secret: Secret(text("JWT_SECRET", "")),
-            cors_origins: list(&text("CORS_ORIGINS", "")),
+            cors_origins: origins(&text("CORS_ORIGINS", ""))?,
             trusted_proxies: parsed(get, "TRUSTED_PROXIES", 0)?,
             proxy_networks: list(&text("TRUSTED_PROXY_NETWORKS", ""))
                 .iter()
@@ -318,6 +332,15 @@ mod tests {
         Config::from_lookup(&|name| {
             pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| (*v).to_owned())
         })
+    }
+
+    #[test]
+    fn a_wrong_web_origin_is_refused() {
+        let origins = |text| config(&[("CORS_ORIGINS", text)]).map(|c| c.cors_origins);
+        assert_eq!(origins("https://a.example, http://localhost:8081").unwrap().len(), 2);
+        for wrong in ["a.example", "https://", "https://a.example/", "*", "https://a\u{7f}.be"] {
+            assert!(origins(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]

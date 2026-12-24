@@ -3,6 +3,7 @@
 //! `carriers::merge` then joins the parts and finds the walks between stops.
 
 mod network;
+mod places;
 mod services;
 mod shapes;
 mod source;
@@ -29,6 +30,14 @@ pub struct Import {
     pub limits: Limits,
     /// Makes the names of stops, lines and destinations readable.
     pub clean_name: fn(&str) -> String,
+    /// Splits the name of a platform into its place and its code, for the carriers
+    /// that describe the platforms of a place as so many stations.
+    pub platform: fn(&str) -> (&str, Option<&str>),
+}
+
+/// For the names that hold no platform.
+pub fn whole(name: &str) -> (&str, Option<&str>) {
+    (name, None)
 }
 
 #[derive(Default)]
@@ -38,6 +47,10 @@ struct Interner {
 }
 
 impl Interner {
+    fn text(&self, index: u32) -> &str {
+        self.strings.get(index)
+    }
+
     fn add(&mut self, text: &str) -> u32 {
         if let Some(&index) = self.index.get(text) {
             return index;

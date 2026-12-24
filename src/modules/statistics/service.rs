@@ -6,14 +6,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::Result;
-use tracing::warn;
+use tracing::{error, warn};
 
 use super::day::{
-    BLOCK_SECONDS, DayData, HOURLY as WHOLE_DAY, Hours, Measure, Quarter, Timed, quarter_of,
-    read_stops,
+    BLOCK_SECONDS, DayData, HOURLY as WHOLE_DAY, Hours, Timed, quarter_of, read_stops,
 };
+use super::model::{Measure, Quarter};
+use crate::core::files::{ReadError, ReadResult, remove};
 use crate::core::time::{Day, format_day, local_day, month_start, months_before, parse_iso_date};
-use crate::modules::history::block::STEP_SECONDS;
+use crate::modules::history::model::STEP_SECONDS;
 
 /// Hourly statistics are kept this long.
 pub const HOURLY_MONTHS: i32 = 25;
@@ -73,10 +74,13 @@ impl Stats {
         let known = DayData::load(&stats.path(DETAIL, day), day);
         let quarter = match (known, quarter_of(day, start)) {
             (Ok(data), Some(index)) => data.quarter(index),
-            (Err(error), _) => {
+            // Set aside when the next quarter is written.
+            (Err(error @ ReadError::Damaged(_)), _) => {
                 warn!(%error, "statistics of today not readable");
                 Quarter::default()
             }
+            // The file may be good: an empty quarter must not replace its own.
+            (Err(error), _) => return Err(error.into()),
             _ => Quarter::default(),
         };
         *stats.lock() = Inner { start, quarter, waiting: Vec::new() };
@@ -153,39 +157,52 @@ impl Stats {
         }
         for (day, quarters) in days {
             let detail = self.path(DETAIL, day);
-            let mut data = DayData::load(&detail, day).unwrap_or_else(|error| {
-                warn!(%error, "damaged statistics replaced");
-                DayData::new(day)
-            });
+            let hourly = self.path(HOURLY, day);
+            let mut data = match DayData::load(&detail, day) {
+                Err(error @ ReadError::Damaged(_)) => {
+                    // The counters made from it would be replaced by smaller ones.
+                    for path in [&detail, &hourly] {
+                        set_aside(path, day, &error)?;
+                    }
+                    DayData::new(day)
+                }
+                other => other?,
+            };
             for (start, quarter) in quarters {
                 if let Some(index) = quarter_of(day, *start) {
                     data.put(index, quarter);
                 }
             }
-            data.save(&detail, &self.path(HOURLY, day))?;
+            data.save(&detail, &hourly)?;
         }
         Ok(())
     }
 
-    fn days_of(&self, (name, _): (&str, &str)) -> Result<Vec<Day>> {
+    fn days_of(&self, (name, extension): (&str, &str)) -> Result<Vec<Day>> {
         let mut days = Vec::new();
-        for entry in fs::read_dir(self.dir.join(name))?.flatten() {
-            days.extend(entry.path().file_stem().and_then(|n| parse_iso_date(n.to_str()?)));
+        for entry in fs::read_dir(self.dir.join(name))? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e == extension) {
+                days.extend(path.file_stem().and_then(|n| parse_iso_date(n.to_str()?)));
+            }
         }
         days.sort_unstable();
         Ok(days)
     }
 
     /// Deletes the details older than the positions and the oldest counters, and
-    /// adds up the months whose positions are all gone.
+    /// adds up the months whose positions are all gone. One file that resists
+    /// does not keep the others.
     pub fn purge(&self, today: Day, detail_days: i64) -> Result<()> {
         let recent = today - detail_days as Day;
         let oldest = months_before(today, HOURLY_MONTHS);
         let limits = [(DETAIL, recent), (HOURLY, oldest), (MONTHLY, month_start(oldest))];
+        let mut results = Vec::new();
         for (kind, limit) in limits {
             for day in self.days_of(kind)?.into_iter().filter(|d| *d < limit) {
-                fs::remove_file(self.path(kind, day))?;
+                results.push(remove(&self.path(kind, day)).map_err(Into::into));
             }
+            results.push(self.purge_aside(kind.0, recent));
         }
         let _writer = self.files.lock().unwrap_or_else(|e| e.into_inner());
         // The month in which `recent` falls is not over for the details.
@@ -193,33 +210,64 @@ impl Stats {
         for day in self.days_of(HOURLY)?.into_iter().filter(|d| *d < month_start(recent)) {
             months.entry(month_start(day)).or_default().push(day);
         }
-        months.into_iter().try_for_each(|(month, days)| self.reduce(month, &days))
+        results.extend(months.iter().map(|(month, days)| self.reduce(*month, days, today)));
+        results.into_iter().collect()
+    }
+
+    /// Damaged files stay as long as the positions, from the day they were set
+    /// aside: counters of single days must not outlive them for years.
+    fn purge_aside(&self, folder: &str, limit: Day) -> Result<()> {
+        for entry in fs::read_dir(self.dir.join(folder))? {
+            let path = entry?.path();
+            let extension = path.extension().and_then(|e| e.to_str());
+            let since = extension.and_then(|e| parse_iso_date(e.strip_prefix(ASIDE)?));
+            if since.is_some_and(|day| day < limit) {
+                remove(&path)?;
+            }
+        }
+        Ok(())
     }
 
     /// Can stop anywhere and start again: the days are reduced only once their
-    /// month is written.
-    fn reduce(&self, month: Day, days: &[Day]) -> Result<()> {
+    /// month is written. Damaged days are left out; an error of the disk stops
+    /// everything, since the files may be good.
+    fn reduce(&self, month: Day, days: &[Day], today: Day) -> Result<()> {
         let mut whole = Vec::new();
         for day in days {
             let path = self.path(HOURLY, *day);
             match Hours::open(&path) {
                 Ok(hours) if hours.magic() == WHOLE_DAY => whole.push((path, hours)),
                 Ok(_) => {}
-                Err(error) => {
-                    warn!(day, %error, "damaged statistics deleted");
-                    fs::remove_file(path)?;
+                Err(error @ ReadError::Damaged(_)) => set_aside(&path, today, &error)?,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let output = self.path(MONTHLY, month);
+        let mut is_checked = false;
+        while !whole.is_empty() {
+            let (paths, files): (Vec<PathBuf>, Vec<Hours>) = whole.into_iter().unzip();
+            let work = || -> ReadResult<()> {
+                if !output.try_exists()? {
+                    super::month::merge(&files, &output)?;
+                }
+                paths.iter().zip(&files).try_for_each(|(p, hours)| super::month::thin(hours, p))
+            };
+            match work() {
+                Err(ReadError::Damaged(_)) if !is_checked => {}
+                other => return Ok(other?),
+            }
+            // One of them is damaged further than its first bytes.
+            is_checked = true;
+            whole = Vec::new();
+            for (path, hours) in paths.into_iter().zip(files) {
+                match hours.check() {
+                    Ok(()) => whole.push((path, hours)),
+                    Err(error @ ReadError::Damaged(_)) => set_aside(&path, today, &error)?,
+                    Err(error) => return Err(error.into()),
                 }
             }
         }
-        if whole.is_empty() {
-            return Ok(());
-        }
-        let (paths, whole): (Vec<PathBuf>, Vec<Hours>) = whole.into_iter().unzip();
-        let output = self.path(MONTHLY, month);
-        if !output.exists() {
-            super::month::merge(&whole, &output)?;
-        }
-        paths.iter().zip(&whole).try_for_each(|(path, hours)| super::month::thin(hours, path))
+        Ok(())
     }
 
     /// Counters of the month that starts on this day, once it is reduced.
@@ -244,7 +292,19 @@ impl Stats {
     }
 }
 
+/// Extension of a damaged file, before the day it was found.
+const ASIDE: &str = "damaged-";
+
+/// Keeps a damaged file under another name: it may still be studied or repaired.
+fn set_aside(path: &Path, today: Day, why: &ReadError) -> std::io::Result<()> {
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    error!(file = %path.display(), %why, "statistics set aside");
+    fs::rename(path, path.with_extension(format!("{ASIDE}{}", format_day(today))))
+}
+
 /// One damaged file must not hide the rest of a period.
-fn readable<T>(result: Option<Result<T>>, day: Day) -> Option<T> {
+fn readable<T>(result: Option<ReadResult<T>>, day: Day) -> Option<T> {
     result?.inspect_err(|error| warn!(day, %error, "statistics not readable")).ok()
 }

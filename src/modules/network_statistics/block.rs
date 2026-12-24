@@ -12,13 +12,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::cell::{Cell, PLANES, Tally, protect, protect_hours};
-use super::container::{
-    Container, ReadError, ReadResult, assemble, compress, intact, read_size, read_text, write_text,
-};
+use super::container::{Container, assemble, read_size, read_text, write_text};
 use super::cube::Cube;
 use super::day::{DayTotals, HOUR_ROWS};
 use super::directory::Directory;
 use super::model::Series;
+use crate::core::files::{ReadError, ReadResult, compress, intact};
 use crate::core::geo::{read_signed, read_varint, write_signed, write_varint};
 use crate::core::time::Day;
 

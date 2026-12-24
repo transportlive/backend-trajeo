@@ -1,6 +1,6 @@
 //! Photos of vehicles, and the notices about them.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -87,3 +87,28 @@ pub const NOTICES_SHOWN: u32 = 3;
 
 /// Photos of one account waiting for a decision.
 pub const MAX_PENDING_PHOTOS: u32 = 20;
+
+/// Sides of the stored images, in pixels.
+pub const SIZES: [u32; 2] = [1_280, 320];
+
+/// `1280.webp` or `320.webp`.
+pub fn parse_size(file: &str) -> Option<u32> {
+    let size = file.strip_suffix(".webp").and_then(|s| s.parse().ok());
+    size.filter(|s| SIZES.contains(s))
+}
+
+/// Rectangle to hide, as fractions of the image.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Area {
+    pub fn is_valid(&self) -> bool {
+        let values = [self.x, self.y, self.width, self.height];
+        values.iter().all(|v| (0.0..=1.0).contains(v)) && self.width > 0.0 && self.height > 0.0
+    }
+}

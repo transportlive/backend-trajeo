@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
+use crate::core::sync::lock;
 use crate::core::time::Day;
 use crate::modules::reports::bodies::{self, Body};
 use crate::modules::reports::votes::{Support, Vote, cast, tally};
@@ -89,19 +90,14 @@ pub struct Board {
     bodies: Votes,
 }
 
-fn lock(votes: &Votes) -> std::sync::MutexGuard<'_, HashMap<TripKey, Vec<Vote>>> {
-    votes.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 /// Records a vote. A second vote by the same rider replaces the first.
 fn add<T>(
-    votes: &Votes,
+    board: &mut HashMap<TripKey, Vec<Vote>>,
     trip: TripKey,
     vote: Vote,
     lifetime: i64,
     summarize: impl Fn(&[Vote], i64) -> T,
 ) -> T {
-    let mut board = lock(votes);
     let votes = board.entry(trip).or_default();
     votes.retain(|v| vote.at - v.at < lifetime);
     cast(votes, vote);
@@ -121,15 +117,17 @@ impl Board {
     /// each account, or network of strangers, and trip, and only from someone
     /// near the vehicle.
     pub fn vote(&self, trip: TripKey, mut vote: Vote) -> (Summary, bool) {
+        // Held to the end: two votes at once cannot both be new.
+        let mut board = lock(&self.crowding);
         let mut known = false;
-        for v in lock(&self.crowding).get(&trip).into_iter().flatten().filter(|v| v.checked) {
+        for v in board.get(&trip).into_iter().flatten().filter(|v| v.checked) {
             let is_stranger = !v.established && !vote.established;
             known |= v.voter == vote.voter || is_stranger && v.network == vote.network;
         }
         let is_new = vote.checked && !known;
         // Remembered when the same rider votes again without a position.
         vote.checked |= known;
-        (add(&self.crowding, trip, vote, LIFETIME, summarize), is_new)
+        (add(&mut board, trip, vote, LIFETIME, summarize), is_new)
     }
 
     pub fn summary(&self, trip: &TripKey, now: i64) -> Summary {
@@ -137,7 +135,7 @@ impl Board {
     }
 
     pub fn vote_body(&self, trip: TripKey, vote: Vote) -> Body {
-        add(&self.bodies, trip, vote, bodies::LIFETIME, bodies::summarize)
+        add(&mut lock(&self.bodies), trip, vote, bodies::LIFETIME, bodies::summarize)
     }
 
     pub fn body(&self, trip: &TripKey, now: i64) -> Body {
@@ -231,5 +229,22 @@ mod tests {
         assert!(!is_near(300.0, 0, Some(50)));
         assert!(is_near(300.0, 15, Some(50)));
         assert!(!is_near(900.0, 600, Some(100)));
+    }
+
+    #[test]
+    fn simultaneous_votes_of_one_rider_are_one_voice() {
+        let board = Board::default();
+        for trip in 0..300 {
+            let gate = std::sync::Barrier::new(4);
+            let count = &|| {
+                gate.wait();
+                board.vote((format!("tec:{trip}"), 1), vote(1, 1, 0, 1.0)).1
+            };
+            let new = std::thread::scope(|scope| {
+                let votes: Vec<_> = (0..4).map(|_| scope.spawn(count)).collect();
+                votes.into_iter().map(|v| v.join().unwrap()).filter(|n| *n).count()
+            });
+            assert_eq!(new, 1);
+        }
     }
 }

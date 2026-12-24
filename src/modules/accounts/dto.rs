@@ -37,12 +37,6 @@ pub struct UserPatch {
     pub new_password: Option<String>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Deletion {
-    pub current_password: Option<String>,
-}
-
 pub fn clean_email(text: &str) -> Option<String> {
     let email = text.trim().to_lowercase();
     let (local, domain) = email.split_once('@')?;

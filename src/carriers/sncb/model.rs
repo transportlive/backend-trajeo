@@ -1,7 +1,7 @@
 //! Who the operator is, and what it publishes.
 
 use crate::carriers::model::{Capabilities, FeedKind, FeedSpec, Profile};
-use crate::timetable::build::{Import, Limits};
+use crate::timetable::build::{Import, Limits, whole};
 use crate::timetable::naming::{Naming, TripIds};
 
 pub static PROFILE: Profile = Profile {
@@ -51,4 +51,5 @@ pub const IMPORT: Import = Import {
     // The largest file has 36 MB and 1.2 million rows.
     limits: Limits { file_bytes: 400_000_000, rows: 6_000_000 },
     clean_name: str::to_owned,
+    platform: whole,
 };

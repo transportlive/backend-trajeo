@@ -2,15 +2,18 @@
 //! one zstd frame with a checksum. Little endian only.
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use bytemuck::Pod;
 
 use super::model::{Strings, Timetable};
+use crate::core::files::write_atomic_with;
 
-const MAGIC: &[u8; 8] = b"BUSTT\0\0\x03";
+/// Also changes when an archive is read in another way: the kept timetables are
+/// then built again.
+const MAGIC: &[u8; 8] = b"BUSTT\0\0\x04";
 /// Refuses absurd lengths from a damaged file before allocating.
 const MAX_ARRAY_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -100,19 +103,15 @@ pub fn is_current(path: &Path) -> bool {
 
 /// Writes next to the target, then renames: readers never see half a file.
 pub fn save(timetable: &mut Timetable, path: &Path) -> Result<()> {
-    let temporary = path.with_extension("tmp");
-    {
-        let mut file = BufWriter::new(File::create(&temporary)?);
+    write_atomic_with(path, |file| {
         file.write_all(MAGIC)?;
         let mut encoder = zstd::stream::write::Encoder::new(file, 9)?;
         encoder.include_checksum(true)?;
         let mut writer = Writer(encoder);
         writer.timetable(timetable)?;
-        let file = writer.0.finish()?.into_inner().map_err(|e| e.into_error())?;
-        file.sync_all()?;
-    }
-    std::fs::rename(&temporary, path)?;
-    Ok(())
+        writer.0.finish()?;
+        Ok(())
+    })
 }
 
 pub fn load(path: &Path) -> Result<Timetable> {

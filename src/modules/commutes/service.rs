@@ -1,9 +1,13 @@
 //! Reading and changing the commutes of a user.
 
+use serde::Serialize;
+
 use super::dto::CommuteBody;
 use super::model::Commute;
+use super::response::CommuteView;
 use crate::app::App;
 use crate::core::clock::real_now;
+use crate::core::database::{self, Database};
 use crate::core::http::{ApiError, ApiResult};
 
 fn no_such() -> ApiError {
@@ -34,4 +38,9 @@ pub async fn change(app: &App, user_id: String, id: &str, body: CommuteBody) -> 
 pub async fn delete(app: &App, user_id: String, id: String) -> ApiResult<()> {
     let deleted = app.store(move |s| s.delete_commute(&user_id, &id)).await?;
     deleted.then_some(()).ok_or_else(no_such)
+}
+
+/// For the copy of everything that is held about a user. Blocking.
+pub fn exported(store: &Database, user_id: &str) -> database::Result<Vec<impl Serialize + use<>>> {
+    Ok(store.commutes(user_id)?.iter().map(CommuteView::from).collect())
 }

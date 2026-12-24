@@ -1,7 +1,7 @@
 //! What part of the past can be shown.
 
 use super::dto::Params;
-use super::recorder::RangeQuery;
+use super::model::RangeQuery;
 use crate::app::App;
 use crate::core::config::Film;
 use crate::core::http::extract::Client;

@@ -11,6 +11,8 @@
 //! `volumes.csv` with the trips of a typical week:
 //! `carrier,kind,route,short,long,hour,workday,saturday,sunday`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;

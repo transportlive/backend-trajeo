@@ -1,8 +1,8 @@
 use super::build::build;
 use super::*;
+use crate::carriers::selection::Selection;
 use crate::core::time::parse_iso_date;
-use crate::modules::network::model::Selection;
-use crate::modules::network::search::search;
+use crate::modules::network::search::{Index, search};
 use crate::testing::{DAY, build_fixture, fixture};
 
 fn raw(
@@ -113,15 +113,16 @@ fn version_changes_with_the_content() {
 #[test]
 fn search_ignores_accents_and_returns_stations() {
     let (t, _) = build_fixture();
-    let found = search(&t, "eglise", &Selection::default(), 10);
+    let index = Index::new(&t);
+    let found = search(&t, &index, "eglise", &Selection::default(), 10);
     assert_eq!(found.routes.len(), 1);
     assert_eq!(found.stops.len(), 1);
     assert_eq!(t.text(t.stops[found.stops[0] as usize].id), "tec:s-c");
     assert_eq!(
-        t.text(t.routes[search(&t, "2", &Selection::default(), 10).routes[0] as usize].id),
+        t.text(t.routes[search(&t, &index, "2", &Selection::default(), 10).routes[0] as usize].id),
         "tec:R2"
     );
-    assert!(search(&t, " - ", &Selection::default(), 10).stops.is_empty());
+    assert!(search(&t, &index, " - ", &Selection::default(), 10).stops.is_empty());
 }
 
 #[test]

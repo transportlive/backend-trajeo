@@ -1,6 +1,7 @@
 //! What is known of each carrier right now.
 
-use super::response::{Attribution, CarrierStatus, CarrierView, FeedView, ValidityView};
+use super::model::Attribution;
+use super::response::{CarrierStatus, CarrierView, FeedView, ValidityView};
 use super::response::{attribution, carrier_view};
 use crate::app::App;
 use crate::carriers::Carrier;

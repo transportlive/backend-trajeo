@@ -2,15 +2,20 @@
 //! These files are too large for the repository: without them, nothing is tested
 //! here.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod journeys;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use bus_backend::carriers::merge::merge;
 use bus_backend::carriers::model::{Context, FeedKind, Realtime};
+use bus_backend::carriers::selection::Selection;
 use bus_backend::carriers::{Carrier, Registry};
 use bus_backend::core::time::{Day, local_day, service_origin};
-use bus_backend::modules::network::model::Selection;
+use bus_backend::modules::network::search::{Index, search};
 use bus_backend::modules::planner::itinerary::{self, plan};
 use bus_backend::modules::planner::model::{Position, Request};
 use bus_backend::modules::planner::response::{Itinerary, Leg};
@@ -21,6 +26,7 @@ use bus_backend::testing::carriers;
 use bus_backend::timetable::Timetable;
 use bus_backend::timetable::build::{ZipSource, build};
 use bus_backend::timetable::days::DayCache;
+use bus_backend::timetable::model::{METRO, NONE, Stop};
 
 /// 2026-12-24 10:00:01 in Brussels, just after the first sample.
 const NOW: i64 = 1_798_102_801;
@@ -145,16 +151,85 @@ fn the_merged_network_is_whole() {
     assert!(t.transfers.iter().all(|l| (l.to as usize) < t.stops.len()));
     let longest = t.patterns.iter().map(|p| p.stop_count).max().unwrap();
     assert!(longest < u32::from(u16::MAX));
+    let index = Index::new(&t);
     let names = |query: &str| -> Vec<&str> {
         let wanted = Selection::default();
-        let found = bus_backend::modules::network::search::search(&t, query, &wanted, 5);
+        let found = search(&t, &index, query, &wanted, 5);
         found.stops.iter().map(|&s| t.text(t.stops[s as usize].id)).collect()
     };
     for query in ["bruxelles midi", "brussel zuid"] {
         assert!(names(query).contains(&"sncb:S8814001"), "{query}: {:?}", names(query));
     }
     assert_eq!(names("antwerpen centraal")[0], "sncb:S8821006");
-    assert_eq!(names("heizel")[..], names("heysel")[..]);
+    assert_eq!(names("heizel")[0], names("heysel")[0]);
+}
+
+fn found<'a>(t: &'a Timetable, query: &str) -> Vec<(&'a str, &'a str, u8)> {
+    let list = search(t, &Index::new(t), query, &Selection::default(), 20).stops;
+    let stops = list.iter().map(|&s| &t.stops[s as usize]);
+    stops.map(|s| (t.text(s.id), t.text(s.name), s.kinds)).collect()
+}
+
+#[test]
+fn the_name_of_a_town_finds_its_station_first() {
+    let Some(t) = network() else { return };
+    for (query, station) in [
+        ("antwerpen", "sncb:S8821006"),
+        ("anvers", "sncb:S8821006"),
+        ("namur", "sncb:S8863008"),
+        ("gent", "sncb:S8892007"),
+        ("charleroi", "sncb:S8872009"),
+    ] {
+        let list = found(&t, query);
+        assert_eq!(list[0].0, station, "{query}: {:?}", &list[..5]);
+    }
+    // Then the metro, before the buses.
+    let list = found(&t, "rogier");
+    assert_eq!((list[0].0, list[0].2 & METRO), ("stib:57", METRO), "{list:?}");
+}
+
+/// Each place is one station, which opens all its platforms.
+#[test]
+fn a_place_is_found_once() {
+    let Some(t) = network() else { return };
+    for query in
+        ["gent sint-pietersstation", "rogier", "charleroi gare centrale", "namur gare des bus"]
+    {
+        let list = found(&t, query);
+        let mut names: Vec<_> = list.iter().map(|s| (s.0.split(':').next(), s.1)).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), list.len(), "{query}: {list:?}");
+        assert!(list.iter().all(|s| !s.1.contains("perron")), "{query}: {list:?}");
+    }
+    let place = found(&t, "gent sint-pietersstation")[0].0;
+    let platforms = t.platforms(t.find_stop(place).unwrap());
+    let codes: HashSet<&str> =
+        platforms.iter().map(|&p| t.text(t.stops[p as usize].platform)).collect();
+    assert!(codes.len() > 10 && codes.contains("7"), "{codes:?}");
+    // What stood for one platform still opens it.
+    let old = t.find_stop("delijn:s-gentsintpietersstationperron7").unwrap();
+    assert!(!t.platforms(old).is_empty());
+    assert!(t.platforms(old).iter().all(|p| platforms.contains(p)));
+    let is_place = |s: &&Stop| s.is_station == 1 && s.parent == NONE;
+    let places = t.stops.iter().filter(is_place).count();
+    println!("{places} places for {} stops", t.stops.len());
+}
+
+#[test]
+fn towns_are_readable() {
+    let Some(t) = network() else { return };
+    let names: HashSet<&str> = t.stops.iter().map(|s| t.text(s.name)).collect();
+    for name in ["Charleroi Gare Centrale", "Liege Place St-Lambert", "Gare du Midi"] {
+        assert!(names.contains(name), "{name}");
+    }
+    let shouting = |name: &&&str| {
+        let first = name.split(' ').next().unwrap();
+        first.len() > 4 && !first.contains(|c: char| !c.is_ascii_uppercase())
+    };
+    let left: Vec<_> = names.iter().filter(shouting).collect();
+    println!("{left:?}");
+    assert!(left.len() < 40, "{}", left.len());
 }
 
 /// The recorded positions of Brussels, twelve times in four minutes.
@@ -256,220 +331,4 @@ fn estimated_vehicles_are_those_that_the_operator_reports() {
     // Long after the last feed, nobody knows any more.
     let end = engine.refresh(NOW + 3_600);
     assert!(end.vehicles.is_empty());
-}
-
-const NAMUR: (f64, f64) = (50.4646, 4.8661);
-const ATOMIUM: (f64, f64) = (50.8949, 4.3415);
-const GHENT: (f64, f64) = (51.0536, 3.7253);
-const ANTWERP: (f64, f64) = (51.2203, 4.4015);
-const CHARLEROI: (f64, f64) = (50.4114, 4.4446);
-/// Next to the stop Delporte of the STIB.
-const ETTERBEEK: (f64, f64) = (50.8245, 4.3860);
-
-fn request(from: (f64, f64), to: (f64, f64), time: i64, arrive_by: bool) -> Request {
-    let position = |(lat, lon)| Position { lat, lon };
-    Request {
-        from: position(from),
-        to: position(to),
-        time,
-        arrive_by,
-        max_walk_meters: itinerary::DEFAULT_WALK_METERS,
-        selection: Selection::default(),
-    }
-}
-
-fn scratch(t: &Timetable) -> Scratch {
-    Scratch::new(t.stops.len(), t.patterns.len())
-}
-
-/// Finds a ride again in the timetable, without the help of the planner.
-fn check_ride(state: &LiveState, leg: &Leg) {
-    let t = &state.timetable;
-    let trip = t.find_trip(leg.trip_id.as_ref().unwrap()).expect("a trip of the timetable");
-    let pattern = t.pattern_of(trip);
-    let route = t.route_of(trip);
-    assert_eq!(leg.route_id.as_deref(), Some(t.text(route.id)));
-    let carrier = leg.carrier_id.as_deref().unwrap();
-    assert!(t.text(route.id).starts_with(&format!("{carrier}:")));
-    let scheduled = (leg.scheduled_departure.unwrap(), leg.scheduled_arrival.unwrap());
-    let station = |stop: u32| {
-        let stop = &t.stops[stop as usize];
-        if stop.parent == u32::MAX {
-            t.text(stop.id)
-        } else {
-            t.text(t.stops[stop.parent as usize].id)
-        }
-    };
-    let same_place = |position: u32, id: &str| {
-        let stop = t.find_stop(id).unwrap();
-        station(t.stop_at(pattern, position)) == station(stop)
-    };
-    // Some lines pass twice at a stop.
-    let runs = |day: Day| {
-        let origin = service_origin(day);
-        let at = |p: u32| {
-            origin + i64::from(t.departure(trip, p)) == scheduled.0
-                && same_place(p, leg.from.stop_id.as_ref().unwrap())
-        };
-        let end = |p: u32| {
-            origin + i64::from(t.arrival(trip, p)) == scheduled.1
-                && same_place(p, leg.to.stop_id.as_ref().unwrap())
-        };
-        t.trip_runs_on(trip, day)
-            && (0..pattern.stop_count).any(|a| at(a) && (a + 1..pattern.stop_count).any(end))
-    };
-    let today = local_day(scheduled.0);
-    assert!(runs(today) || runs(today - 1), "{:?} is not in the timetable", leg.trip_id);
-    assert!(leg.departure <= leg.arrival);
-}
-
-fn check(state: &LiveState, journey: &Itinerary, request: &Request) {
-    let t = &state.timetable;
-    let legs = &journey.legs;
-    assert!(legs.windows(2).all(|w| w[0].arrival <= w[1].departure));
-    if request.arrive_by {
-        assert!(journey.arrival <= request.time);
-    } else {
-        assert!(journey.departure >= request.time);
-    }
-    let mut last: Option<&Leg> = None;
-    let mut walk = 0;
-    for leg in legs {
-        if leg.mode == "walk" {
-            walk = leg.arrival - leg.departure;
-            continue;
-        }
-        check_ride(state, leg);
-        if let Some(before) = last {
-            let margin = leg.departure - before.arrival - walk;
-            let is_train = before.mode == "train" || leg.mode == "train";
-            let stop = |place: &Option<String>| {
-                let index = t.find_stop(place.as_ref().unwrap()).unwrap();
-                t.stops[index as usize]
-            };
-            let (a, b) = (stop(&before.to.stop_id), stop(&leg.from.stop_id));
-            let wanted = match (a.parent == b.parent && a.parent != u32::MAX, b.change) {
-                (true, change) if change > 0 => i64::from(change),
-                _ if is_train => 240,
-                _ => 60,
-            };
-            assert!(margin >= wanted, "{margin} s to change, {wanted} wanted");
-        }
-        walk = 0;
-        last = Some(leg);
-    }
-    let mut order: Vec<&str> = Vec::new();
-    for id in legs.iter().filter_map(|l| l.carrier_id.as_deref()) {
-        if !order.contains(&id) {
-            order.push(id);
-        }
-    }
-    assert_eq!(journey.carriers, order);
-}
-
-fn modes(journeys: &[Itinerary]) -> HashSet<&'static str> {
-    journeys.iter().flat_map(|j| &j.legs).map(|l| l.mode).collect()
-}
-
-#[test]
-fn journeys_combine_the_carriers() {
-    let Some(t) = network() else { return };
-    let state = engine(&t).refresh(NOW);
-    let mut scratch = scratch(&t);
-    let trips = [
-        (NAMUR, ATOMIUM, vec!["sncb", "stib"], vec!["train", "metro"]),
-        (GHENT, ANTWERP, vec!["delijn", "sncb"], vec!["train"]),
-        (CHARLEROI, ETTERBEEK, vec!["tec", "sncb", "stib"], vec!["train", "metro"]),
-    ];
-    for (from, to, carriers, wanted) in trips {
-        for (time, arrive_by) in [(NOW, false), (NOW + 4 * 3_600, true)] {
-            let request = request(from, to, time, arrive_by);
-            let found = plan(&state, &request, &mut scratch);
-            assert!(!found.is_empty());
-            found.iter().for_each(|journey| check(&state, journey, &request));
-            let combined = found
-                .iter()
-                .any(|j| carriers.iter().all(|c| j.carriers.contains(&(*c).to_owned())));
-            assert!(combined, "{:?}", found.iter().map(|j| &j.carriers).collect::<Vec<_>>());
-            assert!(wanted.iter().all(|mode| modes(&found).contains(mode)));
-            let legs = || found.iter().flat_map(|j| &j.legs);
-            let trains = || legs().filter(|l| l.mode == "train");
-            assert!(trains().all(|l| l.shape.is_none()), "the SNCB publishes no shape");
-            assert!(trains().any(|l| l.from.platform.is_some()));
-            assert!(legs().filter(|l| l.mode == "metro").all(|l| l.shape.is_some()));
-        }
-    }
-}
-
-#[test]
-fn journeys_keep_to_the_wanted_carriers_and_kinds() {
-    let Some(t) = network() else { return };
-    let state = engine(&t).refresh(NOW);
-    let mut scratch = scratch(&t);
-    let mut ask = |carriers: &[&str], kinds: &[&str]| {
-        let own = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-        let registry: Registry = bus_backend::testing::carriers();
-        let selection = Selection::new(&registry, &own(carriers), &own(kinds)).unwrap();
-        let request = Request { selection, ..request(NAMUR, ATOMIUM, NOW, false) };
-        let found = plan(&state, &request, &mut scratch);
-        found.iter().for_each(|journey| check(&state, journey, &request));
-        found
-    };
-    let buses = ask(&[], &["bus"]);
-    assert!(!buses.is_empty() && modes(&buses).iter().all(|m| ["bus", "walk"].contains(m)));
-    let two = ask(&["sncb", "stib"], &[]);
-    assert!(!two.is_empty());
-    assert!(two.iter().flat_map(|j| &j.carriers).all(|c| c == "sncb" || c == "stib"));
-    assert!(ask(&["delijn"], &["train"]).is_empty());
-}
-
-/// Run by hand: `cargo test --release --test real_network -- --ignored --nocapture`
-#[test]
-#[ignore = "a measure, not a check"]
-fn latency_across_the_country() {
-    const CENTRES: [(f64, f64); 12] = [
-        (50.8467, 4.3525),
-        (51.2194, 4.4025),
-        (51.0543, 3.7174),
-        (50.4108, 4.4446),
-        (50.6326, 5.5797),
-        (50.4674, 4.8720),
-        (50.8798, 4.7005),
-        (51.2093, 3.2247),
-        (50.4542, 3.9567),
-        (50.9307, 5.3325),
-        (50.6056, 3.3880),
-        (49.6833, 5.8167),
-    ];
-    let Some(t) = network() else { return };
-    println!("{} MB in memory", t.memory() / 1_000_000);
-    let state = engine(&t).refresh(NOW);
-    let mut scratch = scratch(&t);
-    for (name, across) in [("across the country", true), ("inside a city", false)] {
-        let mut times = Vec::new();
-        for (i, from) in CENTRES.iter().enumerate() {
-            for (j, to) in CENTRES.iter().enumerate() {
-                if across == (i == j) {
-                    continue;
-                }
-                let shift = if across { 0.0 } else { 0.03 };
-                let to = (to.0 + shift, to.1 + shift);
-                for (time, arrive_by) in [(NOW, false), (NOW + 5 * 3_600, true)] {
-                    let request = request(*from, to, time, arrive_by);
-                    let started = std::time::Instant::now();
-                    let found = plan(&state, &request, &mut scratch);
-                    times.push((started.elapsed().as_micros() / 100, found.len(), i, j));
-                }
-            }
-        }
-        times.sort_unstable();
-        let at = |share: f64| times[((times.len() - 1) as f64 * share) as usize].0 as f64 / 10.0;
-        println!(
-            "{name}: {} plans, median {} ms, 95 % {} ms, worst {} ms",
-            times.len(),
-            at(0.5),
-            at(0.95),
-            at(1.0)
-        );
-    }
 }

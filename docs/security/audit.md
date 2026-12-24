@@ -14,28 +14,28 @@ Preuves : `tests/security.rs` contient un test par constat testable (préfixe `f
 | F2 | Corrigé | `src/slots.rs` : la place appartient au travail, pour les cinq appelants | Test `abandoned_work_keeps_its_place`. 12 images avec clients qui coupent : 415 Mo avant, 193 après. 300 connexions coupées : 274 avant, 195 après |
 | F3 | Corrigé | Par socket : 10 instantanés puis 2 par seconde, regroupés sans fermer ; 60 messages puis 10 par seconde, ensuite code 1008. Volume borné par adresse | Même attaque, 12 s : 1 826 Mo reçus avant, moins de 0,1 Mo après, sockets fermées |
 | F4 | Corrigé, **non essayé avec le vrai service** | Chaque lot est indépendant ; un lot refusé est coupé jusqu'au jeton fautif ; ce qui n'est pas parti est réessayé ; jeton d'accès Expo exigé en production | Tests de `src/push.rs` contre un faux service : 248 messages sur 248 arrivent malgré deux mauvais jetons |
-| F5 | Corrigé | `src/votes.rs` : les anonymes d'une adresse forment une seule source, poids total plafonné ; « complet » demande un poids de 1,5 et deux sources | `f5_…`. Reste possible avec trois réseaux distincts, tant que personne ne contredit |
-| F6 | Corrigé | Essais comptés par compte et adresse, plafond global de 100, appareils connus à part | `f6_…`. Reste : une attaque depuis de nombreuses adresses peut freiner le propriétaire sur un appareil **nouveau** |
-| F7 | Corrigé | `set-moderator` prend l'identifiant du compte, l'affiche, et n'agit qu'avec `--confirm` | `f7_…`, commande essayée en conteneur. Second facteur : non fait |
-| F8 | Corrigé | Jeton lié à sa session, vérifiée à chaque requête ; mot de passe exigé pour supprimer le compte, changer d'adresse ou de mot de passe | `f8_…` (deux tests) |
-| F9 | Corrigé | Port lié à `127.0.0.1` ; la production refuse un réglage absent ou ambigu ; l'en-tête n'est lu que s'il vient des adresses du proxy ; `ip:port` compris ; `deploy/nginx.conf` remplace l'en-tête | `f9_…`, démarrages refusés constatés, configuration essayée avec un vrai nginx et un certificat d'essai |
+| F5 | Corrigé | `src/votes.rs` : les anonymes d'une adresse forment une seule source, poids total plafonné ; « complet » demande un poids de 1,5 et deux sources | `one_address_cannot_announce_a_full_bus`. Reste possible avec trois réseaux distincts, tant que personne ne contredit |
+| F6 | Corrigé | Essais comptés par compte et adresse, plafond global de 100, appareils connus à part | `nobody_can_lock_the_account_of_someone_else`. Reste : une attaque depuis de nombreuses adresses peut freiner le propriétaire sur un appareil **nouveau** |
+| F7 | Corrigé | `set-moderator` prend l'identifiant du compte, l'affiche, et n'agit qu'avec `--confirm` | `an_email_does_not_designate_a_moderator`, commande essayée en conteneur. Second facteur : non fait |
+| F8 | Corrigé | Jeton lié à sa session, vérifiée à chaque requête ; mot de passe exigé pour supprimer le compte, changer d'adresse ou de mot de passe | `a_stolen_access_token_is_worth_little`, `a_password_change_ends_every_access_token` (deux tests) |
+| F9 | Corrigé | Port lié à `127.0.0.1` ; la production refuse un réglage absent ou ambigu ; l'en-tête n'est lu que s'il vient des adresses du proxy ; `ip:port` compris ; `deploy/nginx.conf` remplace l'en-tête | `a_proxy_that_writes_the_port_is_understood`, démarrages refusés constatés, configuration essayée avec un vrai nginx et un certificat d'essai |
 | F10 | **Réduit** | Avant écriture : 0,001 degré, une image toutes les 30 s, heure de l'image, retard à la minute, cap à 30 degrés. 15 min de décalage en direct. Anciens blocs réécrits | Jointure de l'audit refaite : 532 sur 532 avant, **0 sur 530** après. Mais qui a enregistré le direct et applique le même arrondi retrouve encore 502 bus sur 522. Le contrat le dit |
 | F11 | Corrigé | Perte de 0,2 par jour au plus, plancher à 0,3 ; témoins de plus de 7 jours ; complices comptés une fois | `an_honest_rider_cannot_be_silenced` |
-| F12 | Corrigé | Une table bornée par règle ; au-delà, seaux partagés au lieu d'un effacement ; plafond par /48 | `f12_…`, `a_full_table_is_bounded_and_keeps_its_limits` |
-| F13 | Corrigé | Motifs « personne visible » d'abord, trois par photo à l'écran, vraie pagination, trois par réseau, décision pour toute la photo | `f13_…` |
+| F12 | Corrigé | Une table bornée par règle ; au-delà, seaux partagés au lieu d'un effacement ; plafond par /48 | `a_flood_of_addresses_does_not_reset_the_limits`, `a_full_table_is_bounded_and_keeps_its_limits` |
+| F13 | Corrigé | Motifs « personne visible » d'abord, trois par photo à l'écran, vraie pagination, trois par réseau, décision pour toute la photo | `a_person_on_a_photo_is_seen_first` |
 | F14 | Corrigé | `src/server.rs` : 15 s pour les en-têtes, 30 s pour lire une réponse, plafonds total et par adresse ; 10 s au proxy | 6 000 connexions inachevées : toutes ouvertes après 20 s avant, aucune après. 150 lecteurs lents : jamais fermés avant, tous après 15 s |
-| F15 | Corrigé | Période vide si elle finit avant de commencer | `f15_…`, `any_period_can_be_asked` (64 périodes extrêmes) |
-| F16 | Corrigé | Un mois est publié une fois, dès le 2 du mois suivant | `f16_…`, `a_month_is_published_once_and_only_when_finished` |
+| F15 | Corrigé | Période vide si elle finit avant de commencer | `a_period_before_the_recording_is_empty`, `any_period_can_be_asked` (64 périodes extrêmes) |
+| F16 | Corrigé | Un mois est publié une fois, dès le 2 du mois suivant | `the_month_in_progress_is_not_published`, `a_month_is_published_once_and_only_when_finished` |
 | F17 | Corrigé | 1 Go par fichier (le plus gros du TEC en fait 500), 12 millions de lignes, 4 Mo par ligne, 5 min ; l'enfant est tué avant le serveur | Archive piégée de 6 Mo : code 137 avant, erreur claire après |
-| F18 | Accepté, limité | 5 réponses `email_taken` par adresse, puis une toutes les 10 minutes. Disparaîtra avec l'envoi d'e-mails | `f18_…` |
+| F18 | Accepté, limité | 5 réponses `email_taken` par adresse, puis une toutes les 10 minutes. Disparaîtra avec l'envoi d'e-mails | `addresses_cannot_be_probed_in_series` |
 | F19 | Corrigé | Export complété (fait lors des tests), appareils connus ajoutés ; courses notifiées gardées 2 jours | `the_export_holds_every_kind_of_data_kept_about_a_user` |
-| F20 | Corrigé | Coordonnées : 180 jours après décision, 365 au plus ; signalements et journal : 365 jours | `f20_…`. Durées à valider avec l'AIPD |
-| F21 | Corrigé | 20 photos en attente par compte ; refus sous 1 Go libre | `f21_…`. Seuil de disque non essayé |
+| F20 | Corrigé | Coordonnées : 180 jours après décision, 365 au plus ; signalements et journal : 365 jours | `personal_data_of_notices_expires`. Durées à valider avec l'AIPD |
+| F21 | Corrigé | 20 photos en attente par compte ; refus sous 1 Go libre | `an_account_cannot_fill_the_disk_with_waiting_photos`. Seuil de disque non essayé |
 | F22 | Corrigé | Fichiers effacés si la photo a disparu pendant le masquage ; nettoyage quotidien | `files_without_a_row_are_found`. La course elle-même n'est pas reproduite |
 | F23 | Accepté | Le jeton ne peut plus apparaître dans les journaux (`Debug` masqué) | Lecture |
 | F24 | Corrigé | `https://` exigé en production | `production_refuses_weak_or_ambiguous_settings` |
 | F25 | Corrigé | Secret répétitif refusé ; mots de passe courants refusés | Même test, et `common_passwords` |
-| F26 | Corrigé | `umask 077`, base en 0600 même si elle existait ; archive montée hors de `/data` | `f26_…`, constaté sur une copie du volume réel |
+| F26 | Corrigé | `umask 077`, base en 0600 même si elle existait ; archive montée hors de `/data` | `the_database_is_private`, constaté sur une copie du volume réel |
 | F27 | Corrigé, **CI non exécutée** | Images et actions épinglées, `cargo-deny` (`deny.toml`), analyse d'image, passage hebdomadaire, Dependabot. `chrono` et `chrono-tz` remplacés par `jiff`, sans exception | `cargo deny check` : quatre contrôles réussis |
 
 **Sans régression, 4 000 sockets et 40 clients HTTP** (même machine, à la suite) :

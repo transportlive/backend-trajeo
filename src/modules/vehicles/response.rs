@@ -4,7 +4,7 @@ use serde::Serialize;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct VehicleView {
+pub struct VehicleView<C> {
     pub handle: u32,
     pub carrier_id: &'static str,
     pub kind: &'static str,
@@ -19,10 +19,31 @@ pub struct VehicleView {
     pub bearing: Option<u16>,
     pub speed_kmh: Option<u8>,
     pub delay: Option<i32>,
-    pub crowding: u8,
+    pub crowding: C,
     pub at_stop: bool,
     pub stale: bool,
     pub position_time: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VehicleList {
+    pub feed_time: i64,
+    pub items: Vec<VehicleView<u8>>,
+}
+
+/// `C` and `B` = what riders say of the crowding and of the body.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VehicleDetail<C, B> {
+    #[serde(flatten)]
+    pub vehicle: VehicleView<C>,
+    pub body: B,
+    pub feed_time: i64,
+    pub start_date: String,
+    pub next_stops: Vec<NextStop>,
+    pub direction_id: Option<u32>,
+    pub shape: Option<String>,
 }
 
 #[derive(Serialize)]

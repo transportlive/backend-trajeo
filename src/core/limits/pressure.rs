@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::os::fd::AsFd;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,7 @@ use tokio::net::TcpStream;
 use tracing::warn;
 
 use super::pace::{Pace, Turn};
+use crate::core::sync::lock;
 
 /// Part of the memory in use, 0 to 1, without the files that can be dropped.
 pub type Gauge = Arc<dyn Fn() -> f64 + Send + Sync>;
@@ -60,6 +61,7 @@ pub fn container_gauge() -> Option<Gauge> {
     }))
 }
 
+#[expect(unsafe_code, reason = "no safe wrapper gives the bytes left to send")]
 fn has_unsent(stream: &TcpStream) -> bool {
     // SAFETY: `TIOCOUTQ` writes one C int, which `Getter` provides.
     let unsent = unsafe { ioctl(stream.as_fd(), Getter::<UNSENT, i32>::new()) };
@@ -95,10 +97,6 @@ pub struct Connections {
     /// Someone empties `leaving`.
     is_watched: AtomicBool,
     pace: Pace,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Connections {

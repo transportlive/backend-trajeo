@@ -2,15 +2,13 @@
 
 use std::sync::atomic::Ordering;
 
-use serde_json::{Value, json};
-
-use super::response::attributions;
+use super::response::{HistoryView, MapView, Readiness, ServerConfig, ValidityView, attributions};
 use crate::app::App;
 use crate::carriers::model::FeedKind;
 use crate::core::config::{FeedMode, MINIMUM_AGE};
 use crate::core::time::{format_day, local_day};
 use crate::modules::carriers::service::credits;
-use crate::modules::history::block::STEP_SECONDS;
+use crate::modules::history::model::STEP_SECONDS;
 use crate::timetable::Timetable;
 
 /// West, south, east and north limits of the country. The trains go farther,
@@ -19,21 +17,21 @@ const COUNTRY: [f64; 4] = [2.5, 49.45, 6.45, 51.55];
 
 /// Good as long as one carrier can be shown: the silence of one must not take
 /// the others down.
-pub fn readiness(app: &App) -> (bool, Value) {
+pub fn readiness(app: &App) -> (bool, Readiness) {
     let state = app.state();
     let now = app.clock.now();
     let age = now - state.feed_time;
     let on_map = [FeedKind::Positions, FeedKind::TripUpdates];
     let fresh = state.feeds.iter().any(|f| on_map.contains(&f.kind) && f.is_fresh(now));
     let timetable_valid = state.timetable.parts.iter().any(|p| local_day(now) <= p.last_day);
-    let body = json!({
-        "timetable": state.timetable.version,
-        "timetableValid": timetable_valid,
-        "feedFresh": fresh,
-        "feedAgeSeconds": (state.feed_time > 0).then_some(age.max(0)),
-        "vehicles": state.vehicles.len(),
-        "sockets": app.sockets.load(Ordering::Relaxed),
-    });
+    let body = Readiness {
+        timetable: state.timetable.version.clone(),
+        timetable_valid,
+        feed_fresh: fresh,
+        feed_age_seconds: (state.feed_time > 0).then_some(age.max(0)),
+        vehicles: state.vehicles.len(),
+        sockets: app.sockets.load(Ordering::Relaxed),
+    };
     (fresh && timetable_valid, body)
 }
 
@@ -49,7 +47,7 @@ fn bounds(t: &Timetable) -> [f64; 4] {
     found.unwrap_or(COUNTRY)
 }
 
-pub fn config(app: &App) -> Value {
+pub fn config(app: &App) -> ServerConfig {
     let state = app.state();
     let t = &state.timetable;
     let mode = match app.config.feed_mode {
@@ -57,26 +55,26 @@ pub fn config(app: &App) -> Value {
         FeedMode::Replay => "replay",
     };
     let credits = credits(app);
-    json!({
-        "serverTime": app.clock.now(),
-        "feedMode": mode,
-        "photosEnabled": app.config.photos_enabled,
-        "history": {
-            "retentionDays": app.config.history_days,
-            "stepSeconds": STEP_SECONDS,
-            "delayMinutes": app.config.history_delay_minutes,
+    ServerConfig {
+        server_time: app.clock.now(),
+        feed_mode: mode,
+        photos_enabled: app.config.photos_enabled,
+        history: HistoryView {
+            retention_days: app.config.history_days,
+            step_seconds: STEP_SECONDS,
+            delay_minutes: app.config.history_delay_minutes,
         },
-        "termsVersion": app.config.terms_version,
-        "photoLicenseVersion": app.config.photo_license_version,
-        "minimumAge": MINIMUM_AGE,
-        "mapStyleUrl": app.config.map_style_url,
-        "attribution": credits.first().map(|(_, credit)| credit),
-        "attributions": attributions(&credits),
-        "map": {"bounds": bounds(t)},
-        "timetable": {
-            "version": t.version,
-            "from": format_day(t.base_day),
-            "to": format_day(t.last_day),
+        terms_version: app.config.terms_version.clone(),
+        photo_license_version: app.config.photo_license_version.clone(),
+        minimum_age: MINIMUM_AGE,
+        map_style_url: app.config.map_style_url.clone(),
+        attributions: attributions(&credits),
+        attribution: credits.into_iter().next().map(|(_, credit)| credit),
+        map: MapView { bounds: bounds(t) },
+        timetable: ValidityView {
+            version: t.version.clone(),
+            from: format_day(t.base_day),
+            to: format_day(t.last_day),
         },
-    })
+    }
 }

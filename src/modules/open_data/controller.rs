@@ -10,6 +10,7 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 
 use super::dto::dataset_id;
+use super::response::LiveStats;
 use super::service;
 use crate::app::App;
 use crate::core::http::extract::Client;
@@ -23,7 +24,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/v1/open/datasets/{file}", get(download))
 }
 
-async fn stats(State(app): State<Arc<App>>) -> Json<Value> {
+async fn stats(State(app): State<Arc<App>>) -> Json<LiveStats> {
     Json(service::stats(&app))
 }
 
@@ -37,7 +38,7 @@ async fn download(
     Path(file): Path<String>,
 ) -> ApiResult<Response> {
     client.check(&app, Rule::Download)?;
-    let (path, size) = service::file(&app, dataset_id(&file)?)?;
+    let (path, size) = service::file(&app, dataset_id(&file)?.to_owned()).await?;
     let headers = [
         (CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
         (CONTENT_DISPOSITION, format!("attachment; filename=\"{file}\"")),

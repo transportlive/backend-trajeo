@@ -135,9 +135,8 @@ fn build_addresses(zip: &Path, output: &Path) -> Result<()> {
 fn set_moderator(id: &str, moderator: bool, confirmed: bool) -> Result<()> {
     ensure!(!id.contains('@'), "give the account id (GET /v1/me), not an email address");
     let config = Config::from_env()?;
-    let store =
-        Database::open(&config.data_dir.join("bus.db")).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    let user = store.user(id).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let store = Database::open(&config.data_dir.join("bus.db"))?;
+    let user = store.user(id)?;
     let user = user.context("no account with this id")?;
     let (name, domain) = user.email.split_once('@').unwrap_or_default();
     let email = format!("{}***@{domain}", name.chars().take(2).collect::<String>());
@@ -148,7 +147,7 @@ fn set_moderator(id: &str, moderator: bool, confirmed: bool) -> Result<()> {
         println!("Nothing changed. Check with this person, then run again with --confirm.");
         return Ok(());
     }
-    store.set_moderator(id, moderator).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    store.set_moderator(id, moderator)?;
     warn!(account = id, moderator, "moderator role changed");
     Ok(())
 }
@@ -179,8 +178,7 @@ async fn serve(config: Config) -> Result<()> {
         PushMode::Log => Box::new(LogSender),
         PushMode::Expo => Box::new(ExpoSender::new(polling::client()?, &config)),
     };
-    let store =
-        Database::open(&config.data_dir.join("bus.db")).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let store = Database::open(&config.data_dir.join("bus.db"))?;
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
         .with_context(|| format!("cannot listen on {}", config.listen))?;
@@ -200,7 +198,7 @@ async fn serve(config: Config) -> Result<()> {
             None => polling::run(feeder, engine).await,
         }
     });
-    jobs::start(&app);
+    let mut tasks = jobs::start(&app);
 
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let (router, limits) = (router::router(app.clone()), Limits::new(&app.config));
@@ -211,6 +209,10 @@ async fn serve(config: Config) -> Result<()> {
         // Without a feed the map would lie: stop, and let the supervisor restart.
         result = &mut feed => result.map_err(Into::into).and_then(|r| r).and(Err(anyhow::anyhow!("feed stopped"))),
         result = &mut server => result.map_err(Into::into),
+        // Without them, nothing is purged and nobody is notified any more.
+        result = tasks.join_next() => {
+            result.unwrap_or(Ok(())).map_err(Into::into).and(Err(anyhow::anyhow!("a periodic task stopped")))
+        }
     };
     if let Err(error) = &outcome {
         error!(%error, "stopping after a failure");
@@ -221,17 +223,24 @@ async fn serve(config: Config) -> Result<()> {
         // Open sockets never end by themselves.
         let _ = tokio::time::timeout(Duration::from_secs(5), &mut server).await;
     }
-    jobs::save_network_statistics(&app).await;
-    let shared = app.clone();
-    app.store(move |store| {
-        if !shared.config.is_demo() {
-            shared.stats.flush()?;
-        }
-        shared.punctuality.flush(store)
-    })
-    .await
-    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    save_all(&app).await;
     outcome
+}
+
+/// What was counted since the last maintenance.
+async fn save_all(app: &Arc<App>) {
+    if let Err(error) = jobs::save_network_statistics(app).await {
+        error!(error = %format_args!("{error:#}"), "statistics of the network not saved");
+    }
+    let shared = app.clone();
+    let saved = app.store(move |store| {
+        let counted = if shared.config.is_demo() { Ok(()) } else { shared.stats.flush() };
+        // Each is saved, whatever happens to the other.
+        shared.punctuality.flush(store).and(Ok(counted?))
+    });
+    if let Err(error) = saved.await {
+        error!(error = %format_args!("{error:#}"), "statistics not saved");
+    }
 }
 
 async fn shutdown_signal() {

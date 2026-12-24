@@ -6,22 +6,24 @@ use super::raptor::{Query, Ride, solve, walk_seconds};
 use super::response::{Call, Itinerary, Leg, Place};
 use super::scratch::Scratch;
 use crate::carriers::merge::WALK_DETOUR;
+use crate::carriers::selection::vehicle_kind;
 use crate::core::geo::{Point5, distance, encode_polyline, slice_shape};
-use crate::modules::network::model::vehicle_kind;
 use crate::modules::vehicles::model::{LiveState, Outlook};
 
 pub const DEFAULT_WALK_METERS: u32 = 1_000;
 pub const MAX_WALK_METERS: u32 = 3_000;
 const MAX_RESULTS: usize = 5;
-/// Searches per request; each one starts just after the best result so far.
-const MAX_SEARCHES: usize = 4;
+/// Different departures after which no further search is worth its time.
+const ENOUGH: usize = 3;
+/// Departures looked at per request; each one is after the best result so far.
+const MAX_SEARCHES: usize = 5;
 /// Longer trips are not proposed.
 const MAX_DURATION: i64 = 6 * 3600;
 /// Someone who wants to be there at 20:00 has no use for a bus of the morning,
 /// even less of the day before.
 const MAX_EARLY: i64 = 12 * 3600;
 /// A longer wait at a change is worth a second look.
-const LONG_WAIT: i64 = 20 * 60;
+const LONG_WAIT: i64 = 6 * 60;
 
 fn walk_meters(a: Position, lat: f64, lon: f64) -> u32 {
     (distance(a.lat, a.lon, lat, lon) * WALK_DETOUR).round() as u32
@@ -64,6 +66,18 @@ impl Candidate {
             && self.arrival <= other.arrival
             && self.rides.len() <= other.rides.len()
     }
+}
+
+/// Leaves out the journeys that another one beats in every respect.
+fn undominated(found: Vec<Candidate>) -> Vec<Candidate> {
+    let mut kept: Vec<Candidate> = Vec::new();
+    for candidate in found {
+        if !kept.iter().any(|k| k.covers(&candidate)) {
+            kept.retain(|k| !candidate.covers(k));
+            kept.push(candidate);
+        }
+    }
+    kept
 }
 
 pub fn plan(state: &LiveState, request: &Request, scratch: &mut Scratch) -> Vec<Itinerary> {
@@ -147,14 +161,29 @@ pub fn plan(state: &LiveState, request: &Request, scratch: &mut Scratch) -> Vec<
             c.arrival - c.departure <= MAX_DURATION
                 && (!request.arrive_by || c.arrival >= request.time - MAX_EARLY)
         });
-        // Next search: right after the first departure found, or right before
-        // the last arrival.
+        // Next search: right after the last moment to leave for the earliest
+        // arrival, or right before the first arrival of the latest departure.
+        // Leaving a minute after any other journey would only find the same
+        // train again, reached by another bus.
         let next = if request.arrive_by {
-            batch.iter().map(|c| c.arrival - 60).max()
+            batch.iter().map(|c| (-c.departure, c.arrival)).min().map(|(_, arrival)| arrival - 60)
         } else {
-            batch.iter().map(|c| c.departure + 60).min()
+            let best = batch.iter().map(|c| (c.arrival, -c.departure)).min();
+            best.map(|(_, departure)| 60 - departure)
         };
         found.extend(batch);
+        found = undominated(found);
+        // Two ways to catch the same train are one departure.
+        let mut ends: Vec<i64> = found
+            .iter()
+            .filter(|c| !c.rides.is_empty())
+            .map(|c| if request.arrive_by { c.departure } else { c.arrival })
+            .collect();
+        ends.sort_unstable();
+        ends.dedup();
+        if ends.len() >= ENOUGH {
+            break;
+        }
         let Some(next) = next.or(bound) else { break };
         time = if request.arrive_by { next.min(time - 60) } else { next.max(time + 60) };
         // Further away only as long as there is nothing to propose.
@@ -170,13 +199,7 @@ pub fn plan(state: &LiveState, request: &Request, scratch: &mut Scratch) -> Vec<
         found.retain(is_soon);
     }
 
-    let mut kept: Vec<Candidate> = Vec::new();
-    for candidate in found {
-        if !kept.iter().any(|k| k.covers(&candidate)) {
-            kept.retain(|k| !candidate.covers(k));
-            kept.push(candidate);
-        }
-    }
+    let mut kept = undominated(found);
     if request.arrive_by {
         kept.sort_by_key(|c| (-c.departure, c.rides.len()));
     } else {
@@ -186,25 +209,22 @@ pub fn plan(state: &LiveState, request: &Request, scratch: &mut Scratch) -> Vec<
     kept.into_iter().map(|c| describe(state, request, c)).collect()
 }
 
+/// A stop with its platform: a walk of no length is a change of platform.
 fn stop_place(state: &LiveState, stop: u32) -> Place {
     let t = &state.timetable;
     let stop = &t.stops[stop as usize];
     Place {
         name: Some(t.text(stop.name).to_owned()),
         stop_id: Some(t.text(stop.id).to_owned()),
-        platform: None,
+        platform: Some(t.text(stop.platform)).filter(|p| !p.is_empty()).map(str::to_owned),
         lat: stop.lat(),
         lon: stop.lon(),
     }
 }
 
-/// Where a vehicle stops: with the platform, even when it changed.
-fn platform_place(state: &LiveState, ride: &Ride, position: u32) -> Place {
-    let t = &state.timetable;
-    let stop = state.stop_served(ride.trip, ride.day, position);
-    let platform = t.text(t.stops[stop as usize].platform);
-    let platform = Some(platform).filter(|p| !p.is_empty()).map(str::to_owned);
-    Place { platform, ..stop_place(state, stop) }
+/// Where a vehicle stops, even when its platform changed.
+fn served_place(state: &LiveState, ride: &Ride, position: u32) -> Place {
+    stop_place(state, state.stop_served(ride.trip, ride.day, position))
 }
 
 fn free_place(position: Position) -> Place {
@@ -266,8 +286,8 @@ fn ride_leg(state: &LiveState, ride: &Ride) -> Leg {
     Leg {
         mode: vehicle_kind(route.kind),
         carrier_id: Some(t.carrier_of(route).to_owned()),
-        from: platform_place(state, ride, ride.board),
-        to: platform_place(state, ride, ride.alight),
+        from: served_place(state, ride, ride.board),
+        to: served_place(state, ride, ride.alight),
         departure: ride.departure,
         arrival: ride.arrival,
         scheduled_departure: Some(scheduled_departure),
@@ -293,12 +313,12 @@ fn describe(state: &LiveState, request: &Request, candidate: Candidate) -> Itine
         let (from, to) = (free_place(request.from), free_place(request.to));
         legs.push(walk_leg(from, to, candidate.departure, candidate.access));
     }
-    let mut previous: Option<(u32, i64)> = None;
+    let mut previous: Option<(u32, &Ride)> = None;
     for (index, ride) in candidate.rides.iter().enumerate() {
         let pattern = t.pattern_of(ride.trip);
         let board = t.stop_at(pattern, ride.board);
         if index == 0 {
-            let to = stop_place(state, state.stop_served(ride.trip, ride.day, ride.board));
+            let to = served_place(state, ride, ride.board);
             legs.push(walk_leg(
                 free_place(request.from),
                 to,
@@ -306,18 +326,19 @@ fn describe(state: &LiveState, request: &Request, candidate: Candidate) -> Itine
                 candidate.access,
             ));
         }
-        if let Some((stop, arrival)) = previous.filter(|(stop, _)| *stop != board) {
+        if let Some((stop, last)) = previous.filter(|(stop, _)| *stop != board) {
             let meters =
                 t.stop_transfers(stop).iter().find(|l| l.to == board).map_or(0, |l| l.meters);
             walked += meters;
-            legs.push(walk_leg(stop_place(state, stop), stop_place(state, board), arrival, meters));
+            let from = served_place(state, last, last.alight);
+            legs.push(walk_leg(from, served_place(state, ride, ride.board), last.arrival, meters));
         }
         legs.push(ride_leg(state, ride));
-        previous = Some((t.stop_at(pattern, ride.alight), ride.arrival));
+        previous = Some((t.stop_at(pattern, ride.alight), ride));
     }
-    if let Some((stop, arrival)) = previous {
-        let from = stop_place(state, stop);
-        legs.push(walk_leg(from, free_place(request.to), arrival, candidate.egress));
+    if let Some((_, last)) = previous {
+        let from = served_place(state, last, last.alight);
+        legs.push(walk_leg(from, free_place(request.to), last.arrival, candidate.egress));
     }
     let mut carriers: Vec<String> = Vec::new();
     for id in legs.iter().filter_map(|leg| leg.carrier_id.as_ref()) {

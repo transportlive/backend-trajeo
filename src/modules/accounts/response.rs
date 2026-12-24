@@ -1,7 +1,6 @@
 //! An account and a session as their owner sees them.
 
 use serde::Serialize;
-use serde_json::{Value, json};
 
 use super::credentials::ACCESS_SECONDS;
 use super::model::User;
@@ -32,11 +31,31 @@ impl From<&User> for UserView {
     }
 }
 
-pub fn session(user: &User, access: &str, refresh: &str) -> Value {
-    json!({
-        "accessToken": access,
-        "refreshToken": refresh,
-        "expiresIn": ACCESS_SECONDS,
-        "user": UserView::from(user),
-    })
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    access_token: String,
+    refresh_token: String,
+    expires_in: i64,
+    user: UserView,
+}
+
+impl Session {
+    pub fn new(user: &User, access: String, refresh: &str) -> Self {
+        Self {
+            access_token: access,
+            refresh_token: refresh.to_owned(),
+            expires_in: ACCESS_SECONDS,
+            user: UserView::from(user),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct UpdatedUser {
+    #[serde(flatten)]
+    pub user: UserView,
+    /// After a change of password.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<Session>,
 }

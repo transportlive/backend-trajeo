@@ -4,23 +4,10 @@ use anyhow::Result;
 
 use super::{Header, MAGIC, Slot, Way};
 use crate::carriers::qualified;
+use crate::core::files::compress;
 use crate::core::geo::{read_signed, read_varint, write_signed, write_varint};
 
-pub(super) fn compress(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut encoder = zstd::stream::write::Encoder::new(&mut out, 3)?;
-    encoder.include_checksum(true)?;
-    std::io::Write::write_all(&mut encoder, bytes)?;
-    encoder.finish()?;
-    Ok(out)
-}
-
-pub(super) fn decompress(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    let reader = zstd::stream::read::Decoder::with_buffer(bytes)?;
-    std::io::Read::read_to_end(&mut std::io::Read::take(reader, limit as u64), &mut out)?;
-    Ok(out)
-}
+const LEVEL: i32 = 3;
 
 /// Writes a segment tile by tile.
 pub(super) struct Writer {
@@ -33,7 +20,7 @@ impl Writer {
         if raw.is_empty() {
             return Ok(());
         }
-        let bytes = compress(raw)?;
+        let bytes = compress(raw, LEVEL)?;
         let slot = Slot { offset: self.chunks.len() as u64, length: bytes.len() as u32 };
         self.header.tiles.insert(key, slot);
         self.chunks.extend(bytes);
@@ -66,7 +53,7 @@ impl Writer {
             last = *key;
             write_varint(&mut head, u64::from(slot.length));
         }
-        let head = compress(&head)?;
+        let head = compress(&head, LEVEL)?;
         let mut out = MAGIC.to_vec();
         out.extend((head.len() as u32).to_le_bytes());
         out.extend(head);

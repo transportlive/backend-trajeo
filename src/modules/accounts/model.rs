@@ -1,7 +1,9 @@
 //! Accounts and their sessions.
 
 use crate::core::time::Day;
-use crate::modules::notifications::model::SentNotification;
+
+/// Accounts younger than this count like riders without an account.
+pub const ESTABLISHED_SECONDS: i64 = 7 * 86_400;
 
 #[derive(Clone, Debug)]
 pub struct User {
@@ -21,7 +23,7 @@ pub struct User {
 impl User {
     /// Old enough to count as a voice of its own.
     pub fn is_established(&self, now: i64) -> bool {
-        now - self.created_at >= crate::modules::reports::votes::ESTABLISHED_SECONDS
+        now - self.created_at >= ESTABLISHED_SECONDS
     }
 }
 
@@ -42,9 +44,6 @@ pub struct Activity {
     pub last_active: Day,
     /// Expiry of each open session.
     pub sessions: Vec<i64>,
-    pub notifications: Vec<SentNotification>,
-    /// Days on which another rider confirmed a report.
-    pub confirmations: Vec<Day>,
     /// Last sign-in on each remembered device.
     pub known_devices: Vec<Day>,
 }

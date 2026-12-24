@@ -20,3 +20,10 @@ pub struct Departure {
     pub live: bool,
     pub vehicle_handle: Option<u32>,
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DepartureList {
+    pub feed_time: i64,
+    pub items: Vec<Departure>,
+}

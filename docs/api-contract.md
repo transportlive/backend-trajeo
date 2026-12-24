@@ -28,6 +28,7 @@ A request over a limit gets 429 `rate_limited` with `Retry-After`. "30, then 40 
 | `history`, `history/zone/frames` | 20, then 60 per minute | |
 | `history/zone` | 30, then 40 per minute | |
 | `me/dashboard/data` | 60, then 120 per minute | 10, then 20 per minute |
+| `Statistics` (`/v1/statistics/*`) | 60, then 120 per minute | |
 | Sign-in and sign-up | 20, then 10 per minute | see "Accounts" |
 | Reports | 60, then 60 per minute | 6, then 1 per minute |
 | Photos | 20, then 5 per minute | 5, then 1 every 2 minutes |
@@ -149,8 +150,10 @@ Same data as JSON, for the list alternative to the map and for open data users.
 - `GET /v1/routes` -> `{version, items:[{index,id,shortName,longName,color,textColor,type,kind}]}`. Strong ETag; the app caches it by the ETag, which also changes when the shape of the answer does. `index` is valid for that `version` only.
 - `GET /v1/routes/{id}` -> route, directions `[{directionId,headsign,shape?,stops:[...]}]` (`shape` is an encoded polyline, precision 5; null when the carrier publishes none: join the stops), active alerts, live vehicle count.
 - `GET /v1/stops?bbox=` (at most 500; `truncated:true` when cut) and `GET /v1/stops/{id}`.
+- **One station per place**: the platforms of a carrier that have the same name, once "perron 7" or "Quai B" is taken off, and lie within 300 m of the next one, belong to one station. When the operator publishes none for the whole place, the server makes one, `<carrier>:place-<id of a member>`. `platform` then holds the "7" or the "B", and `name` no longer does. The ids of the former stations of a single platform remain valid in every path, but are not listed any more.
+- TEC names are not in capitals: `Charleroi Gare Centrale`, `Liege Place St-Lambert`. Accents are those of the operator, who leaves them out in the names of towns.
 - `GET /v1/stops/{id}/departures?limit=` -> `{feedTime,items:[{routeId,tripId,headsign,scheduled,expected,cancelled,live,vehicleHandle,stopId}]}`. For a station, departures of all its platforms are merged. `cancelled` is also true when only this stop is skipped; such an entry is sorted by its scheduled time and `expected` is null. A trip without a bus on the map leaves the list one minute after its expected time.
-- `GET /v1/search?q=` -> routes and stops, accent-insensitive. When no stop matches every word as typed, words of 4 letters and more may hold one typing mistake, and those of 8 and more two; numbers never.
+- `GET /v1/search?q=` -> routes and stops, accent-insensitive. When no stop matches every word as typed, words of 4 letters and more may hold one typing mistake, and those of 8 and more two; numbers never. For equal words, railway stations come first, then the metro, then the stops where most vehicles call, there and within walking distance. A place appears once for each carrier. 503 `unavailable` when the server is busy.
 - `GET /v1/alerts?routeId=&stopId=&state=active|upcoming|all&lang=&cursor=&limit=`, active alerts by default
 
 ## Network statistics (v1.3)
@@ -239,6 +242,8 @@ What this protects, and what it does not. A recorded bus cannot be looked up in 
 ## Itinerary
 
 - `POST /v1/plan` `{from:{lat,lon},to:{lat,lon},time,arriveBy,maxWalkMeters}` -> `{itineraries:[{departure,arrival,transfers,walkMeters,legs:[{mode,from,to,departure,arrival,carrierId,routeId,tripId,headsign,stops,shape?,delay}]}]}`; modes and carriers: "Several carriers"
+  - Three to five journeys when the network allows it, the next departures included; none is beaten by another one in departure, arrival and number of changes at once.
+  - The `from` and `to` of a walk to or from a stop carry `name`, `stopId` and `platform?`. A walk between two stops of the same name is a change of platform, and may last 0 seconds.
 
 It is a POST so that coordinates never end up in URLs or access logs. They are not stored. With `arriveBy`, results that arrive more than 12 hours before the deadline are left out: an empty list means that no reasonable journey exists. Departures of the following day are proposed only when there is nothing sooner. The answer also carries `feedTime`, `walkingApproximate:true` (walking is straight-line distance x 1.3) and `ranking`, the public sort criterion.
 
@@ -344,7 +349,8 @@ DayCount   {date,passages?,medianDelay?,observedShare} idem
 RouteDelay {routeId,passages,medianDelay?,p90Delay?,onTimeShare?}
 Zone       {id,name,center:{lat,lon},radiusMeters}     stored to 5 decimals and to the metre
 Commute    {id,name,fromStopId,toStopId,routeIds:[id],days:[1..7],between:["HH:MM","HH:MM"]}
-            routeIds empty = every line; a station stands for all its platforms
+            routeIds empty = every line, at most 200, otherwise 400; those that do not serve both
+            stops in this order are kept but count for nothing; a station stands for all its platforms
 Photo      {id,routeId,vehicleModel?,month:"YYYY-MM",credit,url,thumbUrl}
 ```
 
@@ -375,5 +381,7 @@ Photo      {id,routeId,vehicleModel?,month:"YYYY-MM",credit,url,thumbUrl}
 | `GET /v1/open/datasets` | `{items:[{id,kind,title,period,format,bytes,updatedAt,url,license,attribution,method}]}`; `title` and `method` are French texts, `kind` is a stable key (`punctuality`) for an app that has its own |
 
 Refresh tokens rotate: each one works once. Using one twice revokes the whole session, so the app must run one refresh at a time.
+
+`conflict` (409) also answers a favourite past the 100th, a phone past the 10th, and a decision of a moderator that was already taken.
 
 Error codes: `bad_request`, `unauthorized`, `invalid_credentials`, `forbidden`, `not_found`, `conflict`, `too_many_pending`, `email_taken`, `underage`, `weak_password`, `terms_required`, `too_far`, `no_vehicle`, `feature_disabled`, `payload_too_large`, `unsupported_media`, `rate_limited` (with `Retry-After`), `unavailable`, `internal`.

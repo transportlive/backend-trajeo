@@ -27,6 +27,14 @@ pub struct AlertView {
     pub trip_ids: Vec<String>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertList {
+    pub feed_time: i64,
+    pub items: Vec<AlertView>,
+    pub next_cursor: Option<String>,
+}
+
 pub fn alert_view(alert: &Alert, language: &str, now: i64) -> AlertView {
     // The app opens this link: nothing but https goes through.
     let url = Some(alert.url.get(language)).filter(|u| u.starts_with("https://"));

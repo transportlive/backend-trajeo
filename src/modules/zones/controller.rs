@@ -6,12 +6,12 @@ use axum::Json as Body;
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use serde_json::{Value, json};
 
 use super::dto::{ZoneBody, ZoneRequest};
-use super::response::{self, zone_view};
+use super::response::{self, ZoneView};
 use super::service;
 use crate::app::App;
 use crate::core::http::ApiResult;
@@ -32,9 +32,10 @@ async fn statistics(
     State(app): State<Arc<App>>,
     client: Client,
     Json(body): Json<ZoneRequest>,
-) -> ApiResult<Body<Value>> {
+) -> ApiResult<Response> {
     let (area, report) = service::statistics(&app, &client, body).await?;
-    Ok(Body(response::statistics(&area, &report, app.config.is_demo(), &measured(&app))))
+    let (demo, carriers) = (app.config.is_demo(), measured(&app));
+    Ok(Body(response::statistics(area.view(), &report, demo, &carriers)).into_response())
 }
 
 async fn frames(
@@ -48,16 +49,16 @@ async fn frames(
 
 async fn list(State(app): State<Arc<App>>, Auth(user): Auth) -> ApiResult<Body<Value>> {
     let list = service::list(&app, user.id).await?;
-    Ok(Body(json!({"items": list.iter().map(zone_view).collect::<Vec<_>>()})))
+    Ok(Body(json!({"items": list.iter().map(ZoneView::from).collect::<Vec<_>>()})))
 }
 
 async fn add(
     State(app): State<Arc<App>>,
     Auth(user): Auth,
     Json(body): Json<ZoneBody>,
-) -> ApiResult<(StatusCode, Body<Value>)> {
+) -> ApiResult<(StatusCode, Body<ZoneView>)> {
     let zone = service::add(&app, user.id, body).await?;
-    Ok((StatusCode::CREATED, Body(zone_view(&zone))))
+    Ok((StatusCode::CREATED, Body(ZoneView::from(&zone))))
 }
 
 async fn change(
@@ -65,8 +66,8 @@ async fn change(
     Auth(user): Auth,
     Path(id): Path<String>,
     Json(body): Json<ZoneBody>,
-) -> ApiResult<Body<Value>> {
-    Ok(Body(zone_view(&service::change(&app, user.id, &id, body).await?)))
+) -> ApiResult<Body<ZoneView>> {
+    Ok(Body(ZoneView::from(&service::change(&app, user.id, &id, body).await?)))
 }
 
 async fn delete(

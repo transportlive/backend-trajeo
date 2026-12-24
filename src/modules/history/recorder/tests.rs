@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use super::*;
 use crate::carriers::model::RawVehicle;
+use crate::carriers::selection::Selection;
 use crate::core::geo::Point5;
-use crate::modules::network::model::Selection;
 use crate::modules::vehicles::engine::Engine;
 use crate::testing::{DAY, carriers, line_timetable};
 

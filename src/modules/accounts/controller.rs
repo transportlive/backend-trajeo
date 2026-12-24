@@ -1,4 +1,4 @@
-//! `/v1/auth/*`, `/v1/me` and `/v1/me/export`.
+//! `/v1/auth/*` and `/v1/me`.
 
 use std::sync::Arc;
 
@@ -7,11 +7,10 @@ use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
-use serde_json::Value;
 
-use super::dto::{Credentials, Deletion, RefreshBody, Registration, UserPatch};
+use super::dto::{Credentials, RefreshBody, Registration, UserPatch};
 use super::extract::Auth;
-use super::response::UserView;
+use super::response::{Session, UpdatedUser, UserView};
 use super::service;
 use crate::app::App;
 use crate::core::http::ApiResult;
@@ -23,8 +22,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/v1/auth/login", post(login))
         .route("/v1/auth/refresh", post(refresh))
         .route("/v1/auth/logout", post(logout))
-        .route("/v1/me", get(me).patch(update).delete(delete))
-        .route("/v1/me/export", get(export))
+        .route("/v1/me", get(me).patch(update))
 }
 
 async fn register(
@@ -32,7 +30,7 @@ async fn register(
     client: Client,
     device: DeviceId,
     Json(body): Json<Registration>,
-) -> ApiResult<(StatusCode, Body<Value>)> {
+) -> ApiResult<(StatusCode, Body<Session>)> {
     let session = service::register(&app, &client, device, body).await?;
     Ok((StatusCode::CREATED, Body(session)))
 }
@@ -42,7 +40,7 @@ async fn login(
     client: Client,
     device: DeviceId,
     Json(body): Json<Credentials>,
-) -> ApiResult<Body<Value>> {
+) -> ApiResult<Body<Session>> {
     service::login(&app, &client, device, body).await.map(Body)
 }
 
@@ -50,7 +48,7 @@ async fn refresh(
     State(app): State<Arc<App>>,
     client: Client,
     Json(body): Json<RefreshBody>,
-) -> ApiResult<Body<Value>> {
+) -> ApiResult<Body<Session>> {
     service::refresh(&app, &client, &body.refresh_token).await.map(Body)
 }
 
@@ -72,19 +70,6 @@ async fn update(
     Auth(user): Auth,
     client: Client,
     Json(body): Json<UserPatch>,
-) -> ApiResult<Body<Value>> {
+) -> ApiResult<Body<UpdatedUser>> {
     service::update(&app, &client, user, body).await.map(Body)
-}
-
-async fn delete(
-    State(app): State<Arc<App>>,
-    Auth(user): Auth,
-    Json(body): Json<Deletion>,
-) -> ApiResult<StatusCode> {
-    service::delete(&app, user, body.current_password).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn export(State(app): State<Arc<App>>, Auth(user): Auth) -> ApiResult<Body<Value>> {
-    service::export(&app, user).await.map(Body)
 }

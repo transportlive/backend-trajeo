@@ -1,5 +1,7 @@
 //! One test or more per finding of `docs/security/audit.md`.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 mod common;
 
 use std::net::SocketAddr;
@@ -40,7 +42,7 @@ const PROXIED: [(&str, &str); 1] = [("TRUSTED_PROXIES", "1")];
 const REPORTS: &str = "/v1/reports/crowding";
 
 #[test]
-fn f1_an_image_too_large_once_decoded_is_refused() {
+fn an_image_too_large_once_decoded_is_refused() {
     // 16 megapixels are allowed, but this one takes 128 MB in memory.
     let image = image::ImageBuffer::from_pixel(4_000, 4_000, image::Rgba([7u16, 7, 7, u16::MAX]));
     let mut png = std::io::Cursor::new(Vec::new());
@@ -58,7 +60,7 @@ async fn listen(bench: &Bench) -> SocketAddr {
 }
 
 #[tokio::test]
-async fn f3_a_flood_of_subscriptions_is_not_answered_one_by_one() {
+async fn a_flood_of_subscriptions_is_not_answered_one_by_one() {
     let bench = Bench::populated();
     let url = format!("ws://{}/v1/live", listen(&bench).await);
     let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
@@ -80,7 +82,7 @@ async fn f3_a_flood_of_subscriptions_is_not_answered_one_by_one() {
 }
 
 #[tokio::test]
-async fn f5_one_address_cannot_announce_a_full_bus() {
+async fn one_address_cannot_announce_a_full_bus() {
     let bench = Bench::populated_with(&PROXIED);
     let handle = bench.handle("tec:1-A").await;
     let body = json!({"vehicleHandle": handle, "level": 3, "lat": 50.0, "lon": 4.0141});
@@ -95,7 +97,7 @@ async fn f5_one_address_cannot_announce_a_full_bus() {
 }
 
 #[tokio::test]
-async fn f6_nobody_can_lock_the_account_of_someone_else() {
+async fn nobody_can_lock_the_account_of_someone_else() {
     let bench = Bench::with(&[PROXIED[0], ("RATE_FACTOR", "1")], Clock::Fixed(now()));
     bench.register("anna").await;
     let attempt = |address: &'static str, password: String| {
@@ -111,7 +113,7 @@ async fn f6_nobody_can_lock_the_account_of_someone_else() {
 }
 
 #[tokio::test]
-async fn f7_an_email_does_not_designate_a_moderator() {
+async fn an_email_does_not_designate_a_moderator() {
     let bench = Bench::new();
     bench.register("judge").await;
     let by_email = bench.app.store(|s| s.set_moderator("judge@example.org", true)).await.unwrap();
@@ -119,7 +121,7 @@ async fn f7_an_email_does_not_designate_a_moderator() {
 }
 
 #[tokio::test]
-async fn f8_a_stolen_access_token_is_worth_little() {
+async fn a_stolen_access_token_is_worth_little() {
     let bench = Bench::new();
     let session = bench.register("anna").await;
     let token = session["accessToken"].as_str().unwrap();
@@ -133,7 +135,7 @@ async fn f8_a_stolen_access_token_is_worth_little() {
 }
 
 #[tokio::test]
-async fn f8_a_password_change_ends_every_access_token() {
+async fn a_password_change_ends_every_access_token() {
     let bench = Bench::new();
     let stolen = bench.token("anna").await;
     let login = json!({"email": "anna@example.org", "password": passphrase("anna")});
@@ -147,7 +149,7 @@ async fn f8_a_password_change_ends_every_access_token() {
 }
 
 #[tokio::test]
-async fn f9_a_proxy_that_writes_the_port_is_understood() {
+async fn a_proxy_that_writes_the_port_is_understood() {
     let bench = Bench::populated_with(&[PROXIED[0], ("RATE_FACTOR", "0.05")]);
     // Two clients behind the same proxy do not share a bucket.
     for (address, expected) in [("81.240.1.2:5000", 429), ("[2a02:a03f::7]:41000", 200)] {
@@ -161,7 +163,7 @@ async fn f9_a_proxy_that_writes_the_port_is_understood() {
 }
 
 #[tokio::test]
-async fn f10_history_does_not_hold_the_positions_of_the_live_map() {
+async fn history_does_not_hold_the_positions_of_the_live_map() {
     let mut bench = Bench::populated_until(&[], now() + 60);
     bench.positions(4.01437, now() + 30);
     let path = format!("/v1/history?from={}&to={}", now() - 60, now() + 60);
@@ -186,7 +188,7 @@ async fn f10_history_does_not_hold_the_positions_of_the_live_map() {
 }
 
 #[test]
-fn f12_a_flood_of_addresses_does_not_reset_the_limits() {
+fn a_flood_of_addresses_does_not_reset_the_limits() {
     let limiter = Limiter::new(1.0);
     while limiter.check(Rule::Account, "victim").is_ok() {}
     for rule in [Rule::General, Rule::Account] {
@@ -238,7 +240,7 @@ async fn published_photo(bench: &Bench, judge: &str) -> String {
 }
 
 #[tokio::test]
-async fn f13_a_person_on_a_photo_is_seen_first() {
+async fn a_person_on_a_photo_is_seen_first() {
     let settings = [&PHOTOS[..], &PROXIED[..]].concat();
     let bench = Bench::populated_with(&settings);
     let judge = moderator(&bench).await;
@@ -278,7 +280,7 @@ async fn f13_a_person_on_a_photo_is_seen_first() {
 }
 
 #[tokio::test]
-async fn f18_addresses_cannot_be_probed_in_series() {
+async fn addresses_cannot_be_probed_in_series() {
     let bench = Bench::with(&[PROXIED[0], ("RATE_FACTOR", "1")], Clock::Fixed(now()));
     bench.register("anna").await;
     let probe = |address: &'static str| {
@@ -293,7 +295,7 @@ async fn f18_addresses_cannot_be_probed_in_series() {
 }
 
 #[tokio::test]
-async fn f20_personal_data_of_notices_expires() {
+async fn personal_data_of_notices_expires() {
     const DAY: i64 = 86_400;
     let settings = [&PHOTOS[..], &PROXIED[..]].concat();
     let bench = Bench::populated_with(&settings);
@@ -308,7 +310,7 @@ async fn f20_personal_data_of_notices_expires() {
         async move {
             let later = bus_backend::core::clock::real_now() + days * DAY;
             app.store(move |s| {
-                s.purge(later, bus_backend::core::time::local_day(later))?;
+                s.purge_photos(later)?;
                 Ok(s.open_notices(0, 1)?[0].notice.contact_email.clone())
             })
             .await
@@ -320,7 +322,7 @@ async fn f20_personal_data_of_notices_expires() {
 }
 
 #[tokio::test]
-async fn f15_a_period_before_the_recording_is_empty() {
+async fn a_period_before_the_recording_is_empty() {
     let mut bench = Bench::populated();
     // Closes a first block.
     bench.positions(4.016, now() + 1_000);
@@ -329,7 +331,7 @@ async fn f15_a_period_before_the_recording_is_empty() {
 }
 
 #[tokio::test]
-async fn f16_the_month_in_progress_is_not_published() {
+async fn the_month_in_progress_is_not_published() {
     use bus_backend::modules::open_data::model::{Punctuality, PunctualityKey};
     let bench = Bench::populated();
     bench
@@ -349,8 +351,49 @@ async fn f16_the_month_in_progress_is_not_published() {
     assert_eq!(bench.get("/v1/open/datasets").await.expect(200)["items"], json!([]));
 }
 
+/// A full disk must be able to free itself, and personal data to disappear.
 #[tokio::test]
-async fn f21_an_account_cannot_fill_the_disk_with_waiting_photos() {
+async fn a_failing_step_does_not_stop_the_purges() {
+    use bus_backend::core::clock::real_now;
+    use bus_backend::core::time::{format_day, local_day};
+    let bench = Bench::populated();
+    // Neither the open data nor the history can be written.
+    std::fs::write(bench.app.open_dir(), "in the way").unwrap();
+    let old = local_day(bench.app.clock.now()) - 400;
+    let detail = bench.app.config.recorded_dir().join("stats/detail");
+    let detail = detail.join(format!("{}.bsd", format_day(old)));
+    std::fs::write(&detail, "old").unwrap();
+    let rows = |s: &bus_backend::core::database::Database| s.activity("someone");
+    bench
+        .app
+        .store(|s| {
+            let user = bus_backend::modules::accounts::model::User {
+                id: "someone".into(),
+                email: "someone@example.org".into(),
+                password: String::new(),
+                display_name: "Someone".into(),
+                moderator: false,
+                created_at: 0,
+                terms_version: String::new(),
+                terms_accepted_at: 0,
+                gamification: true,
+                trust: 1.0,
+            };
+            s.create_user(&user, 20_000)?;
+            s.add_refresh_token(&[1], "someone", "f", real_now() - 1, real_now())
+        })
+        .await
+        .unwrap();
+    assert_eq!(bench.app.store(move |s| rows(s)).await.unwrap().sessions.len(), 1);
+
+    let error = bus_backend::jobs::maintain(&bench.app).await.unwrap_err();
+    assert!(error.to_string().contains("open data"), "{error}");
+    assert!(!detail.exists(), "the statistics are purged");
+    assert!(bench.app.store(move |s| rows(s)).await.unwrap().sessions.is_empty());
+}
+
+#[tokio::test]
+async fn an_account_cannot_fill_the_disk_with_waiting_photos() {
     let bench = Bench::populated_with(&PHOTOS);
     let anna = bench.token("anna").await;
     for _ in 0..20 {
@@ -360,7 +403,7 @@ async fn f21_an_account_cannot_fill_the_disk_with_waiting_photos() {
 }
 
 #[test]
-fn f26_the_database_is_private() {
+fn the_database_is_private() {
     use std::os::unix::fs::PermissionsExt;
     let bench = Bench::new();
     let mode = bench.dir.path().join("bus.db").metadata().unwrap().permissions().mode();

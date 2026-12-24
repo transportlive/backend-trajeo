@@ -3,9 +3,8 @@
 use tokio::sync::SemaphorePermit;
 
 use super::dto::{FlagBody, ListFilter, Upload};
-pub use super::dto::{Page, parse_size};
 use super::images;
-use super::model::{MAX_PENDING_PHOTOS, Notice, Photo, PhotoFilter, PhotoStatus};
+use super::model::{Area, MAX_PENDING_PHOTOS, Notice, Photo, PhotoFilter, PhotoStatus, parse_size};
 use crate::app::App;
 use crate::core::clock::real_now;
 use crate::core::database::{self, Database};
@@ -21,7 +20,8 @@ pub fn enabled(app: &App) -> ApiResult<()> {
 
 /// Every photo of a user, whatever its status. Blocking.
 pub fn all_of(store: &Database, user_id: &str) -> database::Result<Vec<Photo>> {
-    store.photos(&PhotoFilter { user_id: Some(user_id), ..Default::default() }, 0, 10_000)
+    // -1 = no limit, in SQLite: a copy must be complete.
+    store.photos(&PhotoFilter { user_id: Some(user_id), ..Default::default() }, 0, -1)
 }
 
 /// Photos appear at least a day after they were sent, so that they do not
@@ -40,7 +40,7 @@ pub async fn list(app: &App, filter: ListFilter, page: (u32, u32)) -> ApiResult<
             created_before: Some(before),
             ..Default::default()
         };
-        s.photos(&filter, page.0, page.1)
+        s.photos(&filter, page.0, page.1.into())
     });
     Ok(photos.await?)
 }
@@ -48,7 +48,7 @@ pub async fn list(app: &App, filter: ListFilter, page: (u32, u32)) -> ApiResult<
 pub async fn mine(app: &App, user_id: String, page: (u32, u32)) -> ApiResult<Vec<Photo>> {
     let photos = app.store(move |s| {
         let filter = PhotoFilter { user_id: Some(&user_id), ..Default::default() };
-        s.photos(&filter, page.0, page.1)
+        s.photos(&filter, page.0, page.1.into())
     });
     Ok(photos.await?)
 }
@@ -71,7 +71,9 @@ pub async fn admit<'a>(
     if app.store(move |s| s.pending_photos(&author)).await? >= MAX_PENDING_PHOTOS {
         return Err(too_many_pending());
     }
-    let free = rustix::fs::statvfs(&app.config.data_dir).map_err(ApiError::internal)?;
+    let dir = app.config.data_dir.clone();
+    let free = tokio::task::spawn_blocking(move || rustix::fs::statvfs(&dir)).await?;
+    let free = free.map_err(ApiError::internal)?;
     if free.f_bavail * free.f_frsize < app.config.min_free_disk_mb * 1_048_576 {
         tracing::error!("photo refused: the data disk is almost full");
         return Err(ApiError::unavailable("no room for photos at the moment"));
@@ -93,12 +95,16 @@ pub async fn add(app: &App, user: User, form: Upload) -> ApiResult<String> {
 
     let id = random_id();
     let (dir, file_id) = (app.photo_dir(), id.clone());
-    let saved = app.image_slots.run(move || images::save_upload(&image, &dir, &file_id)).await?;
-    saved.map_err(|_| {
+    let work = move || images::decode_upload(&image).map(|i| images::store(&i, &dir, &file_id));
+    let stored = app.image_slots.run(work).await?.map_err(|_| {
         ApiError::unsupported(
             "expected a JPEG, PNG or WebP image of 320 px at least and 16 megapixels at most",
         )
     })?;
+    if let Err(error) = stored {
+        delete_files(app, vec![id]).await.map_err(ApiError::internal)?;
+        return Err(ApiError::internal(error));
+    }
     let now = real_now();
     let photo = Photo {
         id: id.clone(),
@@ -115,25 +121,40 @@ pub async fn add(app: &App, user: User, form: Upload) -> ApiResult<String> {
     };
     let added = app.store(move |s| s.add_photo(&photo)).await;
     if !matches!(added, Ok(true)) {
-        images::delete_files(&app.photo_dir(), &id);
+        delete_files(app, vec![id]).await.map_err(ApiError::internal)?;
         added?;
         return Err(too_many_pending());
     }
     Ok(id)
 }
 
-pub async fn read_file(app: &App, id: &str, size: u32) -> ApiResult<Vec<u8>> {
-    tokio::fs::read(images::path(&app.photo_dir(), id, size))
-        .await
-        .map_err(|_| ApiError::not_found("no such image"))
+fn no_image() -> ApiError {
+    ApiError::not_found("no such image")
 }
 
-pub async fn public_image(app: &App, id: String, size: u32) -> ApiResult<Vec<u8>> {
+/// `file` = the last part of the address of an image.
+pub async fn read_file(app: &App, id: &str, file: &str) -> ApiResult<Vec<u8>> {
+    let size = parse_size(file).ok_or_else(no_image)?;
+    let read = tokio::fs::read(images::path(&app.photo_dir(), id, size));
+    read.await.map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => no_image(),
+        _ => ApiError::internal(error),
+    })
+}
+
+/// Hides areas for good in the stored files.
+pub async fn hide(app: &App, id: String, areas: Vec<Area>) -> ApiResult<()> {
+    let dir = app.photo_dir();
+    let hidden = app.image_slots.run(move || images::hide_areas(&dir, &id, &areas)).await?;
+    hidden.map_err(ApiError::internal)
+}
+
+pub async fn public_image(app: &App, id: String, file: &str) -> ApiResult<Vec<u8>> {
     let photo = app.store(move |s| s.photo(&id)).await?;
     let photo = photo
         .filter(|p| p.status == PhotoStatus::Approved && p.created_at <= visible_before(app))
-        .ok_or_else(|| ApiError::not_found("no such image"))?;
-    read_file(app, &photo.id, size).await
+        .ok_or_else(no_image)?;
+    read_file(app, &photo.id, file).await
 }
 
 pub async fn remove(app: &App, user: &User, id: String) -> ApiResult<()> {

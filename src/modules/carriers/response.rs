@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 
+use super::model::Attribution;
 use crate::carriers::model::Profile;
 
 #[derive(Serialize)]
@@ -11,15 +12,6 @@ pub struct CapabilitiesView {
     pub alerts: bool,
     pub crowding: bool,
     pub body: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Attribution {
-    pub text: String,
-    pub url: &'static str,
-    pub license: &'static str,
-    pub dataset_date: Option<String>,
 }
 
 #[derive(Serialize)]

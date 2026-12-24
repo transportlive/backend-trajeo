@@ -43,3 +43,46 @@ pub struct StopView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sequence: Option<u32>,
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectionView {
+    pub direction_id: u32,
+    pub headsign: String,
+    /// Encoded polyline, when the operator publishes one.
+    pub shape: Option<String>,
+    pub stops: Vec<StopView>,
+}
+
+/// `A` = an alert, described by its own module.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteDetail<A> {
+    pub feed_time: i64,
+    pub route: RouteView,
+    pub directions: Vec<DirectionView>,
+    pub alerts: Vec<A>,
+    pub live_vehicles: usize,
+}
+
+#[derive(Serialize)]
+pub struct StopList {
+    pub items: Vec<StopView>,
+    pub truncated: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StopDetail<A> {
+    pub feed_time: i64,
+    pub stop: StopView,
+    pub platforms: Vec<StopView>,
+    pub routes: Vec<RouteView>,
+    pub alerts: Vec<A>,
+}
+
+#[derive(Serialize)]
+pub struct SearchResult {
+    pub routes: Vec<RouteView>,
+    pub stops: Vec<StopView>,
+}

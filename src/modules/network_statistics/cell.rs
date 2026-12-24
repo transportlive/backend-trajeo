@@ -5,7 +5,7 @@
 //! would not. The limits of "on time" are limits of classes, so that share is
 //! exact.
 
-use crate::modules::open_data::is_on_time;
+use crate::modules::statistics::model::is_on_time;
 
 /// First delay, in seconds, of every class but the first. Written in files:
 /// other limits need another format version.

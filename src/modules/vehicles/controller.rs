@@ -5,9 +5,10 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use serde_json::Value;
+use serde::Serialize;
 
 use super::dto::Filter;
+use super::response::VehicleList;
 use super::{service, socket};
 use crate::app::App;
 use crate::core::http::ApiResult;
@@ -22,10 +23,16 @@ pub fn socket() -> Router<Arc<App>> {
     Router::new().route("/v1/live", get(socket::live))
 }
 
-async fn list(State(app): State<Arc<App>>, Query(filter): Query<Filter>) -> ApiResult<Json<Value>> {
+async fn list(
+    State(app): State<Arc<App>>,
+    Query(filter): Query<Filter>,
+) -> ApiResult<Json<VehicleList>> {
     service::list(&app, &filter).map(Json)
 }
 
-async fn detail(State(app): State<Arc<App>>, Path(handle): Path<String>) -> ApiResult<Json<Value>> {
+async fn detail(
+    State(app): State<Arc<App>>,
+    Path(handle): Path<String>,
+) -> ApiResult<Json<impl Serialize>> {
     service::detail(&app, &handle).map(Json)
 }

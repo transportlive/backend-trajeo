@@ -16,7 +16,7 @@ pub use walks::WALK_DETOUR;
 const MAX_DAYS: Day = 400;
 
 /// Changes when the merge itself gives another result.
-const REVISION: u8 = 1;
+const REVISION: u8 = 2;
 
 struct Services {
     base_day: Day,
@@ -131,11 +131,10 @@ impl Merger {
             t.uses.extend(list);
             t.uses_ends.push(t.uses.len() as u32);
         }
-        for at in 0..t.stops.len() {
-            let Stop { parent, kinds, .. } = t.stops[at];
-            if parent != NONE {
-                t.stops[parent as usize].kinds |= kinds;
-            }
+        for station in 0..t.stops.len() as u32 {
+            let kinds = t.platforms(station).iter().map(|&p| t.stops[p as usize].kinds);
+            let kinds = kinds.fold(0, |all, one| all | one);
+            t.stops[station as usize].kinds |= kinds;
         }
         walks::add(&mut t);
 

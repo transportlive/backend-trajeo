@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use super::*;
 use crate::carriers::model::{Observation, RawTripUpdate};
+use crate::carriers::selection::Selection;
 use crate::core::time::{Day, service_origin};
-use crate::modules::network::model::Selection;
 use crate::modules::planner::model::Position;
 use crate::modules::vehicles::engine::Engine;
 use crate::testing::{DAY, carriers, line_timetable};

@@ -1,13 +1,10 @@
 //! Finds the next departures, with what is known of their delay.
 
-use serde_json::{Value, json};
-
 use super::announced::pair;
-use super::response::Departure;
+use super::response::{Departure, DepartureList};
 use crate::app::App;
-use crate::core::http::ApiResult;
+use crate::core::http::{ApiError, ApiResult};
 use crate::core::time::{Day, local_day};
-use crate::modules::network::service::platforms_of;
 use crate::modules::vehicles::model::{LiveState, Outlook};
 use crate::timetable::model::NO_PICKUP;
 
@@ -176,9 +173,10 @@ fn view(state: &LiveState, row: &Row) -> Departure {
     }
 }
 
-pub fn list(app: &App, id: &str, limit: usize) -> ApiResult<Value> {
+pub fn list(app: &App, id: &str, limit: usize) -> ApiResult<DepartureList> {
     let state = app.state();
-    let (_, platforms) = platforms_of(&state, id)?;
-    let items = next_departures(&state, &platforms, app.clock.now(), limit);
-    Ok(json!({"feedTime": state.feed_time, "items": items}))
+    let t = &state.timetable;
+    let stop = t.find_stop(id).ok_or_else(|| ApiError::not_found("unknown stop"))?;
+    let items = next_departures(&state, &t.boarding(stop), app.clock.now(), limit);
+    Ok(DepartureList { feed_time: state.feed_time, items })
 }

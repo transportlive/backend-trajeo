@@ -2,11 +2,11 @@
 
 use serde::Deserialize;
 
-use super::recorder::{MAX_RANGE, RangeQuery};
+use super::model::{MAX_RANGE, RangeQuery};
 use crate::carriers::Registry;
+use crate::carriers::selection::Selection;
 use crate::core::http::extract::{parse_bbox, parse_ids};
 use crate::core::http::{ApiError, ApiResult};
-use crate::modules::network::model::Selection;
 
 #[derive(Deserialize)]
 pub struct Params {

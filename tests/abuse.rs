@@ -1,5 +1,8 @@
-//! One test or more per finding of `docs/security/audit-2.md` that can be seen
-//! without a container. N1, N2, N3 and N7 are proven by running the real server.
+//! What someone could do against the service or its users, second part: limits by
+//! address, anonymity of the figures, damaged files. The findings are in
+//! `docs/security/audit-2.md`; N1, N2, N3 and N7 are proven on the real server.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
 
@@ -12,7 +15,7 @@ use bus_backend::modules::addresses::build::from_csv;
 use bus_backend::modules::history::block::{Frame, Point};
 use bus_backend::modules::photos::model::{Notice, Photo, PhotoStatus};
 use bus_backend::modules::statistics::Stats;
-use bus_backend::modules::statistics::day::{Measure, Quarter};
+use bus_backend::modules::statistics::model::{Measure, Quarter};
 use bus_backend::modules::vehicles::frame::UNKNOWN_BYTE;
 use bus_backend::testing::DAY;
 use common::{Answer, Bench, now, passphrase};
@@ -38,7 +41,7 @@ fn zone(lat: f64, from: i64, to: i64) -> Value {
 }
 
 #[tokio::test]
-async fn n4_one_site_has_a_limit_of_its_own() {
+async fn one_site_has_a_limit_of_its_own() {
     let bench = Bench::with(&STRICT, Clock::Fixed(now())).populate();
     let login = json!({"email": "nobody@example.org", "password": passphrase("guess")});
     let plan = json!({"from": {"lat": 50.0, "lon": 4.0}, "to": {"lat": 50.0, "lon": 4.03}});
@@ -63,7 +66,7 @@ async fn n4_one_site_has_a_limit_of_its_own() {
 /// F6: more than a hundred failures, from many networks, slow the owner down on
 /// a new device but do not shut the door.
 #[tokio::test]
-async fn f6_failures_from_everywhere_do_not_lock_an_account() {
+async fn failures_from_everywhere_do_not_lock_an_account() {
     let bench = Bench::with(&STRICT, Clock::Fixed(now()));
     bench.register("anna").await;
     let body = |password: String| json!({"email": "anna@example.org", "password": password});
@@ -77,7 +80,7 @@ async fn f6_failures_from_everywhere_do_not_lock_an_account() {
 }
 
 #[tokio::test]
-async fn n5_one_address_does_not_take_every_dashboard() {
+async fn one_address_does_not_take_every_dashboard() {
     let bench = Bench::with(&STRICT, Clock::Fixed(now()));
     fill_history(&bench, DAY - 2..=DAY - 1, 1);
     let bench = bench.populate();
@@ -128,7 +131,7 @@ fn fill_history(bench: &Bench, days: std::ops::RangeInclusive<Day>, buses: u32) 
 }
 
 #[tokio::test]
-async fn n6_a_single_bus_is_not_described() {
+async fn a_single_bus_is_not_described() {
     let bench = Bench::new();
     fill_history(&bench, DAY - 1..=DAY - 1, 1);
     let from = local_time_on(DAY - 1, 7);
@@ -145,7 +148,7 @@ async fn n6_a_single_bus_is_not_described() {
 
 /// The attack of the audit: two questions that differ by one passage.
 #[tokio::test]
-async fn n6_two_close_questions_have_the_same_answer() {
+async fn two_close_questions_have_the_same_answer() {
     let bench = Bench::new();
     fill_history(&bench, DAY - 1..=DAY - 1, 7);
     let from = local_time_on(DAY - 1, 7);
@@ -167,7 +170,7 @@ async fn n6_two_close_questions_have_the_same_answer() {
 }
 
 #[tokio::test]
-async fn n6_the_film_can_be_turned_off_without_the_statistics() {
+async fn the_film_can_be_turned_off_without_the_statistics() {
     for (film, replay, circle) in [("all", 200, 200), ("general", 200, 404), ("none", 404, 404)] {
         let bench = Bench::with(&[("HISTORY_FILM", film)], Clock::Fixed(now()));
         fill_history(&bench, DAY - 1..=DAY - 1, 7);
@@ -183,7 +186,7 @@ async fn n6_the_film_can_be_turned_off_without_the_statistics() {
 }
 
 #[tokio::test]
-async fn n8_a_body_needs_someone_who_is_there() {
+async fn a_body_needs_someone_who_is_there() {
     let bench = Bench::populated();
     let handle = bench.handle("tec:1-A").await;
     let told = async |device: &str, place: Value| {
@@ -202,7 +205,7 @@ async fn n8_a_body_needs_someone_who_is_there() {
 }
 
 #[tokio::test]
-async fn n9_only_checked_reports_enter_the_statistics() {
+async fn only_checked_reports_enter_the_statistics() {
     let settings = [("FEED_MODE", "live"), ("BMC_PARTNER_KEY", "test-value")];
     let bench = Bench::populated_with(&settings);
     let handle = bench.handle("tec:1-A").await;
@@ -219,7 +222,7 @@ async fn n9_only_checked_reports_enter_the_statistics() {
 
 /// After a month or two, nothing tells what happened to one bus on one day.
 #[test]
-fn n10_counters_of_a_single_passage_do_not_last() {
+fn counters_of_a_single_passage_do_not_last() {
     let dir = tempfile::tempdir().unwrap();
     let stats = Stats::open(dir.path(), 0).unwrap();
     let today = parse_iso_date("2026-12-23").unwrap();
@@ -258,7 +261,7 @@ streetname_fr,streetname_nl,status\n";
 
 /// The checksum is right, but the names of the streets are out of the file.
 #[tokio::test]
-async fn n11_an_index_that_does_not_hold_together_is_not_adopted() {
+async fn an_index_that_does_not_hold_together_is_not_adopted() {
     let bench = Bench::populated();
     let path = bench.dir.path().join("addresses.idx");
     let row = "50.46,4.86,12,,Namur,,5000,Namur,1,,Rue de Fer,,current\n";
@@ -283,7 +286,7 @@ async fn n11_an_index_that_does_not_hold_together_is_not_adopted() {
 }
 
 #[test]
-fn n11_a_field_without_end_is_refused() {
+fn a_field_without_end_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let row = "50.46,4.86,12,,Namur,,5000,Namur,1,,Rue de Fer,,current\n";
     let long = format!("{HEAD}{row}50.46,4.86,12,,\"{}", "x".repeat(9 << 20));
@@ -311,7 +314,7 @@ async fn names_of_the_register_are_cleaned() {
 
 /// F13: three false "someone can be seen" from one address, then a real one.
 #[tokio::test]
-async fn f13_every_network_is_heard_first() {
+async fn every_network_is_heard_first() {
     let bench = Bench::new();
     let shown = bench
         .app

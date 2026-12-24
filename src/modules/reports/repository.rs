@@ -49,6 +49,15 @@ impl Database {
         })
     }
 
+    /// Days on which another rider confirmed a report of this user, or the reverse.
+    pub fn confirmation_days(&self, user_id: &str) -> Result<Vec<Day>> {
+        self.list(
+            "SELECT day FROM confirmations WHERE ?1 IN (first_user, second_user) ORDER BY day",
+            &[&user_id],
+            |r| r.get(0),
+        )
+    }
+
     /// Applies the credits and deletes the settled reports in one transaction.
     pub fn settle(
         &self,

@@ -4,6 +4,7 @@
 pub mod controller;
 pub mod dto;
 pub mod model;
+mod names;
 pub mod response;
 pub mod service;
 

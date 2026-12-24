@@ -22,10 +22,11 @@ use std::os::unix::fs::FileExt;
 
 use anyhow::{Context, Result, ensure};
 
-use super::block::{Block, STEP_SECONDS};
-use super::recorder::BLOCK_SECONDS;
+use super::block::Block;
+use super::model::{BLOCK_SECONDS, STEP_SECONDS};
+use crate::core::files::decompress;
 use crate::modules::vehicles::frame::UNKNOWN_DELAY;
-use file::{Writer, decompress, read_header};
+use file::{Writer, read_header};
 use moves::{RunBytes, Runs, Spot, by_tile, runs, tile_key, write_points, write_run};
 
 const MAGIC: &[u8; 4] = b"BHZ1";
@@ -228,7 +229,7 @@ impl Segment {
     fn tile(&self, key: u32) -> Result<Option<Vec<u8>>> {
         let Some(slot) = self.header.tiles.get(&key) else { return Ok(None) };
         let bytes = self.source.read(self.base + slot.offset, slot.length as usize)?;
-        decompress(&bytes, MAX_CHUNK).map(Some)
+        Ok(Some(decompress(&bytes, MAX_CHUNK)?))
     }
 
     /// Visits each joined pair of points in the tiles that touch an area, until

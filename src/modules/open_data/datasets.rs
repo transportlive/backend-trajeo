@@ -1,18 +1,20 @@
 //! Files of the public datasets.
 
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
 use super::response::Dataset;
 use crate::core::database::Database;
+use crate::core::files::write_atomic_with;
 use crate::core::time::{Day, local_day, month_of};
 
 /// Cells with fewer passages are not published.
 pub const MINIMUM_PASSAGES: i64 = 5;
 
+const COLUMNS: &str = "month,route_id,stop_id,hour,passages,mean_delay_seconds,on_time_share";
 const KIND: &str = "punctuality";
 const METHOD: &str = "Données dérivées, non officielles. Passages mesurés par l’opérateur à chaque arrêt, \
 regroupés par mois, ligne, arrêt et heure locale. À l’heure : moins de 3 min de retard et moins de 1 min \
@@ -33,20 +35,17 @@ pub fn export(store: &Database, dir: &Path, today: Day) -> Result<()> {
             fs::remove_file(entry.path())?;
         }
     }
-    let months = store.punctuality_months().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let months = store.punctuality_months()?;
     for month in months.iter().filter(|m| published(m)) {
         let path = dir.join(format!("punctuality-{month}.csv"));
         if is_final(&path, month) {
             continue;
         }
-        let temporary = path.with_extension("tmp");
-        let mut file = BufWriter::new(File::create(&temporary)?);
-        writeln!(file, "month,route_id,stop_id,hour,passages,mean_delay_seconds,on_time_share")?;
-        store
-            .export_punctuality(month, MINIMUM_PASSAGES, &mut file)
-            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        file.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-        fs::rename(temporary, path)?;
+        write_atomic_with(&path, |file| -> Result<()> {
+            writeln!(file, "{COLUMNS}")?;
+            store.export_punctuality(month, MINIMUM_PASSAGES, file)?;
+            Ok(())
+        })?;
     }
     Ok(())
 }

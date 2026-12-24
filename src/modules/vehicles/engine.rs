@@ -93,6 +93,7 @@ impl Engine {
 
     /// # Panics
     /// For a carrier that is not in the registry given to `new`.
+    #[expect(clippy::expect_used, reason = "a mistake of the program, seen at its start")]
     pub fn feeds(&mut self, carrier: &str) -> &mut Feeds {
         let found = self.feeds.iter_mut().find(|f| f.profile.id == carrier);
         found.expect("a carrier of the registry")

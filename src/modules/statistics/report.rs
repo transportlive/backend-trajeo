@@ -1,17 +1,17 @@
 //! Figures computed from passages: for a zone, a route or a stop.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::cell::{Cell, MINIMUM_SAMPLE, quantile, share};
-use super::day::{Crowding, Hours, MONTH, THIN};
-pub use super::response::{
-    Answer, Coverage, DayCount, DayPunctuality, HourCount, HourCrowding, HourDelay, RouteDelay,
-    ZoneReport,
+use super::day::{Hours, MONTH, THIN};
+use super::model::{
+    Answer, Coverage, Crowding, DayCount, DayPunctuality, HourCount, HourCrowding, HourDelay,
+    RouteDelay, ZoneReport,
 };
 use crate::core::time::{Day, format_day, local_day, local_hour, local_time_on, month_start};
-use crate::modules::history::block::STEP_SECONDS;
-use crate::modules::history::recorder::BLOCK_SECONDS;
-use crate::modules::history::zones::Passages;
+use crate::modules::history::model::BLOCK_SECONDS;
+use crate::modules::history::model::Passages;
+use crate::modules::history::model::STEP_SECONDS;
 
 /// Part of the period between two instants, ends included, that these recorded
 /// steps cover. Three decimals.
@@ -343,10 +343,4 @@ pub fn answer(
 
 pub fn is_enough(sample: u64) -> bool {
     sample >= MINIMUM_SAMPLE
-}
-
-/// Distinct ids, for lists that come from a client.
-pub fn distinct(ids: &[String]) -> Vec<String> {
-    let mut seen = HashSet::new();
-    ids.iter().filter(|id| seen.insert(id.as_str())).cloned().collect()
 }

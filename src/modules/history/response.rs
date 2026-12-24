@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::block::STEP_SECONDS;
+use super::model::STEP_SECONDS;
 
 pub fn range(range: Option<(i64, i64)>, demo: bool, film: &str) -> Value {
     json!({

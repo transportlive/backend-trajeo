@@ -3,10 +3,11 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde_json::{Value, json};
-
 use super::model::{Owned, Widget, WidgetType};
-use super::response::WidgetResult;
+use super::response::{
+    ContributionFigures, DisruptionFigures, RouteDisruption, WidgetFigures, WidgetResult,
+    ZoneFigures,
+};
 use crate::app::App;
 use crate::carriers::model::Capabilities;
 use crate::core::http::extract::Position;
@@ -15,8 +16,8 @@ use crate::core::time::{Day, local_day, local_time_on, month_start};
 use crate::modules::carriers::service::measured;
 use crate::modules::statistics::area::Area;
 use crate::modules::statistics::commute::Commute as Journey;
+use crate::modules::statistics::model::Answer;
 use crate::modules::statistics::report::{Question, answer, is_enough};
-use crate::modules::statistics::response::Answer;
 use crate::modules::vehicles::model::LiveState;
 use crate::modules::zones::model::Zone;
 use crate::modules::zones::service::{area, report};
@@ -124,23 +125,29 @@ pub fn compute(
             _ if !available => (None, 0, None),
             (_, Some((sample, Answer::Cancellations(cancelled)))) => {
                 let (alerts, any) = alerts(&state, &owned.routes, now);
-                let rows: Vec<Value> = owned
+                let routes = owned
                     .routes
                     .iter()
                     .zip(cancelled.iter().zip(&alerts))
-                    .map(|(id, (c, a))| json!({"routeId": id, "cancelled": c, "alerts": a}))
+                    .map(|(id, (&cancelled, &alerts))| RouteDisruption {
+                        route_id: id.clone(),
+                        cancelled,
+                        alerts,
+                    })
                     .collect();
-                let data = json!({
-                    "cancelled": cancelled.iter().sum::<u32>(),
-                    "alerts": any,
-                    "routes": rows,
+                let data = WidgetFigures::Disruptions(DisruptionFigures {
+                    cancelled: cancelled.iter().sum(),
+                    alerts: any,
+                    routes,
                 });
                 // An alert in force needs no sample.
                 (Some(coverage), sample, (is_enough(sample) || any > 0).then_some(data))
             }
-            (_, Some((sample, answer))) => {
-                (Some(coverage), sample, is_enough(sample).then(|| json!(answer)))
-            }
+            (_, Some((sample, answer))) => (
+                Some(coverage),
+                sample,
+                is_enough(sample).then_some(WidgetFigures::Statistics(answer)),
+            ),
             (WidgetType::Commute, None) => {
                 match owned.commutes.iter().find(|c| c.id == widget.param()) {
                     Some(c) => {
@@ -154,7 +161,11 @@ pub fn compute(
                         };
                         let (coverage, sample, report) =
                             journey.report(&app.stats, t, now, app.config.history_days);
-                        (Some(coverage), sample, is_enough(sample).then(|| json!(report)))
+                        (
+                            Some(coverage),
+                            sample,
+                            is_enough(sample).then_some(WidgetFigures::Commute(report)),
+                        )
                     }
                     None => (None, 0, None),
                 }
@@ -165,15 +176,16 @@ pub fn compute(
                         // The same zone in two widgets is read once: see `report`.
                         let area = widget_area(app, z, days, now);
                         let zone = report(app, &area, &[], stop)?;
-                        let data = json!({
-                            "carriers": measured(app),
-                            "zone": area.view(),
-                            "passages": zone.passages,
-                            "medianDelay": zone.median_delay,
-                            "hours": zone.hours,
-                            "days": zone.days,
+                        let data = zone.passages.map(|passages| {
+                            WidgetFigures::Zone(ZoneFigures {
+                                carriers: measured(app),
+                                zone: area.view(),
+                                passages,
+                                median_delay: zone.median_delay,
+                                hours: zone.hours.clone(),
+                                days: zone.days.clone(),
+                            })
                         });
-                        let data = zone.passages.map(|_| data);
                         (Some(zone.coverage), zone.passages.unwrap_or(0), data)
                     }
                     None => (None, 0, None),
@@ -182,11 +194,11 @@ pub fn compute(
             // The user's own counters: nothing is estimated.
             _ => {
                 let reports = owned.progress.reports + owned.pending;
-                let data = json!({
-                    "reports": reports,
-                    "confirmed": owned.progress.confirmed,
-                    "confirmations": owned.progress.seconded,
-                    "points": owned.progress.points,
+                let data = WidgetFigures::Contributions(ContributionFigures {
+                    reports,
+                    confirmed: owned.progress.confirmed,
+                    confirmations: owned.progress.seconded,
+                    points: owned.progress.points,
                 });
                 (None, reports.max(0) as u64, Some(data))
             }

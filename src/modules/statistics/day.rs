@@ -8,14 +8,13 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use anyhow::{Context, Result};
-
 use super::cell::{Cell, delay_step};
 use super::file::{Groups, group_of, write};
+use super::model::{Crowding, Measure, Quarter, is_on_time};
 use crate::carriers::qualified;
+use crate::core::files::{ReadError, ReadResult, present};
 use crate::core::geo::{read_signed, read_varint, write_signed, write_varint};
 use crate::core::time::{Day, local_hour, local_time_on};
-use crate::modules::open_data::is_on_time;
 
 const DETAIL: [u8; 4] = *b"BSD1";
 pub const HOURLY: [u8; 4] = *b"BSH1";
@@ -25,32 +24,8 @@ pub const MONTH: [u8; 4] = *b"BSM1";
 /// Groups of stops and of routes, after the first group.
 pub const STOP_GROUPS: usize = 256;
 pub const ROUTE_GROUPS: usize = 16;
-pub const BLOCK_SECONDS: i64 = crate::modules::history::recorder::BLOCK_SECONDS;
-
-/// One scheduled time at one stop.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Measure {
-    pub stop: String,
-    pub route: String,
-    /// Scheduled time, minutes since midnight on the clock.
-    pub minute: u16,
-    /// Seconds. `None` = cancelled.
-    pub delay: Option<i32>,
-    /// The one that counts for the route: each trip has one, half way.
-    pub main: bool,
-}
-
-/// Rider reports on a route: seats, standing, full.
-pub type Crowding = [u32; 3];
-
-/// A quarter of an hour, as it is being measured.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Quarter {
-    /// Recorded steps of 30 seconds, one bit for each.
-    pub steps: u32,
-    pub measures: Vec<Measure>,
-    pub crowding: BTreeMap<String, Crowding>,
-}
+const DAMAGED: ReadError = ReadError::Damaged("unreadable statistics");
+pub const BLOCK_SECONDS: i64 = crate::modules::history::model::BLOCK_SECONDS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Row {
@@ -142,16 +117,13 @@ impl DayData {
     }
 
     /// Reads the detail file; an absent one is an empty day.
-    pub fn load(path: &Path, day: Day) -> Result<Self> {
+    pub fn load(path: &Path, day: Day) -> ReadResult<Self> {
         let mut data = Self::new(day);
-        if !path.exists() {
-            return Ok(data);
-        }
-        let groups = Groups::open(path, &[DETAIL])?;
-        data.read_first(&mut &groups.first[..]).context("damaged statistics file")?;
+        let Some(groups) = present(Groups::open(path, &[DETAIL]))? else { return Ok(data) };
+        data.read_first(&mut &groups.first[..]).ok_or(DAMAGED)?;
         for index in 1..=STOP_GROUPS {
             let bytes = groups.read(index)?;
-            for (stop, route, row) in read_rows(&mut &bytes[..]).context("damaged file")? {
+            for (stop, route, row) in read_rows(&mut &bytes[..]).ok_or(DAMAGED)? {
                 let (stop, route) = (data.stops.add(&stop), data.routes.add(&route));
                 data.rows.push(Row { stop, route, ..row });
             }
@@ -218,7 +190,7 @@ impl DayData {
         }
     }
 
-    pub fn save(&mut self, detail: &Path, hourly: &Path) -> Result<()> {
+    pub fn save(&mut self, detail: &Path, hourly: &Path) -> std::io::Result<()> {
         // By name, so that the same day always gives the same bytes.
         let order = |names: &Names| {
             let mut order: Vec<u32> = (0..names.list.len() as u32).collect();
@@ -400,15 +372,15 @@ pub struct Timed {
 }
 
 /// Details of some stops on one day.
-pub fn read_stops(path: &Path, day: Day, stops: &[String]) -> Result<(u32, Vec<Timed>)> {
+pub fn read_stops(path: &Path, day: Day, stops: &[String]) -> ReadResult<(u32, Vec<Timed>)> {
     let file = Groups::open(path, &[DETAIL])?;
     let mut data = DayData::new(day);
-    data.read_first(&mut &file.first[..]).context("damaged statistics file")?;
+    data.read_first(&mut &file.first[..]).ok_or(DAMAGED)?;
     let steps = data.steps.values().map(|mask| mask.count_ones()).sum();
     let mut found = Vec::new();
     for group in groups_of(stops, STOP_GROUPS) {
         let bytes = file.read(1 + group)?;
-        let rows = read_rows(&mut &bytes[..]).context("damaged statistics file")?;
+        let rows = read_rows(&mut &bytes[..]).ok_or(DAMAGED)?;
         for (stop, route, row) in rows.into_iter().filter(|(stop, ..)| stops.contains(stop)) {
             let delay = (!row.cancelled).then_some(i32::from(row.delay) * super::cell::DELAY_STEP);
             // Measured on the other side of midnight.
@@ -440,14 +412,14 @@ pub struct Hours {
 }
 
 impl Hours {
-    pub fn open(path: &Path) -> Result<Self> {
+    pub fn open(path: &Path) -> ReadResult<Self> {
         let file = Groups::open(path, &[HOURLY, THIN, MONTH])?;
         let input = &mut &file.first[..];
         let mut steps = [0; 24];
         for step in &mut steps {
-            *step = read_u32(input).context("damaged statistics file")?;
+            *step = read_u32(input).ok_or(DAMAGED)?;
         }
-        let network = read_cells(input).context("damaged statistics file")?;
+        let network = read_cells(input).ok_or(DAMAGED)?;
         Ok(Self { file, steps, network })
     }
 
@@ -455,33 +427,39 @@ impl Hours {
         self.file.magic
     }
 
-    pub(super) fn route_group(&self, group: usize) -> Result<Vec<(String, RouteCells)>> {
+    /// Reads everything, hence checks every checksum.
+    pub(super) fn check(&self) -> ReadResult<()> {
+        (0..STOP_GROUPS).try_for_each(|group| self.stop_group(group).map(|_| ()))?;
+        (0..ROUTE_GROUPS).try_for_each(|group| self.route_group(group).map(|_| ()))
+    }
+
+    pub(super) fn route_group(&self, group: usize) -> ReadResult<Vec<(String, RouteCells)>> {
         let bytes = self.file.read(1 + STOP_GROUPS + group)?;
         let (input, mut found) = (&mut &bytes[..], Vec::new());
         while !input.is_empty() {
-            found.push(read_route(input).context("damaged statistics file")?);
+            found.push(read_route(input).ok_or(DAMAGED)?);
         }
         Ok(found)
     }
 
-    pub(super) fn stop_group(&self, group: usize) -> Result<Vec<StopCells>> {
+    pub(super) fn stop_group(&self, group: usize) -> ReadResult<Vec<StopCells>> {
         let bytes = self.file.read(1 + group)?;
         let (input, mut found) = (&mut &bytes[..], Vec::new());
         while !input.is_empty() {
             let row = (|| Some((read_id(input)?, read_id(input)?, read_cells(input)?)))();
-            found.push(row.context("damaged statistics file")?);
+            found.push(row.ok_or(DAMAGED)?);
         }
         Ok(found)
     }
 
     /// Counters of one route by hour.
-    pub fn route(&self, id: &str) -> Result<RouteCells> {
+    pub fn route(&self, id: &str) -> ReadResult<RouteCells> {
         let rows = self.route_group(group_of(id, ROUTE_GROUPS))?;
         Ok(rows.into_iter().find(|(name, _)| name == id).map(|(_, c)| c).unwrap_or_default())
     }
 
     /// Counters of some stops: stop, route, then hours.
-    pub fn stops(&self, ids: &[String]) -> Result<Vec<StopCells>> {
+    pub fn stops(&self, ids: &[String]) -> ReadResult<Vec<StopCells>> {
         let mut found = Vec::new();
         for group in groups_of(ids, STOP_GROUPS) {
             found.extend(

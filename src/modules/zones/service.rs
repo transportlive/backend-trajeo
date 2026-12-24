@@ -3,21 +3,25 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use serde::Serialize;
+
 use super::dto::{ZoneBody, ZoneRequest};
 use super::model::Zone;
+use super::response::ZoneView;
 use crate::app::App;
+use crate::carriers::selection::Selection;
 use crate::core::clock::real_now;
 use crate::core::config::Film;
+use crate::core::database::{self, Database};
 use crate::core::http::extract::{Client, Position};
 use crate::core::http::{ApiError, ApiResult, PATIENCE};
 use crate::core::limits::rate::Rule;
-use crate::modules::history::recorder::{MAX_RANGE, RangeQuery};
+use crate::modules::history::model::ZoneError;
+use crate::modules::history::model::{MAX_RANGE, RangeQuery};
 use crate::modules::history::service::available;
-use crate::modules::history::zones::ZoneError;
-use crate::modules::network::model::Selection;
 use crate::modules::statistics::area::{Area, ceil};
+use crate::modules::statistics::model::ZoneReport;
 use crate::modules::statistics::report::zone_report;
-use crate::modules::statistics::response::ZoneReport;
 
 /// End of what can be shown: the past is served after a delay.
 fn end(app: &App) -> i64 {
@@ -124,4 +128,9 @@ pub async fn change(app: &App, user_id: String, id: &str, body: ZoneBody) -> Api
 pub async fn delete(app: &App, user_id: String, id: String) -> ApiResult<()> {
     let deleted = app.store(move |s| s.delete_zone(&user_id, &id)).await?;
     deleted.then_some(()).ok_or_else(no_such)
+}
+
+/// For the copy of everything that is held about a user. Blocking.
+pub fn exported(store: &Database, user_id: &str) -> database::Result<Vec<impl Serialize + use<>>> {
+    Ok(store.zones(user_id)?.iter().map(ZoneView::from).collect())
 }

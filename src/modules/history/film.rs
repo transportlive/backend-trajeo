@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::Response;
 
-use super::recorder::RangeQuery;
+use super::model::RangeQuery;
 use crate::app::App;
 use crate::core::http::extract::Client;
 use crate::core::http::{ApiResult, large};

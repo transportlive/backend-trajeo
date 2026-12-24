@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use anyhow::{Result, ensure};
 
 use super::source::{Limits, Row, Source, read_table, required};
-use super::{Import, Interner};
+use super::{Import, Interner, places};
 use crate::core::text::normalize;
 use crate::timetable::model::{NONE, Route, Stop, Timetable};
 
@@ -107,9 +107,11 @@ pub(super) fn read_stops(
         }
         index.insert(row.bytes(0).to_vec(), t.stops.len() as u32);
         parents.push(row.bytes(5).to_vec());
-        let name = (import.clean_name)(row.text(1)?);
+        let full_name = (import.clean_name)(row.text(1)?);
+        let (name, code) = (import.platform)(&full_name);
+        let code = Some(row.text(7)?).filter(|c| !c.is_empty()).or(code).unwrap_or_default();
         // One line for each different name.
-        let mut names = vec![normalize(&name)];
+        let mut names = vec![normalize(name)];
         for list in [translations.by_id.get(row.bytes(0)), translations.by_name.get(row.bytes(1))] {
             for other in list.into_iter().flatten() {
                 if !names.contains(other) && names.len() < 8 {
@@ -120,8 +122,8 @@ pub(super) fn read_stops(
         t.search_names.push(&names.join("\n"));
         t.stops.push(Stop {
             id: interner.add(&import.naming.id(row.text(0)?)),
-            name: interner.add(&name),
-            platform: interner.add(row.text(7)?),
+            name: interner.add(name),
+            platform: interner.add(code),
             parent: NONE,
             lat: (lat * 1e6).round() as i32,
             lon: (lon * 1e6).round() as i32,
@@ -139,6 +141,7 @@ pub(super) fn read_stops(
             children[parent as usize].push(at as u32);
         }
     }
+    places::group(import.naming.carrier, interner, t, &mut children);
     for list in children {
         t.children.extend(list);
         t.children_ends.push(t.children.len() as u32);

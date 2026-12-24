@@ -5,8 +5,8 @@ use serde::Deserialize;
 use super::itinerary::{DEFAULT_WALK_METERS, MAX_WALK_METERS};
 use super::model::{Position, Request};
 use crate::carriers::Registry;
+use crate::carriers::selection::Selection;
 use crate::core::http::{ApiError, ApiResult};
-use crate::modules::network::model::Selection;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -57,7 +57,7 @@ pub fn search_stops(
     }
     let stops = timetable.stops.iter().enumerate();
     let mut hits: Vec<StopHit> = stops
-        .filter(|(_, s)| s.is_station == 1 || s.parent == NONE)
+        .filter(|(_, s)| s.parent == NONE)
         .filter_map(|(index, stop)| {
             // One line for each language.
             let names = timetable.search_names.get(index as u32).split('\n');
@@ -68,7 +68,7 @@ pub fn search_stops(
             Some(StopHit { stop: index as u32, cost: cost + away })
         })
         .collect();
-    hits.sort_unstable_by_key(|h| (h.cost, h.stop));
+    hits.sort_by_cached_key(|h| (h.cost, timetable.importance(h.stop), h.stop));
     hits.truncate(limit);
     hits
 }
@@ -84,12 +84,12 @@ mod tests {
             let hits = search_stops(&t, query, near, 9).into_iter();
             hits.map(|h| t.text(t.stops[h.stop as usize].name)).collect()
         };
-        assert_eq!(names("gare namur", None), ["NAMUR Gare"]);
-        assert_eq!(names("namur hopi", None), ["NAMUR Hôpital"]);
-        assert_eq!(names("namur citadele", None), ["NAMUR Citadelle"]);
+        assert_eq!(names("gare namur", None), ["Namur Gare"]);
+        assert_eq!(names("namur hopi", None), ["Namur Hôpital"]);
+        assert_eq!(names("namur citadele", None), ["Namur Citadelle"]);
         assert!(names("namur zoo", None).is_empty() && names("", None).is_empty());
         assert!(names("de", None).is_empty(), "a small word alone matches nothing");
-        assert_eq!(names("namur", Some((50.05, 4.02)))[0], "NAMUR Hôpital");
+        assert_eq!(names("namur", Some((50.05, 4.02)))[0], "Namur Hôpital");
         assert_eq!(names("namur", None).len(), 6, "stations only");
     }
 }

@@ -19,6 +19,7 @@ pub struct Slots {
 /// Each one holds its request in memory.
 const WAITING: usize = 128;
 
+#[expect(clippy::expect_used, reason = "nobody closes the semaphores")]
 impl Slots {
     pub fn new(count: usize) -> Self {
         Self { places: Arc::new(Semaphore::new(count)), waiting: Semaphore::new(WAITING) }

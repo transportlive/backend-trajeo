@@ -3,11 +3,9 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use serde_json::Value;
-
 use super::figures::{compute, unread_zones};
 use super::model::{Owned, Widget, widgets};
-use super::response;
+use super::response::DashboardData;
 use crate::app::App;
 use crate::core::http::extract::Client;
 use crate::core::http::{ApiError, ApiResult, PATIENCE};
@@ -25,7 +23,12 @@ pub async fn put(app: &App, user_id: String, list: &[Widget]) -> ApiResult<()> {
     Ok(app.store(move |s| s.put_dashboard(&user_id, &text)).await?)
 }
 
-pub async fn data(app: &Arc<App>, client: &Client, id: String, days: i32) -> ApiResult<Value> {
+pub async fn data(
+    app: &Arc<App>,
+    client: &Client,
+    id: String,
+    days: i32,
+) -> ApiResult<DashboardData> {
     app.limiter.check(Rule::Dashboard, &id).map_err(ApiError::rate_limited)?;
     // Accounts are free: they do not multiply what one address can ask.
     client.check(app, Rule::DashboardNetwork)?;
@@ -52,5 +55,5 @@ pub async fn data(app: &Arc<App>, client: &Client, id: String, days: i32) -> Api
     let shared = app.clone();
     let work = move |stop: &AtomicBool| compute(&shared, &owned, days, stop);
     let widgets = app.reading_slots.try_run(PATIENCE, work).await?.ok_or_else(ApiError::busy)??;
-    Ok(response::data(app.state().feed_time, app.config.is_demo(), &widgets))
+    Ok(DashboardData { feed_time: app.state().feed_time, demo: app.config.is_demo(), widgets })
 }

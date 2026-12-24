@@ -9,30 +9,19 @@
 //! ```
 
 use std::fs::{self, File};
-use std::io::{ErrorKind, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use tracing::error;
 
 use super::block::Block;
-use super::container::{ReadError, ReadResult, assemble, compress};
+use super::container::assemble;
 use super::directory::Directory;
+use crate::core::files::{ReadError, ReadResult, compress, present, remove, sync_folder};
 use crate::core::time::{Day, format_day, month_of, parse_iso_date};
 
 pub struct Files {
     dir: PathBuf,
-}
-
-/// `None` for a file that does not exist.
-fn present<T>(result: ReadResult<T>) -> ReadResult<Option<T>> {
-    match result {
-        Err(ReadError::Io(error)) if error.kind() == ErrorKind::NotFound => Ok(None),
-        other => other.map(Some),
-    }
-}
-
-fn sync_folder(path: &Path) -> std::io::Result<()> {
-    path.parent().map_or(Ok(()), |folder| File::open(folder)?.sync_all())
 }
 
 /// After a crash at any point, the old content or the new one: never a mix.
@@ -55,13 +44,6 @@ fn set_aside(path: &Path, why: &ReadError) -> std::io::Result<()> {
     let free = (0..).map(|n| path.with_extension(format!("damaged{n}"))).find(|p| !p.exists());
     error!(file = %path.display(), %why, "network statistics set aside");
     free.map_or(Ok(()), |target| fs::rename(path, target))
-}
-
-fn remove(path: &Path) -> std::io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        other => other,
-    }
 }
 
 impl Files {

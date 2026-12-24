@@ -36,3 +36,5 @@ pub struct Favorite {
     pub to_minute: Option<u16>,
     pub created_at: i64,
 }
+
+pub const MAX_FAVORITES: u32 = 100;

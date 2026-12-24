@@ -7,9 +7,10 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
-use serde_json::Value;
+use serde::Serialize;
 
 use super::dto::{Choice, Language, SearchQuery, StopFilter};
+use super::response::{SearchResult, StopList};
 use super::service;
 use crate::app::App;
 use crate::core::http::ApiResult;
@@ -47,14 +48,14 @@ async fn route(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
     Query(language): Query<Language>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<impl Serialize>> {
     service::route(&app, &id, language.get()).map(Json)
 }
 
 async fn stops(
     State(app): State<Arc<App>>,
     Query(filter): Query<StopFilter>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<StopList>> {
     Ok(Json(service::stops(&app, &filter.check(&app.carriers)?)))
 }
 
@@ -62,7 +63,7 @@ async fn stop(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
     Query(language): Query<Language>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<impl Serialize>> {
     service::stop(&app, &id, language.get()).map(Json)
 }
 
@@ -70,7 +71,7 @@ async fn search(
     State(app): State<Arc<App>>,
     client: Client,
     Query(query): Query<SearchQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<SearchResult>> {
     let (text, wanted) = query.check(&app.carriers)?;
-    service::search(&app, &client, text, &wanted).map(Json)
+    service::search(&app, &client, text, wanted).await.map(Json)
 }

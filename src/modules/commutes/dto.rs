@@ -3,13 +3,15 @@
 use serde::Deserialize;
 
 use super::model::Commute;
+use crate::core::http::extract::distinct;
 use crate::core::http::extract::{clean_label, parse_clock};
 use crate::core::http::{ApiError, ApiResult};
 use crate::core::random::random_id;
-use crate::modules::statistics::report::distinct;
 use crate::timetable::Timetable;
 
-const MAX_COMMUTE_ROUTES: usize = 20;
+/// A train category at a large station is a hundred routes. With ids of at most 25
+/// characters, a full list takes a third of the largest body.
+const MAX_COMMUTE_ROUTES: usize = 200;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,7 +60,9 @@ impl CommuteBody {
         if let Some(ids) = self.route_ids {
             let ids = distinct(&ids);
             if ids.len() > MAX_COMMUTE_ROUTES || ids.iter().any(|id| t.find_route(id).is_none()) {
-                return Err(ApiError::bad_request("routeIds must be at most 20 known routes"));
+                return Err(ApiError::bad_request(format!(
+                    "routeIds must be at most {MAX_COMMUTE_ROUTES} known routes"
+                )));
             }
             commute.routes = ids;
         }

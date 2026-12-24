@@ -5,12 +5,12 @@
 //! misread, and never mistaken for a disk that does not answer.
 
 use std::fs::File;
-use std::io::{Read, Write};
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
+use crate::core::files::{ReadResult, intact};
 use crate::core::geo::{read_varint, write_varint};
 
 /// The last character is the format version.
@@ -21,55 +21,11 @@ const CHECK: usize = 8;
 const FIRST_READ: usize = 8_192;
 const MAX_PARTS: usize = 4_096;
 /// More than any part takes once decompressed.
-const MAX_PART: u64 = 32 << 20;
+const MAX_PART: usize = 32 << 20;
 
-/// The difference matters: a damaged file is set aside, while after an error of
-/// the disk the file may be good and must not be touched.
-#[derive(Debug)]
-pub enum ReadError {
-    Io(std::io::Error),
-    Damaged(&'static str),
-}
-
-pub type ReadResult<T> = Result<T, ReadError>;
-
-impl std::fmt::Display for ReadError {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        match self {
-            Self::Io(error) => write!(f, "{error}"),
-            Self::Damaged(why) => write!(f, "damaged file: {why}"),
-        }
-    }
-}
-
-impl std::error::Error for ReadError {}
-
-impl From<std::io::Error> for ReadError {
-    fn from(error: std::io::Error) -> Self {
-        Self::Io(error)
-    }
-}
-
-pub fn intact(condition: bool, why: &'static str) -> ReadResult<()> {
-    if condition { Ok(()) } else { Err(ReadError::Damaged(why)) }
-}
-
-pub fn compress(bytes: &[u8], level: i32) -> std::io::Result<Vec<u8>> {
-    let mut encoder = zstd::stream::write::Encoder::new(Vec::new(), level)?;
-    encoder.include_checksum(true)?;
-    // Knowing the size, neither side takes more memory than needed.
-    encoder.set_pledged_src_size(Some(bytes.len() as u64))?;
-    encoder.write_all(bytes)?;
-    encoder.finish()
-}
-
+/// Reads a part that `compress` made.
 pub fn decompress(bytes: &[u8]) -> ReadResult<Vec<u8>> {
-    let mut out = Vec::new();
-    // Everything is in memory: an error here comes from the content.
-    let read = zstd::stream::read::Decoder::with_buffer(bytes)
-        .and_then(|decoder| decoder.take(MAX_PART).read_to_end(&mut out));
-    read.map_err(|_| ReadError::Damaged("unreadable part"))?;
-    Ok(out)
+    crate::core::files::decompress(bytes, MAX_PART)
 }
 
 fn check_of(table: &[u8]) -> [u8; CHECK] {

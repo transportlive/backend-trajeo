@@ -7,8 +7,6 @@
 
 pub type Voter = [u8; 16];
 
-/// Accounts younger than this count like riders without an account.
-pub const ESTABLISHED_SECONDS: i64 = 7 * 86_400;
 /// Weight of a rider without an established account.
 pub const STRANGER: f32 = 0.6;
 /// Weight that all strangers together can reach for one answer.

@@ -1,79 +1,116 @@
 //! Accent-insensitive search on routes and stations.
 
-use super::model::Selection;
+use std::sync::{Arc, Mutex};
+
+use super::model::Found;
+use crate::carriers::selection::Selection;
+use crate::core::sync::lock;
 use crate::core::text::{normalize, typos};
 use crate::timetable::Timetable;
-use crate::timetable::model::NONE;
+use crate::timetable::model::{NONE, Route};
+
+/// What a search reads and the timetable does not hold: made once for each
+/// timetable, because it takes longer than a search.
+pub struct Index {
+    version: String,
+    /// Short and long name of each route, normalized.
+    routes: Vec<(String, String)>,
+}
+
+impl Index {
+    pub fn new(t: &Timetable) -> Self {
+        let names = |r: &Route| {
+            let short = normalize(t.text(r.short_name));
+            let name = format!("{short} {}", normalize(t.text(r.long_name)));
+            (short, name)
+        };
+        Self { version: t.version.clone(), routes: t.routes.iter().map(names).collect() }
+    }
+}
+
+/// The index of the timetable in service.
+#[derive(Default)]
+pub struct SearchIndex(Mutex<Option<Arc<Index>>>);
+
+impl SearchIndex {
+    /// Blocking: some tens of milliseconds after a change of timetable.
+    pub fn of(&self, t: &Timetable) -> Arc<Index> {
+        let mut kept = lock(&self.0);
+        match &*kept {
+            Some(index) if index.version == t.version => index.clone(),
+            _ => kept.insert(Arc::new(Index::new(t))).clone(),
+        }
+    }
+}
+
+/// How well a name answers: tiers of the words, then their places in the name.
+type Match = (u32, u32);
 
 /// Every word must match, in any order. Lower is better; `None` = no match.
 /// `tolerant` also accepts words with typing mistakes.
-fn score(name: &str, words: &[&str], tolerant: bool) -> Option<u32> {
-    let mut total = 0;
+fn score(name: &str, words: &[&str], tolerant: bool) -> Option<Match> {
+    let mut total = (0, 0);
     for word in words {
-        total += name
-            .split(' ')
-            .enumerate()
-            .filter_map(|(i, candidate)| {
-                let tier = if candidate == *word {
-                    0
-                } else if candidate.starts_with(word) {
-                    10
-                } else if word.len() >= 3 && candidate.contains(word) {
-                    30
-                } else {
-                    40 + 20 * tolerant.then(|| typos(word, candidate)).flatten()? as u32
-                };
-                Some(tier + i.min(5) as u32)
-            })
-            .min()?;
+        let found = name.split(' ').enumerate().filter_map(|(i, candidate)| {
+            let tier = if candidate == *word {
+                0
+            } else if candidate.starts_with(word) {
+                10
+            } else if word.len() >= 3 && candidate.contains(word) {
+                30
+            } else {
+                40 + 20 * tolerant.then(|| typos(word, candidate)).flatten()? as u32
+            };
+            Some((tier, i.min(5) as u32))
+        });
+        let (tier, place) = found.min()?;
+        total = (total.0 + tier, total.1 + place);
     }
-    Some(total * 100 + name.len().min(99) as u32)
+    Some(total)
 }
 
-pub struct Found {
-    pub routes: Vec<u32>,
-    pub stops: Vec<u32>,
+fn best<K: Ord>(mut scored: Vec<(K, u32)>, limit: usize) -> Vec<u32> {
+    scored.sort_unstable();
+    scored.truncate(limit);
+    scored.into_iter().map(|(_, index)| index).collect()
 }
 
-/// More than any score.
-const UNSERVED: u32 = 1 << 24;
-
-pub fn search(timetable: &Timetable, query: &str, wanted: &Selection, limit: usize) -> Found {
+pub fn search(
+    timetable: &Timetable,
+    names: &Index,
+    query: &str,
+    wanted: &Selection,
+    limit: usize,
+) -> Found {
     let query = normalize(query);
     let words: Vec<&str> = query.split(' ').filter(|w| !w.is_empty()).take(6).collect();
     if words.is_empty() {
-        return Found { routes: Vec::new(), stops: Vec::new() };
+        return Found::default();
     }
-    let best = |mut scored: Vec<(u32, u32)>| {
-        scored.sort_unstable();
-        scored.truncate(limit);
-        scored.into_iter().map(|(_, index)| index).collect()
-    };
-
-    let routes_with = |tolerant| -> Vec<(u32, u32)> {
-        let scored = timetable.routes.iter().enumerate().filter_map(|(index, route)| {
-            let short = normalize(timetable.text(route.short_name));
-            let name = format!("{short} {}", normalize(timetable.text(route.long_name)));
+    let routes_with = |tolerant| {
+        let scored = names.routes.iter().enumerate().filter_map(|(index, (short, name))| {
             // The exact line number always wins over words in the route name.
-            let points = if short == query { Some(0) } else { score(&name, &words, tolerant) };
-            let points = points.filter(|_| wanted.has_route(timetable, index as u32));
-            points.map(|s| (s, index as u32))
+            let is_exact = *short == query;
+            let points = if is_exact { (0, 0) } else { score(name, &words, tolerant)? };
+            let key = (!is_exact, points, name.len());
+            wanted.has_route(timetable, index as u32).then_some((key, index as u32))
         });
-        scored.collect()
+        best(scored.collect(), limit)
     };
-    let stops_with = |tolerant| -> Vec<(u32, u32)> {
+    let stops_with = |tolerant| {
         let stops = timetable.stops.iter().enumerate();
         // Platforms are reached through their station.
-        let stops = stops.filter(|(_, s)| s.is_station == 1 || s.parent == NONE);
-        let scored = stops.filter_map(|(index, stop)| {
-            let name = timetable.search_names.get(index as u32);
+        let scored = stops.filter(|(_, s)| s.parent == NONE).filter_map(|(index, stop)| {
+            let names_of = timetable.search_names.get(index as u32).split('\n');
             // The same place in several languages: the best one counts.
-            let points = name.split('\n').filter_map(|name| score(name, &words, tolerant)).min();
-            let points = points.filter(|_| wanted.has_stop(timetable, index as u32));
+            let matches = names_of.filter_map(|n| Some((score(n, &words, tolerant)?, n.len())));
+            let ((tier, place), length) = matches.min()?;
             // Those that no line serves any more come last.
-            points.map(|s| (if stop.kinds == 0 { UNSERVED + s } else { s }, index as u32))
+            let is_unserved = stop.kinds == 0;
+            let key = (is_unserved, tier, timetable.importance(index as u32), place, length);
+            wanted.has_stop(timetable, index as u32).then_some((key, index as u32))
         });
-        scored.collect()
+        best(scored.collect(), limit)
     };
     let (mut routes, mut stops) = (routes_with(false), stops_with(false));
     // Only then: a good spelling must not be drowned in look-alikes.
@@ -83,7 +120,7 @@ pub fn search(timetable: &Timetable, query: &str, wanted: &Selection, limit: usi
             routes = routes_with(true);
         }
     }
-    Found { routes: best(routes), stops: best(stops) }
+    Found { routes, stops }
 }
 
 #[cfg(test)]
@@ -110,12 +147,13 @@ mod tests {
         assert!(score("liege guillemins", &["liege", "guilemins"], false).is_none());
         assert!(score("liege guillemins", &["liege", "guilemins"], true).is_some());
         let t = crate::testing::line_timetable();
+        let index = Index::new(&t);
         let names = |query: &str| -> Vec<String> {
-            let found = search(&t, query, &Selection::default(), 5).stops.into_iter();
+            let found = search(&t, &index, query, &Selection::default(), 5).stops.into_iter();
             found.map(|s| t.text(t.stops[s as usize].name).to_owned()).collect()
         };
-        assert_eq!(names("NAMUR citadele"), ["NAMUR Citadelle"]);
-        assert_eq!(names("nmaur hopital"), ["NAMUR Hôpital"]);
+        assert_eq!(names("NAMUR citadele"), ["Namur Citadelle"]);
+        assert_eq!(names("nmaur hopital"), ["Namur Hôpital"]);
         assert!(names("namur zoo").is_empty());
     }
 }

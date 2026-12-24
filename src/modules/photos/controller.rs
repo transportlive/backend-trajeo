@@ -11,13 +11,13 @@ use axum::response::Response;
 use axum::routing::{delete, get, post, put};
 use serde_json::{Value, json};
 
-use super::dto::{FlagBody, ListFilter, Page, Upload, parse_size};
+use super::dto::{FlagBody, ListFilter, Upload};
 use super::images::MAX_UPLOAD_BYTES;
-use super::response::{notice_view, own_view, page, view, webp};
+use super::response::{NoticeView, OwnPhotoView, PhotoView};
 use super::service;
 use crate::app::App;
-use crate::core::http::extract::{Client, Json, Query};
-use crate::core::http::{ApiError, ApiResult};
+use crate::core::http::extract::{Client, Json, Page, Query};
+use crate::core::http::{ApiError, ApiResult, Paged, webp};
 use crate::modules::accounts::extract::Auth;
 
 /// The image, plus the text fields and the multipart envelope.
@@ -43,22 +43,22 @@ pub fn uploads() -> Router<Arc<App>> {
 async fn list(
     State(app): State<Arc<App>>,
     Query(filter): Query<ListFilter>,
-) -> ApiResult<Body<Value>> {
+) -> ApiResult<Body<Paged<PhotoView>>> {
     service::enabled(&app)?;
     let bounds = filter.page()?;
     let photos = service::list(&app, filter, bounds).await?;
-    Ok(Body(page(photos.iter().map(view).collect(), bounds)))
+    Ok(Body(Paged::new(photos.iter().map(PhotoView::from).collect(), bounds)))
 }
 
 async fn mine(
     State(app): State<Arc<App>>,
     Auth(user): Auth,
     Query(params): Query<Page>,
-) -> ApiResult<Body<Value>> {
+) -> ApiResult<Body<Paged<OwnPhotoView>>> {
     service::enabled(&app)?;
     let bounds = params.check()?;
     let photos = service::mine(&app, user.id, bounds).await?;
-    Ok(Body(page(photos.iter().map(own_view).collect(), bounds)))
+    Ok(Body(Paged::new(photos.iter().map(OwnPhotoView::from).collect(), bounds)))
 }
 
 async fn method_hint() -> ApiError {
@@ -105,7 +105,7 @@ async fn image(
     Path((id, file)): Path<(String, String)>,
 ) -> ApiResult<Response> {
     service::enabled(&app)?;
-    let bytes = service::public_image(&app, id, parse_size(&file)?).await?;
+    let bytes = service::public_image(&app, id, &file).await?;
     // Short enough for a withdrawn photo to disappear quickly.
     Ok(webp(bytes, "public, max-age=3600"))
 }
@@ -130,6 +130,9 @@ async fn flag(
     Ok((StatusCode::CREATED, Body(json!({"noticeId": id}))))
 }
 
-async fn notice(State(app): State<Arc<App>>, Path(id): Path<String>) -> ApiResult<Body<Value>> {
-    Ok(Body(notice_view(&service::notice(&app, id).await?)))
+async fn notice(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+) -> ApiResult<Body<NoticeView>> {
+    Ok(Body(service::notice(&app, id).await?.into()))
 }

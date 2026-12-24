@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::Stats;
 use super::cell::quantile;
 use super::day::Timed;
-use super::response::{CommuteReport, Coverage};
+use super::model::{CommuteReport, Coverage};
 use crate::core::time::{
     Day, format_day, iso_weekday, local_day, local_minutes, local_time_on, service_origin,
 };
@@ -57,13 +57,15 @@ impl Commute {
             list.iter().filter_map(|id| t.find_stop(id)).collect()
         };
         let (from, to) = (ids(&self.from), ids(&self.to));
+        let wanted = t.route_set(&self.routes);
         let mut found = BTreeSet::new();
         for usage in from.iter().flat_map(|stop| t.stop_uses(*stop)) {
             let pattern = &t.patterns[usage.pattern as usize];
-            let route = t.text(t.routes[pattern.route as usize].id);
-            if !self.routes.is_empty() && !self.routes.iter().any(|r| r == route) {
+            if wanted.as_ref().is_some_and(|routes| !routes.contains(&pattern.route)) {
                 continue;
             }
+            let route = t.text(t.routes[pattern.route as usize].id);
+            // Of the wanted routes, only those that serve both stops in this order.
             let arrival = (usage.position + 1..pattern.stop_count)
                 .find(|p| to.contains(&t.stop_at(pattern, *p)));
             let Some(arrival) = arrival else { continue };
@@ -112,12 +114,18 @@ impl Commute {
             .find(|(day, departures)| is_open(*day, departures));
         let departures = next.as_ref().map(|(_, d)| d.clone()).unwrap_or_default();
 
+        // Nothing is kept about the other lines of the arrival stop.
+        let routes: HashSet<&str> = departures.iter().map(|d| d.route.as_str()).collect();
         let first = today - history_days as Day + 1;
         let (mut steps, mut rows) = (0, Vec::new());
         for day in first..=today {
             if let Some((recorded, found)) = stats.stop_times(day, &self.to) {
                 steps += recorded;
-                rows.extend(found.into_iter().filter(|r| self.includes(r.day)));
+                rows.extend(
+                    found
+                        .into_iter()
+                        .filter(|r| self.includes(r.day) && routes.contains(r.route.as_str())),
+                );
             }
         }
         let (sample, mut report) = self.judge(&departures, &rows);

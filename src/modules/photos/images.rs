@@ -9,10 +9,11 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use super::model::{Area, SIZES};
+use crate::core::files::write_atomic;
 use anyhow::{Result, anyhow, ensure};
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
-use serde::Deserialize;
 
 pub const MAX_UPLOAD_BYTES: usize = 5 * 1024 * 1024;
 const MAX_PIXELS: u64 = 16_000_000;
@@ -20,24 +21,7 @@ const MAX_SIDE: u32 = 8_000;
 const MIN_SIDE: u32 = 320;
 /// Once decoded. The limits of the library do not cover the final buffer.
 const MAX_DECODE_BYTES: u64 = 64_000_000;
-pub const SIZES: [u32; 2] = [1_280, 320];
 const QUALITY: f32 = 78.0;
-
-/// Rectangle to hide, as fractions of the image.
-#[derive(Clone, Copy, Debug, Deserialize)]
-pub struct Area {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-
-impl Area {
-    pub fn is_valid(&self) -> bool {
-        let values = [self.x, self.y, self.width, self.height];
-        values.iter().all(|v| (0.0..=1.0).contains(v)) && self.width > 0.0 && self.height > 0.0
-    }
-}
 
 /// Decodes an untrusted file within strict limits. The type comes from the
 /// content, never from what the client says.
@@ -70,10 +54,10 @@ pub fn decode_upload(bytes: &[u8]) -> Result<DynamicImage> {
     Ok(image)
 }
 
-fn encode(image: &DynamicImage) -> Result<Vec<u8>> {
+fn encode(image: &DynamicImage) -> Vec<u8> {
     let rgb = image.to_rgb8();
     let encoder = webp::Encoder::from_rgb(rgb.as_raw(), rgb.width(), rgb.height());
-    Ok(encoder.encode(QUALITY).to_vec())
+    encoder.encode(QUALITY).to_vec()
 }
 
 fn file(dir: &Path, id: &str, size: u32) -> PathBuf {
@@ -85,7 +69,8 @@ pub fn path(dir: &Path, id: &str, size: u32) -> PathBuf {
     file(dir, id, size)
 }
 
-fn store(image: &DynamicImage, dir: &Path, id: &str) -> Result<()> {
+/// Converts a decoded image and writes its files. Blocking and costly.
+pub fn store(image: &DynamicImage, dir: &Path, id: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     for size in SIZES {
         // Never enlarge.
@@ -95,16 +80,9 @@ fn store(image: &DynamicImage, dir: &Path, id: &str) -> Result<()> {
             image.clone()
         };
         let target = file(dir, id, size);
-        let temporary = target.with_extension("tmp");
-        std::fs::write(&temporary, encode(&resized)?)?;
-        std::fs::rename(temporary, target)?;
+        write_atomic(&target, &encode(&resized))?;
     }
     Ok(())
-}
-
-/// Checks, converts and stores an upload. Blocking and costly.
-pub fn save_upload(bytes: &[u8], dir: &Path, id: &str) -> Result<()> {
-    store(&decode_upload(bytes)?, dir, id)
 }
 
 /// Hides areas for good: the stored files are replaced.
@@ -130,7 +108,7 @@ pub fn hide_areas(dir: &Path, id: &str, areas: &[Area]) -> Result<()> {
         let hidden = image::imageops::resize(&tiles, w, h, FilterType::Nearest);
         image::imageops::replace(&mut image, &hidden, i64::from(x), i64::from(y));
     }
-    store(&DynamicImage::ImageRgb8(image), dir, id)
+    Ok(store(&DynamicImage::ImageRgb8(image), dir, id)?)
 }
 
 pub fn delete_files(dir: &Path, id: &str) {
@@ -208,7 +186,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let upload = with_exif(&jpeg(1600, 800));
         assert!(upload.windows(6).any(|w| w == b"SECRET"));
-        save_upload(&upload, dir.path(), "p").unwrap();
+        store(&decode_upload(&upload).unwrap(), dir.path(), "p").unwrap();
         for (size, expected) in [(1_280, (640, 1_280)), (320, (160, 320))] {
             let stored = std::fs::read(path(dir.path(), "p", size)).unwrap();
             assert!(!stored.windows(6).any(|w| w == b"SECRET"));
@@ -236,7 +214,7 @@ mod tests {
     #[test]
     fn hidden_areas_lose_their_details() {
         let dir = tempfile::tempdir().unwrap();
-        save_upload(&jpeg(1_280, 960), dir.path(), "p").unwrap();
+        store(&decode_upload(&jpeg(1_280, 960)).unwrap(), dir.path(), "p").unwrap();
         let read = || {
             let bytes = std::fs::read(path(dir.path(), "p", 1_280)).unwrap();
             image::load_from_memory(&bytes).unwrap().to_rgb8()

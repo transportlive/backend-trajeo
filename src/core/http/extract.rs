@@ -1,11 +1,13 @@
 //! Request extractors whose failures follow the error format of the contract.
 
+use std::collections::HashSet;
+
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use super::error::{ApiError, ApiResult};
 use crate::core::context::Core;
@@ -144,7 +146,7 @@ pub fn parse_cursor(cursor: Option<&str>) -> Result<u32, ApiError> {
         .map_or(Ok(0), |c| c.parse().map_err(|_| ApiError::bad_request("invalid cursor")))
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 pub struct Position {
     pub lat: f64,
     pub lon: f64,
@@ -186,6 +188,35 @@ pub fn clean_label(text: &str) -> ApiResult<String> {
     valid
         .then(|| name.to_owned())
         .ok_or_else(|| ApiError::bad_request("name must have 1 to 60 characters"))
+}
+
+/// Days of the week from their bits: 1 = Monday, bit 0.
+pub fn week_days(bits: u8) -> Vec<u8> {
+    (1..=7).filter(|day| bits >> (day - 1) & 1 == 1).collect()
+}
+
+/// Distinct ids, for lists that come from a client.
+pub fn distinct(ids: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    ids.iter().filter(|id| seen.insert(id.as_str())).cloned().collect()
+}
+
+/// Part of a list: where to start, and how many.
+#[derive(Deserialize)]
+pub struct Page {
+    cursor: Option<String>,
+    limit: Option<u32>,
+}
+
+impl Page {
+    pub fn check(&self) -> ApiResult<(u32, u32)> {
+        page_bounds(self.cursor.as_deref(), self.limit)
+    }
+}
+
+/// Offset and limit.
+pub fn page_bounds(cursor: Option<&str>, limit: Option<u32>) -> ApiResult<(u32, u32)> {
+    Ok((parse_cursor(cursor)?, limit.unwrap_or(30).clamp(1, 100)))
 }
 
 #[cfg(test)]

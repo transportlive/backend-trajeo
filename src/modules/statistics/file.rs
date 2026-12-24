@@ -5,31 +5,13 @@ use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 
-use anyhow::{Context, Result, ensure};
-
 use crate::carriers::LEGACY;
-use crate::modules::history::zones::write_file;
+use crate::core::files::{ReadError, ReadResult, compress, decompress, intact, write_atomic};
 
 const HEAD: usize = 12;
 /// Enough for the start of every file: most are opened with a single read.
 const FIRST_READ: usize = 4_096;
-const MAX_GROUP: u64 = 32 << 20;
-
-fn compress(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut encoder = zstd::stream::write::Encoder::new(&mut out, 6)?;
-    encoder.include_checksum(true)?;
-    std::io::Write::write_all(&mut encoder, bytes)?;
-    encoder.finish()?;
-    Ok(out)
-}
-
-fn decompress(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    let reader = zstd::stream::read::Decoder::with_buffer(bytes)?;
-    std::io::Read::read_to_end(&mut std::io::Read::take(reader, MAX_GROUP), &mut out)?;
-    Ok(out)
-}
+const MAX_GROUP: usize = 32 << 20;
 
 /// Group of an identifier. Written in files: must never change. The ids of the
 /// first carrier had no prefix, and stay in the same group with it.
@@ -40,12 +22,12 @@ pub fn group_of(id: &str, groups: usize) -> usize {
 }
 
 /// The first group is always read with the file.
-pub fn write(path: &Path, magic: [u8; 4], groups: &[Vec<u8>]) -> Result<()> {
+pub fn write(path: &Path, magic: [u8; 4], groups: &[Vec<u8>]) -> std::io::Result<()> {
     let mut ends = Vec::with_capacity(groups.len() * 4);
     let mut body = Vec::new();
     for group in groups {
         if !group.is_empty() {
-            body.extend(compress(group)?);
+            body.extend(compress(group, 6)?);
         }
         ends.extend((body.len() as u32).to_le_bytes());
     }
@@ -54,7 +36,7 @@ pub fn write(path: &Path, magic: [u8; 4], groups: &[Vec<u8>]) -> Result<()> {
     out.extend([0; 4]);
     out.extend(ends);
     out.extend(body);
-    write_file(path, &out)
+    write_atomic(path, &out)
 }
 
 pub struct Groups {
@@ -66,16 +48,17 @@ pub struct Groups {
 
 impl Groups {
     /// Opens a file of one of these kinds.
-    pub fn open(path: &Path, kinds: &[[u8; 4]]) -> Result<Self> {
+    pub fn open(path: &Path, kinds: &[[u8; 4]]) -> ReadResult<Self> {
         let file = File::open(path)?;
         let length = file.metadata()?.len() as usize;
         let mut start = vec![0; length.min(FIRST_READ)];
         file.read_exact_at(&mut start, 0)?;
-        ensure!(start.len() >= HEAD, "not a statistics file");
+        intact(start.len() >= HEAD, "not a statistics file")?;
         let magic = [start[0], start[1], start[2], start[3]];
-        ensure!(kinds.contains(&magic), "not a statistics file");
+        intact(kinds.contains(&magic), "not a statistics file")?;
         let count = u32::from_le_bytes([start[4], start[5], start[6], start[7]]) as usize;
-        let table = start.get(HEAD..HEAD + 4 * count.min(FIRST_READ)).context("truncated file")?;
+        let table = start.get(HEAD..HEAD + 4 * count.min(FIRST_READ));
+        let table = table.ok_or(ReadError::Damaged("truncated"))?;
         let ends: Vec<u32> =
             table.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect();
         let mut groups = Self { file, ends, magic, first: Vec::new() };
@@ -84,17 +67,18 @@ impl Groups {
     }
 
     /// Empty for a group without anything.
-    pub fn read(&self, index: usize) -> Result<Vec<u8>> {
-        let end = *self.ends.get(index).context("no such group")?;
+    pub fn read(&self, index: usize) -> ReadResult<Vec<u8>> {
+        let end = *self.ends.get(index).ok_or(ReadError::Damaged("no such group"))?;
         let start = if index == 0 { 0 } else { self.ends[index - 1] };
-        let length = end.checked_sub(start).context("damaged statistics file")?;
+        let length = end.checked_sub(start).map(|n| n as usize);
+        let length = length.ok_or(ReadError::Damaged("table"))?;
         if length == 0 {
             return Ok(Vec::new());
         }
-        ensure!(u64::from(length) <= MAX_GROUP, "group too large");
-        let mut bytes = vec![0; length as usize];
+        intact(length <= MAX_GROUP, "group too large")?;
+        let mut bytes = vec![0; length];
         let base = (HEAD + 4 * self.ends.len()) as u64;
         self.file.read_exact_at(&mut bytes, base + u64::from(start))?;
-        decompress(&bytes)
+        decompress(&bytes, MAX_GROUP)
     }
 }

@@ -22,6 +22,7 @@ use crate::core::limits::slots::Slots;
 use crate::modules::accounts::credentials::Tokens;
 use crate::modules::addresses::AddressBook;
 use crate::modules::history::recorder::History;
+use crate::modules::network::search::SearchIndex;
 use crate::modules::network_statistics::NetworkStatistics;
 use crate::modules::notifications::push::PushSender;
 use crate::modules::open_data::PunctualityBook;
@@ -61,6 +62,9 @@ pub struct App {
     pub image_slots: Slots,
     /// Uploads being received, 5 MB each.
     pub uploads: Semaphore,
+    /// Reads every name of the network: some milliseconds of work.
+    pub search_slots: Slots,
+    pub search_index: SearchIndex,
     pub zone_cache: ZoneCache,
     /// Every app asks for all the lines when it starts.
     pub routes_answer: Packed,
@@ -123,6 +127,8 @@ impl App {
             password_slots: Slots::new(2),
             image_slots: Slots::new(1),
             uploads: Semaphore::new(8),
+            search_slots: Slots::new(2),
+            search_index: SearchIndex::default(),
             zone_cache: ZoneCache::default(),
             routes_answer: Packed::default(),
             core: Arc::new(Core::new(config, clock, database)),

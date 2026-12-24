@@ -2,7 +2,9 @@
 
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
-use super::model::{DELAY_STEP, Device, MAX_PER_SUBJECT_AND_DAY, Sending};
+use super::model::{
+    DELAY_STEP, Device, MAX_DEVICES, MAX_PER_SUBJECT_AND_DAY, Sending, SentNotification,
+};
 use crate::core::database::{Database, Result};
 use crate::core::time::Day;
 
@@ -19,14 +21,17 @@ impl Database {
         })
     }
 
-    pub fn put_device(&self, user_id: &str, device: &Device) -> Result<()> {
+    /// `false` for a new phone past the limit.
+    pub fn put_device(&self, user_id: &str, device: &Device) -> Result<bool> {
         // A phone that changes hands takes its token to the new account.
-        self.write().execute(
-            "INSERT INTO devices (push_token, user_id, platform) VALUES (?1, ?2, ?3)
+        let added = self.write().execute(
+            "INSERT INTO devices (push_token, user_id, platform) SELECT ?1, ?2, ?3
+             WHERE EXISTS (SELECT 1 FROM devices WHERE push_token = ?1 AND user_id = ?2)
+             OR (SELECT COUNT(*) FROM devices WHERE user_id = ?2) < ?4
              ON CONFLICT DO UPDATE SET user_id = ?2, platform = ?3",
-            params![device.push_token, user_id, device.platform],
+            params![device.push_token, user_id, device.platform, MAX_DEVICES],
         )?;
-        Ok(())
+        Ok(added == 1)
     }
 
     /// `user_id` = `None` when the push service says the token is dead.
@@ -36,6 +41,22 @@ impl Database {
             params![push_token, user_id],
         )?;
         Ok(deleted == 1)
+    }
+
+    pub fn sent_notifications(&self, user_id: &str) -> Result<Vec<SentNotification>> {
+        self.list(
+            "SELECT key, subject, day, delay FROM sent_notifications WHERE user_id = ?1
+             ORDER BY day",
+            &[&user_id],
+            |r| {
+                Ok(SentNotification {
+                    key: r.get(0)?,
+                    subject: r.get(1)?,
+                    day: r.get(2)?,
+                    delay: r.get(3)?,
+                })
+            },
+        )
     }
 
     /// Checks the repeat rules and records the sending. `false` = do not send.

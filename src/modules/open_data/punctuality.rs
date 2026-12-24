@@ -7,21 +7,8 @@ use super::model::{Punctuality, PunctualityKey};
 use crate::carriers::model::RawTripUpdate;
 use crate::core::database::Database;
 use crate::core::time::{Day, local_hour, local_minutes, local_month, service_origin};
-use crate::modules::statistics::day::Measure;
+use crate::modules::statistics::model::{Measure, is_on_time};
 use crate::timetable::Timetable;
-
-/// "On time": less than three minutes late, and not more than one early.
-pub const ON_TIME_SECONDS: i32 = 180;
-
-const EARLY_SECONDS: i32 = -60;
-
-pub fn is_on_time(delay: i32) -> bool {
-    delay > EARLY_SECONDS && delay < ON_TIME_SECONDS
-}
-
-pub fn is_early(delay: i32) -> bool {
-    delay <= EARLY_SECONDS
-}
 
 #[derive(Default)]
 pub(super) struct Inner {
@@ -154,6 +141,18 @@ impl PunctualityBook {
         if pending.is_empty() {
             return Ok(());
         }
-        store.add_punctuality(&pending.into_iter().collect::<Vec<_>>())
+        let rows: Vec<_> = pending.into_iter().collect();
+        let result = store.add_punctuality(&rows);
+        if result.is_err() {
+            // Tried again at the next call, with what was counted meanwhile.
+            let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            for (key, lost) in rows {
+                let value = inner.pending.entry(key).or_default();
+                value.passages += lost.passages;
+                value.delay_sum += lost.delay_sum;
+                value.on_time += lost.on_time;
+            }
+        }
+        result
     }
 }

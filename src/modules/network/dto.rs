@@ -2,8 +2,8 @@
 
 use serde::Deserialize;
 
-use super::model::Selection;
 use crate::carriers::Registry;
+use crate::carriers::selection::Selection;
 use crate::core::geo::BBox;
 use crate::core::http::extract::{parse_bbox, parse_ids};
 use crate::core::http::{ApiError, ApiResult};

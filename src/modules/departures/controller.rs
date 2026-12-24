@@ -5,9 +5,9 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use serde_json::Value;
 
 use super::dto::Limit;
+use super::response::DepartureList;
 use super::service;
 use crate::app::App;
 use crate::core::http::ApiResult;
@@ -21,6 +21,6 @@ async fn list(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
     Query(query): Query<Limit>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<DepartureList>> {
     service::list(&app, &id, query.get()).map(Json)
 }

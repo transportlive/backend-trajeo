@@ -10,7 +10,7 @@ use axum::routing::{get, patch};
 use serde_json::{Value, json};
 
 use super::dto::CommuteBody;
-use super::response::commute_view;
+use super::response::CommuteView;
 use super::service;
 use crate::app::App;
 use crate::core::http::ApiResult;
@@ -25,16 +25,16 @@ pub fn routes() -> Router<Arc<App>> {
 
 async fn list(State(app): State<Arc<App>>, Auth(user): Auth) -> ApiResult<Body<Value>> {
     let list = service::list(&app, user.id).await?;
-    Ok(Body(json!({"items": list.iter().map(commute_view).collect::<Vec<_>>()})))
+    Ok(Body(json!({"items": list.iter().map(CommuteView::from).collect::<Vec<_>>()})))
 }
 
 async fn add(
     State(app): State<Arc<App>>,
     Auth(user): Auth,
     Json(body): Json<CommuteBody>,
-) -> ApiResult<(StatusCode, Body<Value>)> {
+) -> ApiResult<(StatusCode, Body<CommuteView>)> {
     let commute = service::add(&app, user.id, body).await?;
-    Ok((StatusCode::CREATED, Body(commute_view(&commute))))
+    Ok((StatusCode::CREATED, Body(CommuteView::from(&commute))))
 }
 
 async fn change(
@@ -42,8 +42,8 @@ async fn change(
     Auth(user): Auth,
     Path(id): Path<String>,
     Json(body): Json<CommuteBody>,
-) -> ApiResult<Body<Value>> {
-    Ok(Body(commute_view(&service::change(&app, user.id, &id, body).await?)))
+) -> ApiResult<Body<CommuteView>> {
+    Ok(Body(CommuteView::from(&service::change(&app, user.id, &id, body).await?)))
 }
 
 async fn delete(

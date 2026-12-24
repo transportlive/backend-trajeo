@@ -3,16 +3,15 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use serde_json::{Value, json};
-
-use super::response::Dataset;
-use super::{ON_TIME_SECONDS, dataset_path, is_early, is_on_time};
+use super::dataset_path;
+use super::response::{Dataset, LiveStats};
 use crate::app::App;
 use crate::core::http::{ApiError, ApiResult};
 use crate::core::time::local_day;
 use crate::modules::carriers::service::credits;
+use crate::modules::statistics::model::{ON_TIME_SECONDS, is_early, is_on_time};
 
-pub fn stats(app: &App) -> Value {
+pub fn stats(app: &App) -> LiveStats {
     let state = app.state();
     let delays: Vec<i32> =
         state.vehicles.iter().filter(|v| !v.stale).filter_map(|v| v.delay).collect();
@@ -21,17 +20,17 @@ pub fn stats(app: &App) -> Value {
     let today = local_day(app.clock.now());
     let cancelled = state.trips.iter().filter(|((_, day), s)| s.cancelled && *day == today).count();
     let routes: HashSet<u32> = state.vehicles.iter().map(|v| v.route).collect();
-    json!({
-        "feedTime": state.feed_time,
-        "vehicles": state.vehicles.len(),
-        "measured": delays.len(),
-        "onTime": on_time,
-        "late": delays.len() - on_time - early,
-        "early": early,
-        "onTimeDefinitionSeconds": ON_TIME_SECONDS,
-        "cancelledTrips": cancelled,
-        "activeRoutes": routes.len(),
-    })
+    LiveStats {
+        feed_time: state.feed_time,
+        vehicles: state.vehicles.len(),
+        measured: delays.len(),
+        on_time,
+        late: delays.len() - on_time - early,
+        early,
+        on_time_definition_seconds: ON_TIME_SECONDS,
+        cancelled_trips: cancelled,
+        active_routes: routes.len(),
+    }
 }
 
 pub async fn datasets(app: &App) -> ApiResult<Vec<Dataset>> {
@@ -45,9 +44,13 @@ pub async fn datasets(app: &App) -> ApiResult<Vec<Dataset>> {
 }
 
 /// Path and size of a published file.
-pub fn file(app: &App, id: &str) -> ApiResult<(PathBuf, usize)> {
-    let path =
-        dataset_path(&app.open_dir(), id).ok_or_else(|| ApiError::not_found("no such dataset"))?;
-    let size = std::fs::metadata(&path).map_err(ApiError::internal)?.len() as usize;
-    Ok((path, size))
+pub async fn file(app: &App, id: String) -> ApiResult<(PathBuf, usize)> {
+    let dir = app.open_dir();
+    let work = move || {
+        let path = dataset_path(&dir, &id)?;
+        let size = path.metadata().ok()?.len() as usize;
+        Some((path, size))
+    };
+    let found = tokio::task::spawn_blocking(work).await?;
+    found.ok_or_else(|| ApiError::not_found("no such dataset"))
 }

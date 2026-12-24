@@ -7,6 +7,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 /// When the system has no entropy source: nothing safe can run without it.
 pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut bytes = [0u8; N];
+    #[expect(clippy::expect_used, reason = "without it, no secret would be safe")]
     getrandom::fill(&mut bytes).expect("the system random source is unavailable");
     bytes
 }

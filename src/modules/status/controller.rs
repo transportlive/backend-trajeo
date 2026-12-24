@@ -6,8 +6,8 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use serde_json::Value;
 
+use super::response::{Readiness, ServerConfig};
 use super::{openapi, service};
 use crate::app::App;
 
@@ -20,11 +20,11 @@ pub fn probes() -> Router<Arc<App>> {
     Router::new().route("/healthz", get(async || "ok")).route("/readyz", get(readyz))
 }
 
-async fn config(State(app): State<Arc<App>>) -> Json<Value> {
+async fn config(State(app): State<Arc<App>>) -> Json<ServerConfig> {
     Json(service::config(&app))
 }
 
-async fn readyz(State(app): State<Arc<App>>) -> (StatusCode, Json<Value>) {
+async fn readyz(State(app): State<Arc<App>>) -> (StatusCode, Json<Readiness>) {
     let (is_ready, body) = service::readiness(&app);
     (if is_ready { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE }, Json(body))
 }

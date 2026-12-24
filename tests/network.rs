@@ -1,5 +1,7 @@
 //! Public endpoints, history, planner, socket and poller.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 mod common;
 
 use std::net::SocketAddr;
@@ -44,7 +46,7 @@ async fn vehicles_and_their_next_stops() {
     let stops = detail["nextStops"].as_array().unwrap();
     assert_eq!(stops[0]["stopId"], "tec:C");
     assert!(stops[0]["expected"].as_i64().unwrap() >= now());
-    assert_eq!(stops.last().unwrap()["name"], "NAMUR Parc");
+    assert_eq!(stops.last().unwrap()["name"], "Namur Parc");
     assert_eq!(bench.get("/v1/vehicles/12").await.code(), "not_found");
     assert_eq!(bench.get("/v1/vehicles/abc").await.code(), "not_found");
 }

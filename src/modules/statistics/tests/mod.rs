@@ -1,19 +1,23 @@
 //! Every figure against a direct computation from the list of measures.
 
-use super::cell::DELAY_STEP;
-use super::commute::Commute;
-use super::day::Crowding;
-use super::report::{Answer, Question, RouteDelay, answer, published, zone_report};
-use super::*;
+use crate::modules::statistics::cell::DELAY_STEP;
+use crate::modules::statistics::commute::Commute;
+use crate::modules::statistics::model::Crowding;
+use crate::modules::statistics::model::{Answer, RouteDelay};
+use crate::modules::statistics::report::{Question, answer, published, zone_report};
+use crate::modules::statistics::*;
+
+mod damage;
 use std::fs;
 
-use super::day::{BLOCK_SECONDS, Measure, Quarter};
-use super::service::{HOURLY, MONTHLY};
-use crate::core::time::{format_day, local_day, months_before, parse_iso_date};
+use crate::core::time::{Day, format_day, local_day, months_before, parse_iso_date};
 use crate::core::time::{iso_weekday, local_hour, local_time_on, service_origin};
-use crate::modules::history::block::STEP_SECONDS;
-use crate::modules::history::zones::{Passage, Passages};
-use crate::modules::open_data::is_on_time;
+use crate::modules::history::model::STEP_SECONDS;
+use crate::modules::history::model::{Passage, Passages};
+use crate::modules::statistics::day::BLOCK_SECONDS;
+use crate::modules::statistics::model::is_on_time;
+use crate::modules::statistics::model::{Measure, Quarter};
+use crate::modules::statistics::service::{HOURLY, MONTHLY};
 use crate::testing::{DAY, line_timetable};
 
 struct Random(u64);

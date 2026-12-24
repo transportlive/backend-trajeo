@@ -5,26 +5,25 @@ use crate::app::App;
 use crate::core::clock::real_now;
 use crate::core::database::StoreError;
 use crate::core::http::{ApiError, ApiResult};
-use crate::modules::photos::images::hide_areas;
 use crate::modules::photos::model::{Photo, PhotoFilter, PhotoStatus, QueuedNotice};
-use crate::modules::photos::service::{delete_files, read_file};
+use crate::modules::photos::service::{delete_files, hide, read_file};
 
 pub async fn photos(app: &App, (offset, limit): (u32, u32)) -> ApiResult<Vec<Photo>> {
     let photos = app.store(move |s| {
         let filter = PhotoFilter { status: Some(PhotoStatus::Pending), ..Default::default() };
-        s.photos(&filter, offset, limit)
+        s.photos(&filter, offset, limit.into())
     });
     Ok(photos.await?)
 }
 
-pub async fn image(app: &App, id: String, size: u32) -> ApiResult<Vec<u8>> {
+pub async fn image(app: &App, id: String, file: &str) -> ApiResult<Vec<u8>> {
     let photo = app.store(move |s| s.photo(&id)).await?;
     let photo = photo.ok_or_else(|| ApiError::not_found("no such image"))?;
-    read_file(app, &photo.id, size).await
+    read_file(app, &photo.id, file).await
 }
 
 fn already_decided() -> ApiError {
-    ApiError::quota("already decided")
+    ApiError::conflict("conflict", "already decided")
 }
 
 pub async fn decide_photo(
@@ -42,9 +41,7 @@ pub async fn decide_photo(
     }
     if status == PhotoStatus::Approved && !body.blur.is_empty() {
         // Hidden before the status changes: the clear image is never public.
-        let (dir, file_id, areas) = (app.photo_dir(), photo.id.clone(), body.blur);
-        let hidden = app.image_slots.run(move || hide_areas(&dir, &file_id, &areas)).await?;
-        hidden.map_err(ApiError::internal)?;
+        hide(app, photo.id.clone(), body.blur).await?;
     }
     let (decided, exists) = app
         .store(move |s| {

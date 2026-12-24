@@ -3,8 +3,7 @@
 use bytes::Bytes;
 use serde::Deserialize;
 
-use super::images::SIZES;
-use crate::core::http::extract::parse_cursor;
+use crate::core::http::extract::page_bounds;
 use crate::core::http::{ApiError, ApiResult};
 
 #[derive(Deserialize)]
@@ -18,25 +17,8 @@ pub struct ListFilter {
 
 impl ListFilter {
     pub fn page(&self) -> ApiResult<(u32, u32)> {
-        bounds(self.cursor.as_deref(), self.limit)
+        page_bounds(self.cursor.as_deref(), self.limit)
     }
-}
-
-#[derive(Deserialize)]
-pub struct Page {
-    cursor: Option<String>,
-    limit: Option<u32>,
-}
-
-impl Page {
-    pub fn check(&self) -> ApiResult<(u32, u32)> {
-        bounds(self.cursor.as_deref(), self.limit)
-    }
-}
-
-/// Offset and limit.
-fn bounds(cursor: Option<&str>, limit: Option<u32>) -> ApiResult<(u32, u32)> {
-    Ok((parse_cursor(cursor)?, limit.unwrap_or(30).clamp(1, 100)))
 }
 
 /// Fields of the upload form.
@@ -71,12 +53,6 @@ fn clean_model(text: &str) -> ApiResult<Option<String>> {
         (false, true) => Ok(Some(model.to_owned())),
         _ => Err(ApiError::bad_request("vehicleModel has unexpected characters")),
     }
-}
-
-/// `1280.webp` or `320.webp`.
-pub fn parse_size(file: &str) -> ApiResult<u32> {
-    let size = file.strip_suffix(".webp").and_then(|s| s.parse().ok());
-    size.filter(|s| SIZES.contains(s)).ok_or_else(|| ApiError::not_found("no such image"))
 }
 
 #[derive(Deserialize)]

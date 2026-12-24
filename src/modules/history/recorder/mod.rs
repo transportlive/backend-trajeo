@@ -10,19 +10,14 @@ use anyhow::{Context, Result};
 use bytes::{BufMut, Bytes, BytesMut};
 use tracing::{info, warn};
 
-pub use super::block::STEP_SECONDS;
 use super::block::*;
-use super::circle::Circle;
+use super::model::{BLOCK_SECONDS, RangeQuery, STEP_SECONDS};
 use super::zones::ZoneIndex;
-use crate::core::geo::BBox;
-use crate::modules::network::model::Selection;
+use crate::core::files::{remove, write_atomic};
 use crate::modules::vehicles::frame::*;
 use crate::modules::vehicles::model::LiveState;
 use crate::timetable::Timetable;
 use crate::timetable::model::NONE;
-
-pub const BLOCK_SECONDS: i64 = 900;
-pub const MAX_RANGE: i64 = 1_800;
 
 #[derive(Default)]
 struct Current {
@@ -100,9 +95,7 @@ impl History {
             // Cut off a torn last entry: what follows it would be unreadable.
             let entries: Vec<u8> = frames.iter().flat_map(|f| journal_entry(f, &routes)).collect();
             if exact {
-                let temporary = self.journal_path().with_extension("tmp");
-                fs::write(&temporary, &entries)?;
-                fs::rename(temporary, self.journal_path())?;
+                write_atomic(&self.journal_path(), &entries)?;
             }
             let journal = OpenOptions::new().append(true).open(self.journal_path())?;
             journal.set_len(entries.len() as u64)?;
@@ -198,11 +191,7 @@ impl History {
         let (bytes, positions) = encode(&current.frames, &current.routes, links)?;
         let path = self.block_path(start);
         fs::create_dir_all(path.parent().context("no parent")?)?;
-        let temporary = path.with_extension("tmp");
-        let mut file = File::create(&temporary)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        fs::rename(&temporary, &path)?;
+        write_atomic(&path, &bytes)?;
         let times = |f: Option<&Frame>| f.map_or(start, |f| i64::from(f.time));
         let (first, last) = (times(current.frames.first()), times(current.frames.last()));
         let stored = inner.stored.unwrap_or((first, last));
@@ -272,9 +261,7 @@ impl History {
                 links.extend(link.and_then(|p| before.1.get(&p)).map(|p| (index, *p)));
             }
             let (bytes, positions) = encode(&block.frames, &routes, &links)?;
-            let temporary = path.with_extension("tmp");
-            fs::write(&temporary, bytes)?;
-            fs::rename(temporary, &path)?;
+            write_atomic(&path, &bytes)?;
             before = (start, positions);
             count += 1;
         }
@@ -292,10 +279,7 @@ impl History {
             inner.blocks.iter().copied().take_while(|s| s + BLOCK_SECONDS <= before).collect();
         for start in &old {
             let path = self.block_path(*start);
-            match fs::remove_file(&path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                _ => {}
-            }
+            remove(&path)?;
             // Only succeeds when the day directory is empty.
             let _ = path.parent().map(fs::remove_dir);
             inner.blocks.remove(start);
@@ -441,17 +425,6 @@ impl History {
         }
         Ok(out.freeze())
     }
-}
-
-pub struct RangeQuery {
-    pub from: i64,
-    pub to: i64,
-    /// Minimum seconds between two frames.
-    pub step: i64,
-    pub bbox: Option<BBox>,
-    pub circle: Option<Circle>,
-    pub routes: Vec<String>,
-    pub selection: Selection,
 }
 
 impl RangeQuery {

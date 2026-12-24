@@ -11,10 +11,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
-
-use super::report::ZoneReport;
-use crate::modules::history::circle::{Circle, MAX_RADIUS};
+use super::model::ZoneReport;
+use super::response::{AreaView, Center};
+use crate::core::circle::{Circle, MAX_RADIUS};
 
 pub const HOUR: i64 = 3_600;
 /// About 250 m at the latitude of Wallonia, in degrees x 1e5.
@@ -75,22 +74,6 @@ impl Area {
             to: self.to,
         }
     }
-}
-
-#[derive(Debug, Serialize)]
-struct Center {
-    lat: f64,
-    lon: f64,
-}
-
-/// What was really counted, for the map.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AreaView {
-    center: Center,
-    radius_meters: u32,
-    from: i64,
-    to: i64,
 }
 
 type Key = (Area, Vec<String>);

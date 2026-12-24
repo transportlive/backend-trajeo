@@ -1,12 +1,14 @@
 //! Version 1.1: addresses, bodies, zones, commutes and dashboards.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 mod common;
 
 use axum::http::Method;
 use bus_backend::core::time::{format_day, local_time_on, service_origin};
 use bus_backend::modules::addresses::build::from_csv;
 use bus_backend::modules::history::block::{Frame, Point};
-use bus_backend::modules::statistics::day::{Measure, Quarter};
+use bus_backend::modules::statistics::model::{Measure, Quarter};
 use bus_backend::modules::vehicles::frame::UNKNOWN_BYTE;
 use bus_backend::testing::DAY;
 use common::*;

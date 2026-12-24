@@ -16,25 +16,30 @@ Decided on 2026-12-24, when Navibee grew from one carrier (TEC) to four (TEC, ST
 
    A module that stores data adds `repository.rs` (SQL, and only there). A larger module adds files with a precise name (`raptor.rs`, `segment.rs`), or a subfolder. A file with nothing to say yet states in one line why (for example `dto.rs` of a module without input).
 2. **No file over 500 lines**, tests included. A test of the repository checks it.
-3. A module uses another one through its `service` and `model`, never through its `controller`, `dto` or `repository`.
-4. `core/` knows no module. A carrier module knows no other carrier module. Nothing outside `carriers/<id>/` may test for a carrier by name: it asks for a *capability*.
+3. A module uses another one through its `service` and `model`. The few other files that are meant for the others are listed, one by one, in `tests/structure.rs` (`accounts::extract`, the frames of `vehicles`, the readers of `statistics`...). No `controller`, `dto` or `repository` is among them.
+   - Modules do not depend on each other in a circle. One exception: `vehicles` shows what riders say (`reports::crowding`, `reports::bodies`), and a report is about a live vehicle.
+   - What several modules need goes down: to `timetable/` (platforms of a stop), `carriers/selection.rs` (carriers and kinds chosen by a request) or `core/`.
+   - `personal_data` is above all the others: the copy and the deletion of what they hold about a user.
+   - A service returns typed values, never JSON. It may use `ApiError` and the small types of `core/http/extract.rs` (`Client`, `DeviceId`, `Position`), which are the common language of the modules and not HTTP messages.
+4. `core/` knows no module. The part shared by the carriers knows the live state (`vehicles::engine`) and no other module. A carrier module knows no other carrier module. Nothing outside `carriers/<id>/` may test for a carrier by name: it asks for a *capability*.
 5. Code, names and comments in English.
+6. No `unwrap` or `expect` outside the tests, and no `unsafe`: `Cargo.toml` refuses them, and each exception gives its reason.
 
 ## 2. Layout
 
 ```
 src/
   main.rs  lib.rs  app.rs
-  core/       config, clock, context, time, geo, http (errors, extractors, guard, large answers),
+  core/       config, clock, context, time, geo, files, names, text, http (errors, extractors, guard, large answers),
               server, database (connection, migrations), limits (rate, slots, transfers, pace, pressure)
   timetable/  the compact timetable: build from an archive, file, service days
   carriers/   one module per operator, see 3
   modules/    vehicles, network (routes, stops, search), carriers, departures, alerts, planner,
               addresses, history, zones, statistics, dashboard, accounts, favorites, commutes,
-              notifications, reports, photos, moderation, tickets, open_data, status
+              personal_data, notifications, reports, photos, moderation, tickets, open_data, status
 ```
 
-The list of modules may change where the code shows a better cut; the five rules may not. `tests/structure.rs` checks the size of the files, the five files of each module, where SQL and `axum` may appear, and who may use whom.
+The list of modules may change where the code shows a better cut; the six rules may not. `tests/structure.rs` checks the size of the files, the five files of each module, where SQL, JSON and `axum` may appear, who may use whom, and that there is no circle.
 
 ## 3. Carriers
 
@@ -43,6 +48,7 @@ carriers/
   mod.rs        trait Carrier, registry (the only list of carriers)
   model.rs      Profile, Capabilities, FeedSpec, Realtime (the common form)
   polling/      one scheduler for all, shared request budget, ETag, back-off, library of timetables
+  selection.rs  the carriers and kinds that a request asks for
   replay.rs     plays the recordings of all the carriers together
   merge/        joins the timetables, finds the walks between networks
   estimate/     position of a trip from its timetable and last known delay
@@ -72,7 +78,8 @@ The feed gives neither vehicle nor trip. The module places each vehicle on the s
 Each carrier has its own compact timetable, rebuilt when its archive changes. They are then **merged into one**, with ids prefixed by the carrier, so that search, departures and RAPTOR work on a single index space. A carrier whose archive is missing or refused keeps its last good timetable, and the others go on.
 
 - Walks between stops are computed by distance over the merged stops, all carriers together.
-- Changing takes 60 s, or 240 s when a train is involved, plus the walk. Within one station, the minimum time of `transfers.txt` replaces this margin. The times that the SNCB gives between two different stations are not used, nor is type 5 (staying in the train).
+- The platforms of one place get one station when the timetable of a carrier is built (`timetable/build/places.rs`); each carrier says how its names hold a platform.
+- Changing takes 60 s, or 240 s when a train is involved, plus the walk. Within one station, the minimum time of `transfers.txt` replaces this margin. The times that the SNCB gives between two different stations are not used (almost all are 240 s, the margin that a train has anyway, to which the walk is added), nor is type 5 (staying in the train).
 - The search (RAPTOR, `planner/raptor.rs`) allows five rides. It leaves aside the stops that are too far from the destination to improve the best arrival, assuming nothing goes faster than 70 m/s in a straight line.
 - Builds run one at a time, in a child process, so memory peaks do not add up.
 

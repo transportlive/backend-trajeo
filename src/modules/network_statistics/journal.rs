@@ -11,10 +11,9 @@ use std::path::Path;
 
 use tracing::warn;
 
-use super::container::{
-    ReadError, ReadResult, compress, decompress, read_size, read_text, write_text,
-};
+use super::container::{decompress, read_size, read_text, write_text};
 use super::day::{QUARTER, Quarter};
+use crate::core::files::{ReadError, ReadResult, compress};
 use crate::core::geo::{read_varint, write_varint};
 
 const MAGIC: &[u8; 4] = b"NSJ1";
