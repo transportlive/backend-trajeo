@@ -143,7 +143,7 @@ pub(super) fn read_trips(
             route,
             service,
             shape: known.shapes.get(row.bytes(3)).copied().unwrap_or(NONE),
-            headsign: interner.add(&(import.clean_name)(row.text(4)?)),
+            headsign: interner.add(&import.name(row.text(4)?)),
             direction: row.number(5).unwrap_or(0),
         });
         Ok(())

@@ -1,4 +1,40 @@
-//! Names as people type them: without accents, and with mistakes.
+//! Names as people type them: without accents, and with mistakes. Texts of others
+//! as they may be shown.
+
+use std::borrow::Cow;
+
+/// Characters that show nothing, or show the others in another order: a text must
+/// be what its reader sees.
+pub fn is_deceptive(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{feff}')
+        || ('\u{2028}'..='\u{202e}').contains(&c)
+        || ('\u{2060}'..='\u{206f}').contains(&c)
+        || ('\u{e0000}'..='\u{e007f}').contains(&c)
+}
+
+/// A name or a text of an operator, without these characters. Line breaks stay
+/// line breaks, and other blanks are spaces: no two words are joined.
+pub fn shown(text: &str) -> Cow<'_, str> {
+    if !text.contains(is_deceptive) {
+        return Cow::Borrowed(text);
+    }
+    let kept = text.replace("\r\n", "\n");
+    let kept = kept.chars().filter_map(|c| match c {
+        '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => Some('\n'),
+        c if c.is_whitespace() => Some(' '),
+        c => (!is_deceptive(c)).then_some(c),
+    });
+    Cow::Owned(kept.collect())
+}
+
+/// The same on a single line.
+pub fn shown_line(text: &str) -> Cow<'_, str> {
+    match shown(text) {
+        Cow::Owned(text) => Cow::Owned(text.replace('\n', " ").trim().to_owned()),
+        text => text,
+    }
+}
 
 /// Lower case, no accents, single spaces instead of punctuation.
 pub fn normalize(text: &str) -> String {
@@ -78,6 +114,13 @@ fn closest_start(a: &[u8], b: &[u8]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texts_show_what_they_hold() {
+        assert!(matches!(shown("Li\u{e8}ge, l\u{2019}Op\u{e9}ra"), Cow::Borrowed(_)));
+        assert_eq!(shown("a\r\nb\u{202e}c\u{1b}[31m\0\td\u{2028}e"), "a\nbc[31m d\ne");
+        assert_eq!(shown_line("Gare\ndu \u{2066}Midi\u{200b}\n"), "Gare du Midi");
+    }
 
     #[test]
     fn mistakes() {

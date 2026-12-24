@@ -151,6 +151,12 @@ fn damaged(what: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, what)
 }
 
+/// Degrees x 1e5: distances are then computed without overflow.
+fn on_earth(lat: i32, lon: i32) -> io::Result<()> {
+    let is_there = lat.unsigned_abs() <= 9_000_000 && lon.unsigned_abs() <= 18_000_000;
+    is_there.then_some(()).ok_or_else(|| damaged("address index has an impossible position"))
+}
+
 pub struct AddressIndex {
     file: File,
     memory: Vec<u8>,
@@ -187,7 +193,8 @@ impl AddressIndex {
         Ok(Self { file, memory, starts })
     }
 
-    /// Reads everything once. Fails, or panics, when something points nowhere.
+    /// Reads everything once, and fails when something points nowhere. The readers
+    /// below then find all they look for; on another file they would give nothing.
     pub(super) fn check(&self) -> io::Result<()> {
         let within = |index: usize, count: usize| {
             if index < count { Ok(()) } else { Err(damaged("address index points nowhere")) }
@@ -195,24 +202,36 @@ impl AddressIndex {
         let (localities, streets) = (self.locality_count(), self.street_count());
         within(0, localities.min(streets))?;
         for l in (0..localities).map(|i| self.locality(i)) {
-            l.names.iter().for_each(|n| _ = self.string(*n));
+            l.names.iter().try_for_each(|n| self.held(*n))?;
             within(l.first_street as usize, l.end_street as usize)?;
             within(l.end_street as usize, streets + 1)?;
         }
         for s in (0..streets).map(|i| self.street(i)) {
-            s.names.iter().for_each(|n| _ = self.string(*n));
+            s.names.iter().try_for_each(|n| self.held(*n))?;
             within(s.locality.into(), localities)?;
-            self.houses(&s)?.iter().for_each(|h| _ = self.suffix(h.suffix));
+            on_earth(s.lat, s.lon)?;
+            for house in self.houses(&s)? {
+                on_earth(house.lat, house.lon)?;
+                self.held(self.suffix_name(house.suffix)?)?;
+            }
         }
         for p in (0..self.place_count()).map(|i| self.place(i)) {
-            p.names.iter().chain(&p.municipality).for_each(|n| _ = self.string(*n));
+            on_earth(p.lat, p.lon)?;
+            p.names.iter().chain(&p.municipality).try_for_each(|n| self.held(*n))?;
         }
-        for w in (0..self.word_count()).map(|i| self.word(i)) {
+        for at in 0..self.word_count() {
+            self.held(u32_at(self.record::<WORD_LEN>(Section::Words, at), 0))?;
+            let w = self.word(at);
+            for (start, end) in [w.streets, w.localities] {
+                self.section(Section::Postings)
+                    .get(start as usize..end as usize)
+                    .ok_or_else(|| damaged("address index points nowhere"))?;
+            }
             self.postings(w.streets).try_for_each(|s| within(s, streets))?;
             self.postings(w.localities).try_for_each(|l| within(l, localities))?;
         }
         let cells = self.section(Section::Cells).as_chunks::<CELL_LEN>().0;
-        for cell in &cells[..cells.len() - 1] {
+        for cell in cells.split_last().map_or(&[][..], |(_, cells)| cells) {
             self.cell_streets(u32_at(cell, 0))?.iter().try_for_each(|s| within(*s, streets))?;
         }
         Ok(())
@@ -232,9 +251,20 @@ impl AddressIndex {
         &self.section(section)[index * N..][..N]
     }
 
+    fn string_bytes(&self, offset: u32) -> Option<&[u8]> {
+        let (length, rest) =
+            self.section(Section::Strings).get(offset as usize..)?.split_first()?;
+        rest.get(..usize::from(*length))
+    }
+
+    fn held(&self, offset: u32) -> io::Result<()> {
+        let found = self.string_bytes(offset).is_some();
+        found.then_some(()).ok_or_else(|| damaged("address index names nothing"))
+    }
+
     pub(super) fn string(&self, offset: u32) -> &str {
-        let strings = &self.section(Section::Strings)[offset as usize..];
-        let text = std::str::from_utf8(&strings[1..=usize::from(strings[0])]).unwrap_or("");
+        let bytes = self.string_bytes(offset).unwrap_or_default();
+        let text = std::str::from_utf8(bytes).unwrap_or("");
         // The register ends the name of a few towns this way ("Liège_"). An index
         // made before the builder cleaned them is still good.
         text.trim_end_matches('_')
@@ -307,17 +337,22 @@ impl AddressIndex {
 
     /// Ascending numbers, stored as differences.
     pub(super) fn postings(&self, (start, end): (u32, u32)) -> impl Iterator<Item = usize> {
-        Varints(&self.section(Section::Postings)[start as usize..end as usize]).scan(
-            0,
-            |at, step| {
-                *at += step as usize;
-                Some(*at)
-            },
-        )
+        let range = self.section(Section::Postings).get(start as usize..end as usize);
+        Varints(range.unwrap_or_default()).scan(0, |at, step| {
+            // At most 32 bits each: no sum of a file wraps.
+            *at += step as usize;
+            Some(*at)
+        })
+    }
+
+    fn suffix_name(&self, index: u32) -> io::Result<u32> {
+        let names = self.section(Section::Suffixes).as_chunks::<4>().0;
+        let name = names.get(index as usize).map(|bytes| u32::from_le_bytes(*bytes));
+        name.ok_or_else(|| damaged("address index names nothing"))
     }
 
     pub(super) fn suffix(&self, index: u32) -> &str {
-        self.string(u32_at(self.section(Section::Suffixes), 4 * index as usize))
+        self.suffix_name(index).map_or("", |name| self.string(name))
     }
 
     fn read_disk(&self, section: Section, offset: u32, len: usize) -> io::Result<Vec<u8>> {
@@ -354,7 +389,8 @@ impl AddressIndex {
     pub(super) fn cell_streets(&self, key: u32) -> io::Result<Vec<usize>> {
         let cells = self.section(Section::Cells).as_chunks::<CELL_LEN>().0;
         // The last record only closes the last range.
-        let Ok(at) = cells[..cells.len() - 1].binary_search_by_key(&key, |c| u32_at(c, 0)) else {
+        let known = cells.split_last().map_or(&[][..], |(_, cells)| cells);
+        let Ok(at) = known.binary_search_by_key(&key, |c| u32_at(c, 0)) else {
             return Ok(Vec::new());
         };
         let (start, end) = (u32_at(&cells[at], 4), u32_at(&cells[at + 1], 4));

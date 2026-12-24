@@ -30,8 +30,20 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
-    mem_limit: 256m
-    memswap_limit: 256m
+    # What a connection keeps in the kernel is memory of this container too, and a
+    # client that reads nothing fills it. Smaller than usual: 64 KB on their way to
+    # a client are 8 Mbit/s at 40 ms.
+    sysctls:
+      net.ipv4.tcp_wmem: 4096 16384 65536
+      net.ipv4.tcp_rmem: 4096 8192 16384
+      net.ipv4.tcp_notsent_lowat: 4096
+    # 62 KB for each live connection, 38 KB for one that asks nothing. These limits
+    # and `worker_connections` and `live` in nginx.conf hold together: 2,500 live
+    # connections take 47 % of the memory, the worst attack tried 86 %. To let more
+    # riders in, raise the three as docs/performance.md says, section 9.
+    mem_limit: 384m
+    memswap_limit: 384m
+    cpus: 2
     pids_limit: 64
     ulimits:
       nofile: 65536

@@ -8,6 +8,7 @@ use serde::Deserialize;
 use super::model::{Change, Draft, Kind, Language, Request, Sector, Sender, Spoken, State, Wish};
 use crate::core::http::extract::page_bounds;
 use crate::core::http::{ApiError, ApiResult};
+use crate::core::text::is_deceptive;
 
 const NAME: usize = 80;
 const ORGANISATION: usize = 120;
@@ -120,16 +121,6 @@ fn choices<T: Copy + PartialEq>(
     }
     let chosen: Vec<T> = words.iter().map(|word| parse(word)).collect::<Option<_>>()?;
     Some(all.iter().copied().filter(|known| chosen.contains(known)).collect())
-}
-
-/// Characters that show nothing, or show the others in another order: a text must
-/// be what its reader sees, on a screen as in a terminal.
-fn is_deceptive(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{feff}' | '\u{61c}')
-        || ('\u{2028}'..='\u{202e}').contains(&c)
-        || ('\u{2060}'..='\u{206f}').contains(&c)
-        || ('\u{e0000}'..='\u{e007f}').contains(&c)
 }
 
 /// One line, with single spaces.

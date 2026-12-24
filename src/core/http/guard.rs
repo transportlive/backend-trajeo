@@ -65,9 +65,10 @@ fn warn_about_proxy(problem: &'static str) {
     }
 }
 
-fn check_limits(core: &Core, client: &Client) -> Result<(), ApiError> {
+fn check_limits(core: &Core, client: &Client, route: &str) -> Result<(), ApiError> {
+    let rule = if route.starts_with("/pages/") { Rule::Pages } else { Rule::General };
     // The site has a rule of its own here, much wider.
-    core.limiter.check(Rule::General, &client.network).map_err(ApiError::rate_limited)?;
+    core.limiter.check(rule, &client.network).map_err(ApiError::rate_limited)?;
     if client.site == client.network {
         return Ok(());
     }
@@ -93,7 +94,7 @@ pub async fn guard(State(core): State<Arc<Core>>, mut request: Request, next: Ne
         || route.starts_with("/v1/auth")
         || route.starts_with("/v1/moderation");
 
-    let mut response = match check_limits(&core, &client) {
+    let mut response = match check_limits(&core, &client, &route) {
         Ok(()) => {
             request.extensions_mut().insert(client);
             next.run(request).await

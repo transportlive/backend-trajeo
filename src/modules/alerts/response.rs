@@ -35,9 +35,18 @@ pub struct AlertList {
     pub next_cursor: Option<String>,
 }
 
+/// The app opens this link: nothing but https goes through, and no name before
+/// the address, which would pass for it.
+fn is_plain_link(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let address = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // Programs disagree on what a backslash is.
+    let is_odd = url.contains(|c: char| c == '\\' || c.is_whitespace());
+    !address.is_empty() && !address.contains('@') && !is_odd
+}
+
 pub fn alert_view(alert: &Alert, language: &str, now: i64) -> AlertView {
-    // The app opens this link: nothing but https goes through.
-    let url = Some(alert.url.get(language)).filter(|u| u.starts_with("https://"));
+    let url = Some(alert.url.get(language)).filter(|u| is_plain_link(u));
     AlertView {
         id: alert.id.clone(),
         carrier_id: alert.carrier,
@@ -51,5 +60,28 @@ pub fn alert_view(alert: &Alert, language: &str, now: i64) -> AlertView {
         route_ids: alert.routes.clone(),
         stop_ids: alert.stops.clone(),
         trip_ids: alert.trips.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_shows_where_it_leads() {
+        for good in ["https://www.letec.be/a?b=c@d", "https://stib.be"] {
+            assert!(is_plain_link(good), "{good}");
+        }
+        for bad in [
+            "http://letec.be",
+            "https://",
+            "https:///x",
+            "https://letec.be:x@evil.example/",
+            "https://letec.be\\@evil.example",
+            "https://a b",
+            "javascript:x",
+        ] {
+            assert!(!is_plain_link(bad), "{bad}");
+        }
     }
 }

@@ -9,6 +9,7 @@ use super::model::NAMING;
 use super::placing::{Index, Place, on_map};
 use super::tracking::{Tracked, Tracker};
 use crate::carriers::model::*;
+use crate::core::text::shown;
 use crate::core::time::{Day, local_day, service_origin};
 use crate::timetable::Timetable;
 use crate::timetable::days::DayCache;
@@ -143,7 +144,7 @@ impl StibFeeds {
             let description: Vec<(String, String)> = texts
                 .into_iter()
                 .filter_map(|(language, text)| {
-                    let text: String = text?.trim().chars().take(MAX_TEXT).collect();
+                    let text: String = shown(&text?).trim().chars().take(MAX_TEXT).collect();
                     (!text.is_empty()).then(|| (language.to_owned(), text))
                 })
                 .collect();

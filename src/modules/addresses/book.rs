@@ -4,7 +4,6 @@
 use std::fs::Metadata;
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -20,11 +19,9 @@ fn identity(m: &Metadata) -> Identity {
 }
 
 /// Follows every reference before an index is adopted: its checksum says that
-/// the copy is complete, not that it was well made. The readers of the index
-/// panic on what points outside of it.
+/// the copy is complete, not that it was well made.
 fn tried(index: AddressIndex) -> std::io::Result<AddressIndex> {
-    let damaged = || std::io::Error::new(ErrorKind::InvalidData, "address index does not hold");
-    catch_unwind(AssertUnwindSafe(|| index.check())).map_err(|_| damaged())??;
+    index.check()?;
     Ok(index)
 }
 

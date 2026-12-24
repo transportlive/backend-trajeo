@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 
 use super::model::*;
 use super::naming::Naming;
+use crate::core::text::shown_line;
 use crate::core::time::{Day, parse_gtfs_date, parse_iso_date};
 use services::read_services;
 use source::read_table;
@@ -44,6 +45,14 @@ pub fn whole(name: &str) -> (&str, Option<&str>) {
 struct Interner {
     strings: Strings,
     index: HashMap<String, u32>,
+}
+
+impl Import {
+    /// A name as it may be shown: the first and only place where the names of an
+    /// archive enter.
+    fn name(&self, text: &str) -> String {
+        (self.clean_name)(&shown_line(text))
+    }
 }
 
 impl Interner {

@@ -23,6 +23,7 @@ A request over a limit gets 429 `rate_limited` with `Retry-After`. "30, then 40 
 | What | Per address (IPv4, or IPv6 /64) | Per account or device |
 |---|---|---|
 | All requests | 120, then 300 per minute | |
+| Pages of the site (`/fr/…`, `/sitemaps/…`), by the front proxy | 60, then 120 per minute | |
 | `search`, `geocode` | 30, then 120 per minute each | |
 | `stops/{id}/departures` | 60, then 150 per minute | |
 | `plan` | 10, then 30 per minute | |
@@ -111,7 +112,7 @@ Client to server, JSON text frames:
 
 `bbox` is west,south,east,north. `routes` is optional and narrows the result. A new `subscribe` replaces the previous one. The server answers with a snapshot, then one delta per upstream refresh. A message holds at most 128 vehicles: what does not fit follows at once in more deltas, so a large area is complete after some messages. When the operator's feed stops, deltas still come at most about 18 s apart, whatever the pace, with an unchanged feed time, so that buses turn stale and then disappear. Until a trip's scheduled start, its bus is shown with delay 0 unless it has really left.
 
-Limits per socket: 10 snapshots at once, then 2 per second. Faster subscriptions are not refused: only the last one is answered, as soon as possible. 60 messages of any kind (pings included) at once, then 10 per second; beyond that the socket is closed with code 1008. The snapshots sent to one address are also limited in volume, wide enough for many riders behind one mobile operator. A client that stops reading for 10 s is disconnected. At most 200 sockets per address (`MAX_SOCKETS_PER_IP`). The app must debounce map moves and wait a little before it reconnects.
+Limits per socket: 10 snapshots at once, then 2 per second. Faster subscriptions are not refused: only the last one is answered, as soon as possible. 60 messages of any kind (pings included) at once, then 10 per second; beyond that the socket is closed with code 1008. The snapshots sent to one address are also limited in volume, wide enough for many riders behind one mobile operator. A client that stops reading for 10 s is disconnected. At most 200 sockets per address (`MAX_SOCKETS_PER_IP`). When the server or its proxy has no room for one more, the request gets 503. The app must debounce map moves and wait a little before it reconnects.
 
 Server to client, binary frames, little endian:
 

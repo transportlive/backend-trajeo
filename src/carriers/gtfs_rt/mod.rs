@@ -14,6 +14,7 @@ use crate::carriers::model::{
 };
 use crate::core::geo::Point5;
 use crate::core::json::at_most;
+use crate::core::text::shown;
 use crate::core::time::parse_gtfs_date;
 use crate::timetable::naming::Naming;
 
@@ -389,7 +390,7 @@ struct Texts(HashSet<Localized>);
 
 impl Texts {
     fn shared(&mut self, text: TextJson) -> Localized {
-        let text = text.translation.into_iter().map(|t| (t.language, t.text));
+        let text = text.translation.into_iter().map(|t| (t.language, shown(&t.text).into_owned()));
         let text = Localized(text.collect());
         if let Some(known) = self.0.get(&text) {
             return known.clone();

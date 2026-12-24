@@ -180,7 +180,48 @@ these changes held 105 to 116 MB at rest, and 150 to 163 MB after some hours of 
 the timetable (61 MB), two buffers of the planner (17 MB each) never given back,
 half-empty pages of up to 49 arenas (about 42 MB), and the alerts (6 MB).
 
-## 9. Left undone
+## 9. The proxy
+
+nginx holds every connection of the site, and is killed as a whole when its memory
+runs out. Measured with the image and the configuration of `deploy/`, TLS 1.3 and
+the server on 2 processors; memory of the container, kernel included.
+
+| | Before | After |
+|---|---|---|
+| Workers | one for each processor of the computer (12 here) | 2 |
+| Memory without a connection | 92 MB | 11 MB |
+| One live connection | 73 KB | 62 KB |
+| One connection that asks nothing | not measured | 38 KB |
+| One live connection whose client reads nothing | not measured apart | 120 KB, for 10 s |
+| Limit of the memory | 256 MB | 384 MB |
+| Live connections let in | 12,000, killed at 6,000 | 2,500 |
+
+Three limits bound that memory and only hold together:
+
+- `limit_conn live` (2,500): the live connections. Beyond it, 503 with
+  `Retry-After`; those that are open stay.
+- `worker_connections` (3,000 for each of the 2 workers): everything, connections
+  that ask nothing included, which `limit_conn` does not see. A live connection
+  takes two. When few are left, nginx closes those that ask nothing.
+- `sysctls` in the compose file: what waits in the kernel for each connection.
+
+| A minute, on a container of 384 MB | Peak | Killed | Others |
+|---|---|---|---|
+| 2,500 live, then 2,500 more that try again without end | 179 MB | 0 | 275 requests of 275 answered, the 2,500 all alive |
+| 10 live, then 12,000 that ask nothing | 212 MB | 0 | 275 of 275 |
+| 100 live, then 2,400 that subscribe and never read | 292 MB | 0 | 276 of 276 |
+| 2,500 that subscribe and never read | 331 MB | 0 | not measured |
+
+To let more riders in, change the three together: `live` = (memory - 30 MB) / 140 KB
+and `worker_connections` = 1.2 times `live`. That gives 3,500 with 512 MB and 7,000
+with 1 GB, computed and not measured. The server behind takes 8,000 with 512 MB
+(`MAX_SOCKETS`), when each rider looks at another place; with 10,000 it cut some of
+them (`security/audit-3.md`, F3).
+
+An address may hold 200 live connections, in the proxy as in the server
+(`MAX_SOCKETS_PER_IP`), and 100 requests at once. An IPv6 customer counts as one /64.
+
+## 10. Left undone
 
 - Not measured: 24 hours with the real operators, a new timetable that arrives while
   the server runs, the HTTP attack of `architecture.md` since these changes.

@@ -17,6 +17,9 @@ pub enum Rule {
     General,
     /// Any request from one IPv6 site (/48), which holds 65 536 networks.
     Site,
+    /// Any request for a page of the site: the web server asks for all its visitors,
+    /// from one address. The proxy in front limits each of them.
+    Pages,
     Search,
     /// Next departures: a screen asks again for each of its stops.
     Departures,
@@ -67,6 +70,7 @@ impl Rule {
         match self {
             Self::General => (120.0, 300.0),
             Self::Site => (3_000.0, 9_000.0),
+            Self::Pages => (600.0, 1_800.0),
             Self::Search | Self::Geocode => (30.0, 120.0),
             Self::Departures => (60.0, 150.0),
             Self::Plan => (10.0, 30.0),
@@ -275,6 +279,7 @@ fn site_key(site: &str) -> String {
 const ALL: [Rule; RULES] = [
     Rule::General,
     Rule::Site,
+    Rule::Pages,
     Rule::Search,
     Rule::Departures,
     Rule::Geocode,

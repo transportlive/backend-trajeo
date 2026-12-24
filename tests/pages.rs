@@ -295,6 +295,27 @@ async fn robots_are_told_what_the_owner_chose() {
     assert_eq!(text(&api), "User-agent: *\nDisallow: /pages/\n");
 }
 
+/// The web server asks for all its visitors from one address: what they ask for,
+/// real or not, is counted apart and more widely than the requests of a client.
+#[tokio::test]
+async fn the_web_server_has_an_allowance_of_its_own() {
+    let bench = site();
+    let web = SocketAddr::from(([172, 30, 0, 4], 1));
+    let mut seen = Vec::new();
+    for number in 0..601 {
+        let path = format!("/pages/fr/nothing-{number}");
+        let request = Request::get(path).extension(ConnectInfo(web));
+        seen.push(bench.send(request.body(Body::empty()).unwrap()).await.status.as_u16());
+    }
+    assert!(seen[..600].iter().all(|status| *status == 404), "{seen:?}");
+    let config = Request::get("/v1/config").extension(ConnectInfo(web));
+    let config = bench.send(config.body(Body::empty()).unwrap()).await;
+    assert_eq!(config.status.as_u16(), 200, "the other allowance is whole");
+    let missing = read(&bench, "/pages/fr/nothing").await;
+    let kept = missing.headers[header::CACHE_CONTROL].to_str().unwrap();
+    assert_eq!(kept, "public, max-age=600");
+}
+
 #[tokio::test]
 async fn pages_are_safe_to_keep_and_run_nothing() {
     let bench = site();

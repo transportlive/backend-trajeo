@@ -60,6 +60,15 @@ fn alert_periods_and_languages() {
     assert_eq!((alert.header.get("nl"), alert.header.get("de")), ("Omleiding", "Déviation"));
 }
 
+/// Nothing that hides or turns the words around goes further than this.
+#[test]
+fn alerts_show_what_they_hold() {
+    let json = r#"{"header":{"timestamp":1},"entity":[{"id":"a","alert":{"headerText":{"translation":[
+      {"language":"fr","text":"\u202eTravaux\u0000 rue\u2066 Haute\nd\u00e8s\u001b lundi"}]}}}]}"#;
+    let parsed = alerts(json.as_bytes(), &IMPORT.naming).unwrap();
+    assert_eq!(parsed.items[0].header.get("fr"), "Travaux rue Haute\nd\u{e8}s lundi");
+}
+
 /// The entities are read one by one, whatever comes before or after them.
 #[test]
 fn a_feed_is_read_in_any_order_and_never_in_part() {

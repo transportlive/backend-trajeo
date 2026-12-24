@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 
 use super::source::{Limits, Row, Source, read_table, required};
 use super::{Import, Interner, places};
-use crate::core::text::normalize;
+use crate::core::text::{normalize, shown_line};
 use crate::timetable::model::{NONE, Route, Stop, Timetable};
 
 fn hex_color(row: &Row, column: usize, default: u32) -> u32 {
@@ -37,8 +37,8 @@ pub(super) fn read_routes(
         index.insert(row.text(0)?.to_owned(), t.routes.len() as u32);
         t.routes.push(Route {
             id: interner.add(&import.naming.id(row.text(0)?)),
-            short_name: interner.add(row.text(1)?),
-            long_name: interner.add(&(import.clean_name)(row.text(2)?)),
+            short_name: interner.add(&shown_line(row.text(1)?)),
+            long_name: interner.add(&import.name(row.text(2)?)),
             color: hex_color(&row, 3, 0xFF_FF_FF),
             text_color: hex_color(&row, 4, 0),
             kind: row.number(5).unwrap_or(3),
@@ -107,9 +107,10 @@ pub(super) fn read_stops(
         }
         index.insert(row.bytes(0).to_vec(), t.stops.len() as u32);
         parents.push(row.bytes(5).to_vec());
-        let full_name = (import.clean_name)(row.text(1)?);
+        let full_name = import.name(row.text(1)?);
         let (name, code) = (import.platform)(&full_name);
-        let code = Some(row.text(7)?).filter(|c| !c.is_empty()).or(code).unwrap_or_default();
+        let code_of = Some(shown_line(row.text(7)?)).filter(|c| !c.is_empty());
+        let code = code_of.as_deref().or(code).unwrap_or_default();
         // One line for each different name.
         let mut names = vec![normalize(name)];
         for list in [translations.by_id.get(row.bytes(0)), translations.by_name.get(row.bytes(1))] {

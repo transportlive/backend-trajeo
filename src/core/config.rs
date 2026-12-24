@@ -297,7 +297,7 @@ impl Config {
                 .iter()
                 .map(|n| n.parse().with_context(|| format!("TRUSTED_PROXY_NETWORKS: {n}")))
                 .collect::<Result<_>>()?,
-            max_sockets: parsed(get, "MAX_SOCKETS", 10_000)?,
+            max_sockets: parsed(get, "MAX_SOCKETS", 8_000)?,
             max_sockets_per_ip: parsed(get, "MAX_SOCKETS_PER_IP", 200)?,
             history_days: parsed(get, "HISTORY_DAYS", 30)?,
             history_delay_minutes: parsed(

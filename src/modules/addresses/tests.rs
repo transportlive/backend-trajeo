@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use super::format::{HEADER_LEN, MEMORY_SECTIONS, checksum};
 use super::text::{House, fold, parse_query, word_cost};
 use super::{AddressIndex, Kind, build};
 
@@ -288,6 +289,45 @@ fn a_damaged_file_is_refused() {
     bytes[200] ^= 1;
     std::fs::write(&other, &bytes).unwrap();
     assert!(AddressIndex::open(&other).is_err());
+}
+
+/// The checksum only says that the copy is complete: an index can be wrong and
+/// carry the right one. Such a file is an error, or is harmless; never a panic.
+#[test]
+fn a_wrong_index_with_a_right_checksum_never_panics() {
+    let f = fixture();
+    let good = std::fs::read(&f.path).unwrap();
+    let length = |i: usize| u64::from_le_bytes(good[16 + 8 * i..][..8].try_into().unwrap());
+    let memory: u64 = (0..MEMORY_SECTIONS).map(length).sum();
+    let memory = HEADER_LEN..HEADER_LEN + memory as usize;
+    let other = f.path.with_extension("wrong");
+    let (mut refused, mut used) = (0, 0);
+    // The numbers of the index and those of its disk part, one after the other.
+    for at in (HEADER_LEN..good.len() - 4).step_by(3) {
+        for wrong in [u32::MAX, i32::MAX as u32, 0, 70_000] {
+            let mut bytes = good.clone();
+            bytes[at..at + 4].copy_from_slice(&wrong.to_le_bytes());
+            let sum = checksum(&bytes[memory.clone()]);
+            bytes[8..16].copy_from_slice(&sum.to_le_bytes());
+            std::fs::write(&other, bytes).unwrap();
+            let index = AddressIndex::open(&other).unwrap();
+            if index.check().is_err() {
+                refused += 1;
+                continue;
+            }
+            used += 1;
+            let _ = index.search("rue de fer 12 namur", Some((50.46, 4.86)), 5);
+            let _ = index.reverse(50.464, 4.865, 250.0);
+        }
+    }
+    assert!(refused > 100 && used > 100, "{refused} refused, {used} used");
+    // An index without any cell, whose closing record is missing.
+    let mut bytes = good[..HEADER_LEN].to_vec();
+    bytes[16..].fill(0);
+    bytes[8..16].copy_from_slice(&checksum(&[]).to_le_bytes());
+    std::fs::write(&other, bytes).unwrap();
+    let empty = AddressIndex::open(&other).unwrap();
+    assert!(empty.check().is_err());
 }
 
 #[test]

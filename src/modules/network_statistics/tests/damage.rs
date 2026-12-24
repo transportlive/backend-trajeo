@@ -2,13 +2,14 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use super::super::container::{Container, assemble};
+use super::super::container::{Container, assemble, write_text};
 use super::super::directory::MAX_LINES;
 use super::super::journal;
 use super::super::model::{Period, Scope};
 use super::super::report::Subject;
 use super::*;
 use crate::core::files::{ReadError, compress};
+use crate::core::geo::write_varint;
 use crate::core::time::{format_day, local_day};
 
 /// Trips and coverage of a period, for the network and each line.
@@ -334,4 +335,52 @@ fn a_flood_of_lines_does_not_prevent_the_next_start() {
     stats.save_lines().unwrap();
     let again = NetworkStatistics::open(dir.path(), now).unwrap();
     assert_eq!(again.directory().count(), MAX_LINES);
+}
+
+/// As an operator would do it: the ids of all the lines change with each timetable.
+#[test]
+fn lines_that_change_name_every_time_stop_at_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = day("2027-02-05") as i64 * 86_400;
+    let mut stats = NetworkStatistics::open(dir.path(), now).unwrap();
+    for timetable in 1..=5 {
+        let all = (0..55_000).map(|n| {
+            info(&format!("red:t{timetable}x{n}"), "bus", &format!("{timetable}x{n}"), "")
+        });
+        stats.learn_lines(&timetable.to_string(), || all.collect());
+        stats.save_lines().unwrap();
+        stats = NetworkStatistics::open(dir.path(), now).unwrap();
+        assert_eq!(stats.directory().count(), (timetable * 55_000).min(MAX_LINES));
+    }
+    assert!(stats.directory().find("red:t1x0").is_some(), "the first ones keep their number");
+}
+
+/// What a version without the limit may have written: 220,000 lines, in the list
+/// and in no other file. The service starts, and counts again.
+#[test]
+fn a_list_beyond_the_limit_does_not_prevent_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let events = events(2, day("2027-01-30"), day("2027-02-05"));
+    fill(dir.path(), &events);
+    let end = events[events.len() - 1].0 + 900;
+    let mut list = Vec::new();
+    write_text(&mut list, "old");
+    write_varint(&mut list, MAX_LINES as u64 + 20_000);
+    for number in 0..MAX_LINES + 20_000 {
+        for text in ["red", "bus", "1", ""] {
+            write_text(&mut list, text);
+        }
+        write_varint(&mut list, 1);
+        write_text(&mut list, &format!("red:{number}"));
+    }
+    let path = dir.path().join("lines.nst");
+    fs::write(&path, assemble(&[compress(&list, 3).unwrap()])).unwrap();
+    let months = files(dir.path()).into_iter();
+    months
+        .filter(|p| *p != path && p.extension().is_some_and(|e| e != "nsj"))
+        .for_each(|p| spoil_names(&p));
+    let stats = NetworkStatistics::open(dir.path(), end).unwrap();
+    assert!(stats.directory().count() < MAX_LINES);
+    stats.learn_lines("new", lines);
+    assert!(stats.directory().find("blue:1").is_some());
 }

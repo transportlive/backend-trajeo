@@ -16,6 +16,7 @@ use bus_backend::carriers::model::{
 };
 use bus_backend::carriers::{Carrier, Decoder, Registry, gtfs_rt, tec};
 use bus_backend::core::clock::Clock;
+use bus_backend::core::text::is_deceptive;
 use bus_backend::testing::{DAY, fixture};
 use bus_backend::timetable::Timetable;
 use bus_backend::timetable::build::{Import, Limits, build, whole};
@@ -120,6 +121,26 @@ fn trains() -> HashMap<&'static str, String> {
         ("trips.txt", trips),
         ("stop_times.txt", times),
     ])
+}
+
+/// The names of an archive are cleaned once, where they enter, for every output.
+#[test]
+fn names_of_an_archive_show_what_they_hold() {
+    let mut files = trains();
+    let hide = |files: &mut HashMap<&str, String>, file: &str, from: &str, to: &str| {
+        let text = files.get_mut(file).unwrap();
+        assert!(text.contains(from), "{from}");
+        *text = text.replace(from, to);
+    };
+    hide(&mut files, "stops.txt", ",Lowlands,", ",Low\u{202e}lands\u{200b},");
+    hide(&mut files, "trips.txt", ",Summit", ",\u{2066}Sum\u{0}mit");
+    hide(&mut files, "routes.txt", "IC,IC,", "IC,I\u{202d}C,");
+    let t = build(&mut files, &Hills.import(), None).unwrap().0;
+    let names: Vec<&str> = (0..t.strings.ends.len() as u32).map(|index| t.text(index)).collect();
+    for name in ["Lowlands", "Summit", "IC"] {
+        assert!(names.contains(&name), "{name}: {names:?}");
+    }
+    assert!(!names.iter().any(|name| name.contains(is_deceptive)), "{names:?}");
 }
 
 fn network() -> Timetable {
