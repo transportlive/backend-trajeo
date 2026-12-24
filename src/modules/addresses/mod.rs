@@ -14,7 +14,7 @@ pub mod model;
 mod query;
 pub mod response;
 pub mod service;
-mod stops;
+pub mod stops;
 mod text;
 
 pub use book::AddressBook;

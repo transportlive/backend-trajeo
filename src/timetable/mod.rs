@@ -8,6 +8,7 @@ pub mod days;
 pub mod model;
 pub mod naming;
 pub mod snapshot;
+pub mod station_words;
 
 pub use model::Timetable;
 

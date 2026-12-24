@@ -10,8 +10,16 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=bus-cargo-registry \
     && cp /target/release/bus-backend /bus-backend \
     && mkdir /empty
 
-# No shell, no package manager, runs as uid 65532.
-FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
+# Only for one library, see below.
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS cc
+
+# No shell, no package manager, runs as uid 65532. The program needs libc, libm
+# and libgcc_s: this image has the first two, without the OpenSSL of the "cc" one,
+# which nothing here uses and whose flaws would have to be followed.
+FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:a6d287ece9070d33e24682f426e24c95f3ee30ca5a5ffc0826d6be87aba0441b
+COPY --from=cc /usr/lib/*-linux-gnu/libgcc_s.so.1 /usr/lib/
+# The scanners read there which version it is.
+COPY --from=cc /var/lib/dpkg/status.d/libgcc-s1 /var/lib/dpkg/status.d/
 COPY --from=build /bus-backend /bus-backend
 # A new volume mounted on /data takes the owner of this directory.
 COPY --from=build --chown=65532:65532 /empty /data

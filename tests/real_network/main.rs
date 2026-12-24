@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod journeys;
+mod names;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

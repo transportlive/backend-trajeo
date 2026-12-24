@@ -8,6 +8,7 @@ use crate::core::sync::lock;
 use crate::core::text::{normalize, typos};
 use crate::timetable::Timetable;
 use crate::timetable::model::{NONE, Route};
+use crate::timetable::station_words::{Answer, Station};
 
 /// What a search reads and the timetable does not hold: made once for each
 /// timetable, because it takes longer than a search.
@@ -43,6 +44,9 @@ impl SearchIndex {
     }
 }
 
+/// A stop that is no such station, but whose name says so: after the prefixes.
+const ONLY_BY_NAME: u32 = 20;
+
 /// How well a name answers: tiers of the words, then their places in the name.
 type Match = (u32, u32);
 
@@ -69,6 +73,32 @@ fn score(name: &str, words: &[&str], tolerant: bool) -> Option<Match> {
     Some(total)
 }
 
+/// "gare de mons" for a station that is called "Mons".
+struct Hinted<'a> {
+    station: Station,
+    name: Vec<&'a str>,
+}
+
+impl<'a> Hinted<'a> {
+    fn new(words: &[&'a str]) -> Option<Self> {
+        let station = Station::asked(words.iter().copied())?;
+        let kept = words.iter().zip(&station.in_name).filter(|(_, is_name)| **is_name);
+        let name = kept.map(|(word, _)| *word).collect();
+        Some(Self { station, name })
+    }
+
+    /// The better of the name as typed and of the station. A name without the other
+    /// words answers neither: most names are read once.
+    fn score(&self, name: &str, words: &[&str], kinds: u8, tolerant: bool) -> Option<Match> {
+        let (tier, place) = score(name, &self.name, tolerant)?;
+        let as_station = self.station.answered_by(kinds, name.split(' ')).map(|a| match a {
+            Answer::Kind => (tier, place),
+            Answer::Name => (tier + ONLY_BY_NAME, place),
+        });
+        score(name, words, tolerant).into_iter().chain(as_station).min()
+    }
+}
+
 fn best<K: Ord>(mut scored: Vec<(K, u32)>, limit: usize) -> Vec<u32> {
     scored.sort_unstable();
     scored.truncate(limit);
@@ -87,6 +117,7 @@ pub fn search(
     if words.is_empty() {
         return Found::default();
     }
+    let hinted = Hinted::new(&words);
     let routes_with = |tolerant| {
         let scored = names.routes.iter().enumerate().filter_map(|(index, (short, name))| {
             // The exact line number always wins over words in the route name.
@@ -103,7 +134,13 @@ pub fn search(
         let scored = stops.filter(|(_, s)| s.parent == NONE).filter_map(|(index, stop)| {
             let names_of = timetable.search_names.get(index as u32).split('\n');
             // The same place in several languages: the best one counts.
-            let matches = names_of.filter_map(|n| Some((score(n, &words, tolerant)?, n.len())));
+            let matches = names_of.filter_map(|n| {
+                let points = match &hinted {
+                    Some(hinted) => hinted.score(n, &words, stop.kinds, tolerant),
+                    None => score(n, &words, tolerant),
+                };
+                Some((points?, n.len()))
+            });
             let ((tier, place), length) = matches.min()?;
             // Those that no line serves any more come last.
             let is_unserved = stop.kinds == 0;
@@ -155,5 +192,9 @@ mod tests {
         assert_eq!(names("NAMUR citadele"), ["Namur Citadelle"]);
         assert_eq!(names("nmaur hopital"), ["Namur Hôpital"]);
         assert!(names("namur zoo").is_empty());
+        // "Namur Gare" is a bus stop here: its name tells the kind.
+        assert_eq!(names("station de namur"), ["Namur Gare"]);
+        assert_eq!(names("NAMUR sncb"), ["Namur Gare"]);
+        assert!(names("sncb zoo").is_empty());
     }
 }

@@ -65,6 +65,13 @@ jobs:
           severity-cutoff: high
           only-fixed: true
           output-format: table
+      - run: docker build -t bus-proxy -f deploy/proxy.Dockerfile deploy
+      - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: bus-proxy
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
       # The program starts on this system and prints its usage.
       - run: docker run --rm bus-backend unknown 2>&1 | grep -q 'usage:'
       # Production must refuse to start without its secrets.
