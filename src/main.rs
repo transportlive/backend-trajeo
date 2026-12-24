@@ -13,7 +13,7 @@ use bus_backend::core::database::Database;
 use bus_backend::core::server::{self, Limits};
 use bus_backend::core::time::{local_day, parse_iso_date};
 use bus_backend::modules::notifications::push::{ExpoSender, LogSender, PushSender};
-use bus_backend::modules::{addresses, api_tokens};
+use bus_backend::modules::{addresses, api_tokens, contributions};
 use bus_backend::timetable::{build, snapshot};
 use bus_backend::{jobs, router};
 use tracing::{error, info, warn};
@@ -28,6 +28,8 @@ const USAGE: &str = "usage:
   bus-backend merge-timetables <YYYY-MM-DD> <network.bin> <timetable.bin>...
   bus-backend build-addresses <openaddress-bewal.zip> <addresses.idx>
   bus-backend set-moderator <account-id> [--revoke] [--confirm]
+  bus-backend contributions list|export [new|answered|accepted|refused]
+  bus-backend contributions delete <id>
   bus-backend healthcheck";
 
 fn main() -> Result<()> {
@@ -61,6 +63,10 @@ fn main() -> Result<()> {
             if options.iter().all(|o| ["--revoke", "--confirm"].contains(o)) =>
         {
             set_moderator(id, !options.contains(&"--revoke"), options.contains(&"--confirm"))
+        }
+        ["contributions", ref order @ ..] => {
+            let store = Database::open(&Config::from_env()?.data_dir.join("bus.db"))?;
+            contributions::command::run(&store, order, &mut std::io::stdout().lock())
         }
         ["healthcheck"] => healthcheck(),
         _ => bail!("{USAGE}"),

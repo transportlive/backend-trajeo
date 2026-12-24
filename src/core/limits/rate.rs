@@ -50,6 +50,11 @@ pub enum Rule {
     Photo,
     PhotoNetwork,
     Notice,
+    /// Requests to take part in the project, per address, then for everybody.
+    Contribution,
+    /// The same for a block of neighbours, see `truncated`.
+    ContributionBlock,
+    ContributionTotal,
     Download,
     /// Bytes of socket snapshots sent to one address.
     Snapshot,
@@ -81,6 +86,9 @@ impl Rule {
             Self::Photo => (5.0, 0.5),
             Self::PhotoNetwork => (20.0, 5.0),
             Self::Notice => (5.0, 0.5),
+            Self::Contribution => (3.0, 0.05),
+            Self::ContributionBlock => (4.0, 4.0 / 60.0),
+            Self::ContributionTotal => (30.0, 0.5),
             Self::Download => (10.0, 5.0),
             Self::Snapshot => (16e6, 60e6),
         }
@@ -288,6 +296,9 @@ const ALL: [Rule; RULES] = [
     Rule::Photo,
     Rule::PhotoNetwork,
     Rule::Notice,
+    Rule::Contribution,
+    Rule::ContributionBlock,
+    Rule::ContributionTotal,
     Rule::Download,
     Rule::Snapshot,
 ];
@@ -315,7 +326,7 @@ pub fn site(address: IpAddr) -> String {
     }
 }
 
-/// Shortened address for the logs: /24 or /48.
+/// Block of neighbours: /24 or /48. Also the shortened address of the logs.
 pub fn truncated(address: IpAddr) -> String {
     match address.to_canonical() {
         IpAddr::V4(v4) => {

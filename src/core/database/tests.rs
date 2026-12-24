@@ -107,7 +107,7 @@ fn a_database_of_the_first_version_is_migrated() {
 }
 
 /// What the versions after 5 added: gone from a database made older again.
-const LATER_TABLES: &str = "DROP TABLE api_tokens; DROP TABLE api_usage;
+const LATER_TABLES: &str = "DROP TABLE contributions; DROP TABLE api_tokens; DROP TABLE api_usage;
      DROP TRIGGER devices_leave_with_session; ALTER TABLE devices DROP COLUMN session;";
 
 /// Before the version 4 there was one carrier, and its ids had no prefix.

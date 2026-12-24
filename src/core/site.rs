@@ -25,6 +25,8 @@ pub struct Site {
     pub api: Option<String>,
     /// Another site, which presents the project.
     pub project: Option<String>,
+    /// Does the form of that site write here?
+    pub contributions: bool,
     pub crawlers: Crawlers,
     /// Both must hold besides `url`: real data, on the real site.
     pub is_public: bool,
@@ -64,10 +66,21 @@ impl Site {
             Some("refuse") => Ok(false),
             Some(other) => bail!("{name} must be allow or refuse, not {other}"),
         };
+        let contributions = match get("CONTRIBUTIONS_ENABLED").as_deref() {
+            None | Some("" | "false") => false,
+            Some("true") => true,
+            Some(other) => bail!("CONTRIBUTIONS_ENABLED must be true or false, not {other}"),
+        };
+        let project = origin("PROJECT_URL", get("PROJECT_URL"))?;
+        ensure!(
+            !contributions || project.is_some(),
+            "CONTRIBUTIONS_ENABLED needs PROJECT_URL, the site with the form"
+        );
         Ok(Self {
             url: origin("SITE_URL", get("SITE_URL"))?,
             api: api(get("API_URL"))?,
-            project: origin("PROJECT_URL", get("PROJECT_URL"))?,
+            project,
+            contributions,
             crawlers: Crawlers {
                 search: allowed("ROBOTS_SEARCH", true)?,
                 answers: allowed("ROBOTS_ANSWERS", true)?,

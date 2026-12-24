@@ -81,6 +81,9 @@ Chaque module a les mêmes cinq fichiers : `model`, `dto`, `response`, `service`
 docker exec bus-backend /bus-backend set-moderator IDENTIFIANT            # affiche le compte
 docker exec bus-backend /bus-backend set-moderator IDENTIFIANT --confirm
 docker exec bus-backend /bus-backend set-moderator IDENTIFIANT --revoke --confirm
+docker exec bus-backend /bus-backend contributions list new              # demandes de participation
+docker exec bus-backend /bus-backend contributions export > demandes.jsonl
+docker exec bus-backend /bus-backend contributions delete IDENTIFIANT
 ```
 
 L'identifiant est celui de `GET /v1/me`, communiqué par la personne elle-même : les adresses e-mail ne sont pas vérifiées, n'importe qui peut donc avoir inscrit la sienne avant elle.
@@ -90,6 +93,7 @@ L'identifiant est celui de `GET /v1/me`, communiqué par la personne elle-même 
 - Démonstration : en mode `replay`, tout ce qui est enregistré va dans `/data/demo`, à part des vraies mesures, et l'API répond `demo: true`. `scripts/demo_history.sh` fabrique 30 jours d'historique synthétique à copier dans ce dossier.
 - Trafic vu des bus (bêta) : `TRAFFIC_ENABLED=false` par défaut. Mettre `learn` environ trois semaines pour apprendre la vitesse habituelle des rues, puis `true` pour l'afficher. Voir `docs/traffic.md`.
 - Photos : désactivées tant que `PHOTOS_ENABLED` vaut `false`. Ne les activer qu'avec un modérateur désigné. **Rien ne détecte les visages ni les plaques** : le modérateur doit les masquer (rectangles `blur` de la décision) ou refuser la photo.
+- Demandes de participation : `CONTRIBUTIONS_ENABLED=true` et `PROJECT_URL` ouvrent le formulaire du site du projet. Elles se lisent dans l'app (rôle modérateur) ou avec la commande ci-dessus. Le fichier exporté contient des données personnelles : à effacer après usage. Suppression automatique après 6 mois sans réponse, 12 mois après la réponse.
 - Notifications : `PUSH_MODE=log` n'envoie rien. `expo` passe par le service d'Expo et demande `EXPO_ACCESS_TOKEN` et `EXPO_PROJECT` ; activer aussi la sécurité renforcée dans le projet Expo.
 - Conservation : historique des positions 30 jours (`HISTORY_DAYS`), arrondies, sans vitesse ni identifiant stable, servies avec 15 minutes de retard en direct. Elles ne sont pas anonymes : voir « Time travel » dans le contrat. La purge est automatique. Le film du passé (replay du réseau et film d'un cercle) est coupé par défaut, `HISTORY_FILM=none`, par décision du propriétaire du 24 décembre 2026 ; les statistiques restent. `general` ne rallume que le replay du réseau, `all` rallume les deux : à ne faire qu'après l'analyse d'impact, voir `docs/legal/review.md`, section 3.
 - Tickets : pour le TEC, liens et tarifs vérifiés de `config/`, remplaçables par `<CARRIERS_DIR>/<id>/tickets.json`. Pour les autres, seulement le site officiel donné dans leurs données. Le service ne vend rien.

@@ -37,6 +37,7 @@ src/
   modules/    vehicles, network (routes, stops, search), carriers, departures, detours, traffic, alerts, planner,
               addresses, history, zones, statistics, dashboard, accounts, favorites, commutes,
               personal_data, notifications, reports, photos, moderation, tickets, open_data, pages, status,
+              contributions (requests to take part in the project),
               api_tokens (tokens for the public data, their limits), mcp (tools for AI agents)
 ```
 

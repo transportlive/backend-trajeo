@@ -133,12 +133,13 @@ async fn purge(steps: &mut Steps) {
 
     let now = real_now();
     let today = local_day(now);
-    let purges: [(&'static str, Purge); 5] = [
+    let purges: [(&'static str, Purge); 6] = [
         ("purge of the sessions", |s, now, today| s.purge_accounts(now, today)),
         ("purge of the API tokens", |s, now, today| s.purge_api_access(now, today)),
         ("purge of the notifications", |s, _, today| s.purge_notifications(today)),
         ("purge of the confirmations", |s, _, today| s.purge_confirmations(today)),
         ("purge of the moderation log", |s, now, _| s.purge_moderation_log(now)),
+        ("purge of the requests to take part", |s, now, _| s.purge_contributions(now)),
     ];
     for (name, work) in purges {
         steps.run(name, move |_, store| Ok(work(store, now, today)?)).await;

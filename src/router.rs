@@ -42,6 +42,7 @@ pub fn router(app: Arc<App>) -> Router {
         api_tokens::controller::routes(),
         carriers::controller::routes(),
         commutes::controller::routes(),
+        contributions::controller::routes(),
         dashboard::controller::routes(),
         departures::controller::routes(),
         detours::controller::routes(),

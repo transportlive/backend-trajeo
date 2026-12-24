@@ -37,10 +37,10 @@ vehicles, 4,000 sockets, one in five on the whole country), by `LIVE_REFRESH_SEC
 
 | | 1 s | 5 s |
 |---|---|---|
-| Processor, per minute | 1.7 to 1.9 s | 2.4 s |
+| Processor, per minute | 1.7 to 1.9 s | 1.7 to 2.4 s |
 | Memory of the process | 90 to 96 MB | 92 to 94 MB |
 | Sent to a client on a city | 0.7 MB an hour | 0.6 MB an hour |
-| Sent to a client on the whole country | 11 MB an hour | 9.4 MB an hour |
+| Sent to a client on the whole country | 11 MB an hour | 9.5 MB an hour |
 
 The two cost the same within the spread of the runs, because the state changes when
 an operator publishes, not when it is asked. A day-time map has twice as many vehicles.

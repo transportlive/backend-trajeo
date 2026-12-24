@@ -390,6 +390,29 @@ HTML, not JSON. Read by the web server of the site, which shows them on its own 
 
 In production the API is under `/api` on the origin of the app (`https://trajeo.be/api/v1/…`, WebSocket included): the front proxy removes `/api`. Paths in answers stay relative to the address of the API (`/v1/…`).
 
+## Taking part in the project (v1.5)
+
+Requests of people and institutions, sent from the page "Participer" of the site that presents the project. Off by default: without `CONTRIBUTIONS_ENABLED=true` and `PROJECT_URL`, `POST /v1/contributions` gives 404 `feature_disabled`. A person reads each request. The service answers nobody, sends no e-mail, invites nobody and asks nothing of GitHub.
+
+- `POST /v1/contributions`, without account. Fields, the same in both forms of body:
+  - `kind`: `person` or `institution`; `lang` (language of the form): `fr`, `nl` or `en`, `fr` otherwise; `message`: 1 to 2,000 characters; `leaveEmpty`: hidden from people, must stay empty.
+  - `person`: `github` (letters, digits, single hyphens between them, 39 at most; an `@` before it is dropped), `wishes` (any of `code`, `translation`, `design`, `testing`, `data`, `documentation`, `other`), `languages` spoken (any of `fr`, `nl`, `de`, `en`, `other`), `email` optional.
+  - `institution`: `organisation` (1 to 120), `sector` (`transport`, `municipality`, `university`, `press`, `association`, `other`), `contact` (1 to 80), `email`, `request` (`source`, `audit`, `data`, `partnership`, `other`).
+  - `application/json`: `wishes` and `languages` are arrays. 201 `{received:true}`, or an error of the usual shape: 400 `invalid_field`, 403 `forbidden`, 413, 415, 429, 503.
+  - `application/x-www-form-urlencoded`: `wishes` and `languages` repeat. Always 303 to a page of `PROJECT_URL`: thanks, or "not sent" with the subject of the refusal after `#` (`github`, `email`, `message`, `organisation`, `contact`, `choice`, `leaveEmpty`, `later`, `form`). The address holds nothing that was typed.
+  - The header `Origin` is required for a form, and must be `PROJECT_URL`, `SITE_URL` or one of `CORS_ORIGINS`. Without it, JSON is accepted: only a browser sends it.
+  - Control characters, and those that hide or reorder a text, are removed.
+  - Limits: 3 at once then 3 an hour for each address, 4 for each block of neighbours (IPv4 /24, IPv6 /48), 30 at once then 30 an hour for all, 500 waiting at most (503). When they are full, the oldest one that repeats an earlier one (same name or same text) leaves first. A request that is already waiting is accepted once more without being kept twice.
+- `GET /v1/moderation/contributions?state=&cursor=&limit=` (moderator role) -> `{items:[ContributionSummary],nextCursor,waiting}`, the newest first. `state`: `new`, `answered`, `accepted` or `refused`. `waiting` counts the new ones whatever the filter.
+- `GET /v1/moderation/contributions/{id}` -> `Contribution`.
+- `PATCH /v1/moderation/contributions/{id}` `{state?,note?}` -> `Contribution`. `note`: 2,000 characters at most, `""` erases it. The person concerned may ask to read it.
+- `DELETE /v1/moderation/contributions/{id}` -> 204, at once and for good.
+- `ContributionSummary` = `{id,kind,name,state,createdAt}`; `name` is the GitHub username or the organisation.
+- `Contribution` = `ContributionSummary` + `{language,email?,message,decidedAt?,expiresAt,note}` + `{github,wishes,languages}` or `{organisation,sector,contact,request}`.
+- **How long.** Deleted by itself at `expiresAt`: 12 months after the last change of state, 6 months after it was sent when nobody answered. The address of the network is not kept with it. The moderation log keeps the id, the decision and the moderator.
+- Not in the open data, and closed to API tokens and to the MCP server.
+- On the server: `bus-backend contributions list [state]`, `export [state]` (one JSON object a line), `delete <id>`.
+
 ## Operations
 
 - `GET /healthz` (process up), `GET /readyz` (timetable loaded and at least one carrier fresh; with an allowance too small to read the feeds all day, only the timetable counts).

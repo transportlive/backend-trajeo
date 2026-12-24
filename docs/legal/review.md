@@ -154,6 +154,7 @@ Les durées sont des **propositions** à justifier dans le registre. La loi impo
 | Notifications promotionnelles | Jeton | **Consentement** (a) | Jusqu'au retrait |
 | Signalement « bus complet » | Position ponctuelle, niveau, compte | Contrat ou intérêt légitime | Position jetée après contrôle ; lien avec le compte 30 jours |
 | Photos | Image, compte, licence | Contrat (contributeur) ; intérêt légitime (tiers visibles) | Jusqu'au retrait ; rejets supprimés sous 30 jours |
+| Demande de participation au projet | Pseudonyme GitHub ou organisation et personne de contact, e-mail, message, note de suivi | Intérêt légitime (répondre à la demande) ; mesures précontractuelles si un accord suit | 12 mois après la réponse, 6 mois sans réponse ; adresse IP non gardée |
 | Points et badges | Compteurs | Contrat (b), fonction désactivable | Vie du compte |
 | Mesure d'audience non essentielle | Événements | **Consentement** (a) | 13 mois au plus, ou aucune collecte |
 
