@@ -98,9 +98,26 @@ Identifiants exacts : `stibmivb`, `nmbssncb`, `delijn`. `stib`, `sncb` et `nmbs`
 | SNCB | 200, 7,6 Mo | 200, 108 Ko | absent du catalogue | catalogue |
 | STIB | 200, 17 Mo | pas de GTFS-RT [Source] | JSON propre | JSON propre |
 
-- STIB : `datasets/stibmivb/rt/{VehiclePositions,WaitingTimes,TravellersInformation}`. Non testés.
+- STIB : `datasets/stibmivb/rt/{VehiclePositions,WaitingTimes,TravellersInformation}`. Chaque réponse est un tableau `results` dont les cellules contiennent du JSON écrit comme texte. [Mesuré]
 - Le format varie : chez De Lijn, même `time` est un objet `{low,high,unsigned}`. Le protobuf évite cet écart.
 - Les identifiants sont préfixés par opérateur (`gs:tec:`, `gs:nmbssncb:`) : fusion sans collision, mais les correspondances entre opérateurs sont à calculer par distance.
+
+### Mesures sur l'enregistrement du 24 décembre 2026, vers 10 h [Mesuré]
+
+| | TEC | STIB | De Lijn | SNCB |
+|---|---|---|---|---|
+| Arrêts (gares comprises) | 46 531 | 2 745 | 52 414 | 2 833 |
+| Lignes | 847 | 87 | 2 063 | 928 |
+| Courses | 180 152 | 91 147 | 275 007 | 48 460 |
+| Courses du flux retrouvées dans l'horaire | 2 117 sur 2 117 | sans objet | 2 623 sur 2 623 | 427 sur 427 |
+| Véhicules placés sur la carte | 743 mesurés | 582 sur 583, mesurés | environ 1 050, estimés | environ 250, estimés |
+
+- **STIB, positions** : « `distanceFromPoint` mètres après l'arrêt `pointId`, vers `directionId` », sans véhicule ni course. `lineid` est le numéro de la ligne (`route_short_name`), pas `route_id` : le métro 2 a `route_id` 4. `pointId` se retrouve dans `stops.txt` sans les zéros de tête ni la lettre finale ; `directionId` n'y est que pour 506 véhicules sur 583, donc le sens vient aussi des arrêts de la ligne. Sur douze relevés espacés d'environ 20 s : 99,7 % des véhicules placés, 98,6 % suivis d'un relevé au suivant.
+- **STIB, temps d'attente** : `expectedArrivalTime` en ISO 8601. Le message « Temps théorique » signale un horaire et non une mesure ; « Ne pas embarquer », un véhicule sans voyageurs.
+- **STIB, identifiants de course** : nombres de 18 chiffres, au-delà de 32 bits. Noms d'arrêts en capitales.
+- **De Lijn** : `stop_times.txt` pèse 1,32 Go décompressé (7,96 millions de lignes). Les identifiants de course font environ 120 octets : nous gardons 64 bits de leur SHA-256, et la construction échoue en cas de collision (aucune). La plupart des arrêts du flux portent `NO_DATA`.
+- **SNCB** : pas de tracé (`shapes`). Le quai est la fin de l'identifiant d'arrêt (`8841004_2`) ; un identifiant différent de celui de l'horaire annonce un changement de quai. Une alerte sans période est toujours en vigueur.
+- **SNCB, `transfers.txt`** : environ 640 temps minimaux dans une même gare (300 s le plus souvent), utilisés ; environ 250 entre deux gares différentes, non utilisés (nous comptons la marche par la distance) ; le type 5 (rester assis) est ignoré.
 
 ## 4. Pièges du GTFS TEC
 

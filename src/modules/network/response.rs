@@ -1,0 +1,45 @@
+//! Routes and stops as the app receives them.
+
+use serde::Serialize;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteView {
+    pub index: u32,
+    pub id: String,
+    pub carrier_id: String,
+    pub short_name: String,
+    pub long_name: String,
+    pub color: String,
+    pub text_color: String,
+    #[serde(rename = "type")]
+    pub route_type: u32,
+    pub kind: &'static str,
+    /// Tells apart lines of one carrier with the same number.
+    pub area: Option<&'static str>,
+}
+
+/// Thousands of lines: written directly, without a `Value` in between.
+#[derive(Serialize)]
+pub struct RouteList<'a> {
+    pub version: &'a str,
+    pub items: Vec<RouteView>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StopView {
+    pub id: String,
+    pub carrier_id: String,
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub kind: &'static str,
+    /// Vehicles that serve it.
+    pub kinds: Vec<&'static str>,
+    pub parent_id: Option<String>,
+    pub wheelchair: u8,
+    pub platform: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<u32>,
+}

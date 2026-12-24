@@ -9,22 +9,29 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use bus_backend::geo::{Point5, distance};
-use bus_backend::gtfs::{Timetable, snapshot};
-use bus_backend::history::block::{Frame, Point, STEP_SECONDS};
-use bus_backend::history::circle::Circle;
-use bus_backend::history::recorder::{BLOCK_SECONDS, History};
-use bus_backend::live::frame::UNKNOWN_BYTE;
-use bus_backend::stats::Stats;
-use bus_backend::stats::day::{Measure, Quarter};
-use bus_backend::time::{Day, format_day, local_day, local_hour, local_minutes, service_origin};
+use bus_backend::carriers::Registry;
+use bus_backend::carriers::model::Capabilities;
+use bus_backend::core::geo::{Point5, distance};
+use bus_backend::core::time::{
+    Day, format_day, local_day, local_hour, local_minutes, service_origin,
+};
+use bus_backend::modules::history::block::{Frame, Point, STEP_SECONDS};
+use bus_backend::modules::history::circle::Circle;
+use bus_backend::modules::history::recorder::{BLOCK_SECONDS, History};
+use bus_backend::modules::statistics::Stats;
+use bus_backend::modules::statistics::day::{Measure, Quarter};
+use bus_backend::modules::vehicles::frame::UNKNOWN_BYTE;
+use bus_backend::timetable::{Timetable, snapshot};
 
 const MARKER: &str =
     "Synthetic history, made by examples/demo_history.rs. Nothing here was measured.\n";
+static CARRIERS: LazyLock<Registry> =
+    LazyLock::new(|| Registry::enabled(&[]).expect("all of them"));
 const STEPS: i64 = BLOCK_SECONDS / STEP_SECONDS;
 
 struct Random(u64);
@@ -139,7 +146,7 @@ impl Run {
 /// Some calendars start before the feed itself, which only holds part of the
 /// lines on these days.
 fn reference(t: &Timetable, day: Day) -> Day {
-    let start = t.base_day.max(t.dataset_day);
+    let start = t.parts.iter().map(|p| p.dataset_day).fold(t.base_day, Day::max);
     let mut found = day;
     while found < start {
         found += 7;
@@ -149,10 +156,16 @@ fn reference(t: &Timetable, day: Day) -> Day {
     if found != day && trips(found) * 10 < trips(found + 14) * 7 { found + 14 } else { found }
 }
 
+/// Whether a carrier has some ability; its trips are left out otherwise.
+fn has(t: &Timetable, trip: u32, ability: fn(&Capabilities) -> bool) -> bool {
+    let owner = CARRIERS.owner(t.text(t.route_of(trip).id));
+    owner.is_some_and(|carrier| ability(&carrier.profile().capabilities))
+}
+
 fn runs(t: &Timetable, service: Day) -> Vec<Run> {
     let reference = reference(t, service);
     (0..t.trips.len() as u32)
-        .filter(|trip| t.trip_runs_on(*trip, reference))
+        .filter(|trip| t.trip_runs_on(*trip, reference) && has(t, *trip, |c| c.delays))
         .map(|trip| Run::new(t, trip, service))
         .collect()
 }
@@ -182,7 +195,8 @@ impl World {
         let frame = |step: i64| {
             let time = start + step * STEP_SECONDS;
             let mut points = Vec::new();
-            for (vehicle, run) in runs {
+            let recorded = |run: &Run| has(t, run.trip, |c| c.measured_positions);
+            for (vehicle, run) in runs.iter().filter(|(_, run)| recorded(run)) {
                 let Some(((lat, lon), delay)) = self.position(run, time) else { continue };
                 routes.entry(*vehicle).or_insert_with(|| {
                     t.text(t.routes[t.pattern_of(run.trip).route as usize].id).to_owned()

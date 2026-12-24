@@ -15,19 +15,18 @@ services:
         required: false
     environment:
       DATA_DIR: /data
-      REPLAY_DIR: /input/replay
-      STATIC_GTFS: /input/gtfs/static.zip
+      CARRIERS_DIR: /input/carriers
       ADDRESS_INDEX: /input/addresses/addresses.idx
       # The web version of the app, as served by Expo during development.
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8081,http://127.0.0.1:8081}
     volumes:
       - bus-data:/data
-      # Development only: recorded feeds and the GTFS archive, read only.
-      - ./data/replay:/input/replay:ro
-      - ./data/gtfs/static.zip:/input/gtfs/static.zip:ro
+      # For each carrier, its GTFS archive and its recorded feeds; read only.
+      - ./data/carriers:/input/carriers:ro
       # The folder, not the file: a new index replaces the old one by its name.
       - ./data/addresses:/input/addresses:ro
-    # The build of the timetable needs about 200 MB for a few seconds.
+    # With four carriers: about 120 MB at rest, 210 MB while the largest
+    # timetable is built under load; see docs/architecture.md, section 6.
     mem_limit: 512m
     memswap_limit: 512m
     cpus: 2

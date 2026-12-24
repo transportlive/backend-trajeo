@@ -1,4 +1,4 @@
-# API contract v1.1
+# API contract v1.2
 
 Shared by `backend-bus` (Rust) and `frontend-bus` (Expo). Change this file first, then the code.
 
@@ -40,6 +40,61 @@ A request over a limit gets 429 `rate_limited` with `Retry-After`. "30, then 40 
 - **A reader must take at least 16 KB per second** on average, over 30 seconds, while an answer is waiting for it; otherwise the connection is reset. The app only meets this on a network where the answer would not have arrived in time anyway.
 - When the server is short of memory, which only an attack should cause, it resets the connections and sockets that leave data unread for 2 seconds, then refuses new ones for a moment. The app reconnects as after any network loss, with an increasing and random wait.
 
+## Several carriers (v1.2)
+
+This section takes precedence over the older text wherever they differ. Module layout: `architecture.md`.
+
+### Ids
+
+Every GTFS id starts with its carrier: `tec:H2133-24291`, `stib:1`, `delijn:103251`, `sncb:8841004_2`; a parent station likewise (`tec:s-poulseureglise`, `sncb:S8811106`). The app treats an id as an opaque text and never splits it: the carrier is in the field `carrierId`. Ids stored before v1.2 without a prefix are TEC ids and are migrated by the server. The trip ids of De Lijn are shortened to a fixed-size hash.
+
+### `GET /v1/carriers`
+
+`{items:[Carrier]}`, strong ETag. The app hard-codes no carrier: names, colours, modes, links and abilities come from here.
+
+```
+Carrier      {id,name,shortName,color,textColor,region,kinds:[kind],website,languages:[lang],
+              capabilities:{positions:"measured"|"estimated",delays:bool,alerts:bool,crowding:bool,body:bool},
+              attribution:{text,url,license,datasetDate?},available:bool}
+              available false = its timetable is not loaded
+CarrierStatus {id,available,timetable?:{version,from,to},feeds:[{kind:"positions"|"tripUpdates"|"waitingTimes"|"alerts",feedTime?,fresh}],vehicles}
+kind         "train" | "metro" | "tram" | "bus"
+```
+
+- `GET /v1/carriers/{id}` -> `CarrierStatus`. `GET /v1/carriers/{id}/tickets` -> `TicketOptions` of that carrier; `products` is empty when we have no checked price, and only the official link is given. `GET /v1/tickets/options` is replaced by it.
+- One silent carrier never makes the others stale: `feedTime` of a mixed answer is the most recent one, `stale` is judged for each vehicle against its own feed. `readyz` is good while at least one carrier is fresh.
+
+### Added fields
+
+| Where | Added |
+|---|---|
+| `Route` | `carrierId`; `kind` may be `train` (`type` 2); `area?`: a short place name that tells apart lines of one carrier with the same number (TEC: Namur, Hainaut...), null when the carrier has none |
+| `Stop` | `carrierId`; `kinds:[kind]` served there; `lines` is not included |
+| `Vehicle`, `GET /v1/vehicles/{handle}` | `carrierId`, `kind`, `estimated:bool`; `tripId` null when the operator gives no trip |
+| Binary record, byte 23 | bit 4 = estimated position. The carrier comes from the route index |
+| `Departure` | `carrierId`, `platform?`; `source:"operator"\|"computed"\|"timetable"` says where `expected` comes from |
+| `Alert` | `carrierId` |
+| `ZoneHistory`, dashboard widgets with a zone | `carriers:[id]`, those whose positions are recorded (measured ones only) |
+| Widgets about a route or a stop | `available:false` when the carrier publishes no delays; then `sample` 0 and `data` null |
+| `GET /v1/config` | `attributions` has one entry per carrier (`network:<id>`), plus `addresses`; `map:{bounds:[w,s,e,n]}` |
+
+- **Estimated** means: the operator gives no position, and this one is computed from the timetable and the last known delay. Only trips that the operator reports as running are shown. The app must say so on the vehicle, and draw it differently. Speed and "at stop" are never given. Crowding and body reports are refused for it with `409 no_vehicle`, except crowding for a carrier whose `capabilities.crowding` is true, which then is checked against a wider radius (1,000 m).
+- Lists accept `carriers=` (ids separated by commas, empty = all): `GET /v1/vehicles`, `/v1/routes`, `/v1/stops`, `/v1/search`, `/v1/alerts`, `/v1/history`. They and the WebSocket accept `kinds=` likewise; `subscribe` takes `carriers:[...]` and `kinds:[...]`. An unknown value gives 400 (on the socket it matches nothing). On `GET /v1/stops`, `kinds=` also keeps its first meaning: `stop` and `station` select the type of stop, the four others the vehicles that serve it, and both can be combined (`kinds=station,train`).
+- `GET /v1/search` finds a stop under its French, Dutch, German or English name.
+
+### Itinerary
+
+`POST /v1/plan` takes two more optional fields: `carriers:[id]` and `kinds:[kind]`, empty or absent = all.
+
+```
+leg          mode: "walk"|"bus"|"tram"|"metro"|"train"; ride legs add carrierId, from.platform?, to.platform?
+Itinerary    adds carriers:[id] in travel order, and transfers as before
+```
+
+- Journeys change freely between carriers. A change on foot between two stops is a `walk` leg.
+- The minimum time to change is 60 s between buses, trams and metros of one stop, and 240 s when a train is involved, or the operator's own figure when it publishes one, plus the walk.
+- No price is computed: each carrier sells its own ticket, and the app links to those of the carriers used.
+
 ## Live vehicles
 
 ### `GET /v1/live` (WebSocket)
@@ -50,7 +105,7 @@ Client to server, JSON text frames:
 {"type":"subscribe","bbox":[4.3,50.4,4.6,50.6],"routes":["H2133-24291"]}
 ```
 
-`bbox` is west,south,east,north. `routes` is optional and narrows the result. A new `subscribe` replaces the previous one. The server answers with a snapshot, then one delta per upstream refresh. When the operator's feed stops, deltas still come about every 18 s, with an unchanged feed time, so that buses turn stale and then disappear. Until a trip's scheduled start, its bus is shown with delay 0 unless it has really left.
+`bbox` is west,south,east,north. `routes` is optional and narrows the result. A new `subscribe` replaces the previous one. The server answers with a snapshot, then one delta per upstream refresh. A message holds at most 128 vehicles: what does not fit follows at once in more deltas, so a large area is complete after some messages. When the operator's feed stops, deltas still come about every 18 s, with an unchanged feed time, so that buses turn stale and then disappear. Until a trip's scheduled start, its bus is shown with delay 0 unless it has really left.
 
 Limits per socket: 10 snapshots at once, then 2 per second. Faster subscriptions are not refused: only the last one is answered, as soon as possible. 60 messages of any kind (pings included) at once, then 10 per second; beyond that the socket is closed with code 1008. The snapshots sent to one address are also limited in volume, wide enough for many riders behind one mobile operator. A client that stops reading for 10 s is disconnected. At most 200 sockets per address (`MAX_SOCKETS_PER_IP`). The app must debounce map moves and wait a little before it reconnects.
 
@@ -92,7 +147,7 @@ Same data as JSON, for the list alternative to the map and for open data users.
 
 - `GET /v1/config` -> what the app needs at start-up (see the shapes below).
 - `GET /v1/routes` -> `{version, items:[{index,id,shortName,longName,color,textColor,type,kind}]}`. Strong ETag; the app caches it by the ETag, which also changes when the shape of the answer does. `index` is valid for that `version` only.
-- `GET /v1/routes/{id}` -> route, directions `[{directionId,headsign,shape,stops:[...]}]` (`shape` is an encoded polyline, precision 5), active alerts, live vehicle count.
+- `GET /v1/routes/{id}` -> route, directions `[{directionId,headsign,shape?,stops:[...]}]` (`shape` is an encoded polyline, precision 5; null when the carrier publishes none: join the stops), active alerts, live vehicle count.
 - `GET /v1/stops?bbox=` (at most 500; `truncated:true` when cut) and `GET /v1/stops/{id}`.
 - `GET /v1/stops/{id}/departures?limit=` -> `{feedTime,items:[{routeId,tripId,headsign,scheduled,expected,cancelled,live,vehicleHandle,stopId}]}`. For a station, departures of all its platforms are merged. `cancelled` is also true when only this stop is skipped; such an entry is sorted by its scheduled time and `expected` is null. A trip without a bus on the map leaves the list one minute after its expected time.
 - `GET /v1/search?q=` -> routes and stops, accent-insensitive. When no stop matches every word as typed, words of 4 letters and more may hold one typing mistake, and those of 8 and more two; numbers never.
@@ -106,7 +161,7 @@ Same data as JSON, for the list alternative to the map and for open data users.
 - Accent- and typo-tolerant; understands "rue de fer 12 namur", "12 rue de fer", and French or German street names. The last word may be unfinished. `near` ranks half-typed streets by distance.
 - Stops are part of the results (`kind:"stop"`, with `stopId`). When there are enough of both, half of the list is kept for addresses and a quarter for stops, so neither kind crowds out the other.
 - Without an index on the server: 503 `unavailable`. Limit: 30 requests at once, then 120 per minute per address.
-- The licences to show are in `attributions` of `GET /v1/config`: ids `network` and `addresses`.
+- The licences to show are in `attributions` of `GET /v1/config`: ids `network:<carrier>` and `addresses`.
 
 ## Time travel
 
@@ -136,9 +191,9 @@ What this protects, and what it does not. A recorded bus cannot be looked up in 
 
 ## Itinerary
 
-- `POST /v1/plan` `{from:{lat,lon},to:{lat,lon},time,arriveBy,maxWalkMeters}` -> `{itineraries:[{departure,arrival,transfers,walkMeters,legs:[{mode:"walk"|"bus",from,to,departure,arrival,routeId,tripId,headsign,stops,shape,delay}]}]}`
+- `POST /v1/plan` `{from:{lat,lon},to:{lat,lon},time,arriveBy,maxWalkMeters}` -> `{itineraries:[{departure,arrival,transfers,walkMeters,legs:[{mode,from,to,departure,arrival,carrierId,routeId,tripId,headsign,stops,shape?,delay}]}]}`; modes and carriers: "Several carriers"
 
-It is a POST so that coordinates never end up in URLs or access logs. They are not stored. With `arriveBy`, results that arrive more than 12 hours before the deadline are left out: an empty list means that no reasonable journey exists. Buses of the following day are proposed only when there is nothing sooner. The answer also carries `feedTime`, `walkingApproximate:true` (walking is straight-line distance x 1.3) and `ranking`, the public sort criterion.
+It is a POST so that coordinates never end up in URLs or access logs. They are not stored. With `arriveBy`, results that arrive more than 12 hours before the deadline are left out: an empty list means that no reasonable journey exists. Departures of the following day are proposed only when there is nothing sooner. The answer also carries `feedTime`, `walkingApproximate:true` (walking is straight-line distance x 1.3) and `ranking`, the public sort criterion.
 
 ## Accounts
 
@@ -197,7 +252,7 @@ Account required; only the owner can read them (404 `not_found` for anyone else)
 
 ## Tickets
 
-- `GET /v1/tickets/options` -> official products and the official purchase link. The app hands the purchase over to the operator; no payment passes through this service.
+- `GET /v1/carriers/{id}/tickets` -> official products and the official purchase link of one carrier. The app hands the purchase over to the operator; no payment passes through this service.
 
 ## Open data
 
@@ -207,22 +262,22 @@ Account required; only the owner can read them (404 `not_found` for anyone else)
 
 ## Operations
 
-- `GET /healthz` (process up), `GET /readyz` (GTFS loaded and feeds fresh).
+- `GET /healthz` (process up), `GET /readyz` (timetable loaded and at least one carrier fresh).
 
 ## Upstream feeds
 
 - Host `https://api.belgianmobility.io/api/`, header `bmc-partner-key`, read from the `BMC_PARTNER_KEY` environment variable. The key is never committed, logged or sent to the app.
 - Without a key the quota is 100 requests per day, so development and tests run on recorded samples.
-- One poller per deployment. With a key: positions 15 s, trip updates 30 s, alerts 120 s, static hourly, always with `If-None-Match`.
+- One poller per deployment. With a key: one shared budget for all the carriers, with the periods of `architecture.md` section 5; the timetables hourly, with `If-None-Match`.
 - `scheduleRelationship`: trip 3 = cancelled; stop 1 = skipped, 2 = no data. `startTime` of cancelled trips is unreliable and is ignored.
-- Attribution shown in the app and in every dataset: `Source: LETEC – Open Data – <dataset date>` (CC BY 4.0).
+- Attribution shown in the app: one entry per carrier in `attributions` of `GET /v1/config`, for example `Source: LETEC – Open Data – <dataset date>` (CC BY 4.0).
 
 ## Exact response shapes
 
-`?` marks a field that can be null. `level` is always the number used in the binary frame (0 unknown, 1 seats, 2 standing, 3 full). Colours have no `#`. `type` is the GTFS `route_type` (0 tram, 1 metro, 3 bus).
+`?` marks a field that can be null. `level` is always the number used in the binary frame (0 unknown, 1 seats, 2 standing, 3 full). Colours have no `#`. `type` is the GTFS `route_type` (0 tram, 1 metro, 2 train, 3 bus).
 
 ```
-Route      {index,id,shortName,longName,color,textColor,type,kind:"bus"|"tram"|"metro"}
+Route      {index,id,shortName,longName,color,textColor,type,kind:"bus"|"tram"|"metro"|"train"}
 Stop       {id,name,lat,lon,kind:"stop"|"station",parentId?,wheelchair:0|1|2,platform?}
 Alert      {id,header,description,url?,cause,effect,active,periods:[{start?,end?}],routeIds,stopIds,tripIds}
             cause/effect are GTFS-realtime numbers; end null = no known end
@@ -251,12 +306,12 @@ Photo      {id,routeId,vehicleModel?,month:"YYYY-MM",credit,url,thumbUrl}
 | `GET /v1/config` | `{serverTime,feedMode:"live"\|"replay",photosEnabled,history:{retentionDays,stepSeconds,delayMinutes},termsVersion,photoLicenseVersion,minimumAge,mapStyleUrl?,attribution:{text,url,license,datasetDate},attributions:[{id,text,url,license,datasetDate?}],timetable:{version,from,to}}` |
 | `GET /v1/vehicles` | `{feedTime,items:[Vehicle]}` |
 | `GET /v1/vehicles/{handle}` | the fields of the section above, plus `directionId`, `startDate`, `positionTime`, `stale`, `atStop`, `shape?`; `nextStops[].{lat,lon}` |
-| `GET /v1/routes/{id}` | `{feedTime,route:Route,directions:[{directionId,headsign,shape,stops:[Stop + sequence]}],alerts:[Alert],liveVehicles}`. One entry per direction: the variant with the most trips. |
+| `GET /v1/routes/{id}` | `{feedTime,route:Route,directions:[{directionId,headsign,shape?,stops:[Stop + sequence]}],alerts:[Alert],liveVehicles}`. One entry per direction: the variant with the most trips. |
 | `GET /v1/stops` | `{items:[Stop],truncated}`; `kinds=stop,station` filters, both by default |
 | `GET /v1/stops/{id}` | `{feedTime,stop:Stop,platforms:[Stop],routes:[Route],alerts:[Alert]}` |
 | `GET /v1/search` | `{routes:[Route],stops:[Stop]}`; stops are stations |
 | `GET /v1/alerts` | `{feedTime,items:[Alert],nextCursor}` |
-| `POST /v1/plan` leg `from`/`to` | `{name?,stopId?,lat,lon}`; `stops`: `[{stopId,name,lat,lon,scheduled,expected?}]`, empty for a walk; `shape` encoded polyline; `delay?`; `scheduledDeparture`/`scheduledArrival` for a bus leg. `maxWalkMeters` defaults to 1000, at most 3000; `time` defaults to now |
+| `POST /v1/plan` leg `from`/`to` | `{name?,stopId?,lat,lon}`; `stops`: `[{stopId,name,lat,lon,scheduled,expected?}]`, empty for a walk; `shape?` encoded polyline, null when the carrier publishes none; `delay?`; `scheduledDeparture`/`scheduledArrival` for a ride. `maxWalkMeters` defaults to 1000, at most 3000; `time` defaults to now |
 | `POST /v1/auth/register` (201), `login`, `refresh` | `{accessToken,refreshToken,expiresIn,user:User}`; `refresh` and `logout` take `{refreshToken}` |
 | `PATCH /v1/me` | `{displayName,gamification,email,currentPassword,newPassword}`, all optional -> `User`, plus `session` after a password change |
 | `DELETE /v1/me` | body `{currentPassword}` -> 204 |
@@ -268,7 +323,7 @@ Photo      {id,routeId,vehicleModel?,month:"YYYY-MM",credit,url,thumbUrl}
 | `GET /v1/moderation/notices` | `{items:[{noticeId,photoId,reason,explanation,contactName?,contactEmail?,receivedAt,urgent,openForPhoto}],nextCursor}`, urgent ones first, then the oldest. At most 3 per photo; `openForPhoto` is the real number |
 | `GET /v1/notices/{id}` | `{noticeId,photoId,status:"open"\|"decided",receivedAt,decision?,reason?,decidedAt?}` |
 | `GET /v1/me/progress` | `{points,level,nextLevelAt?,badges:[key]}`; `level` is `passenger`, `regular`, `landmark`, `connector` or `lookout` |
-| `GET /v1/tickets/options` | `{officialOnly:true,notice,purchase:{website,ios,android?},products:[{name,network,priceCents,validFrom,validTo?}],source,sourceDate}` |
+| `GET /v1/carriers/{id}/tickets` | `{officialOnly:true,notice,purchase:{website,ios?,android?},products:[{name,network,priceCents,validFrom,validTo?}],source,sourceDate}` |
 | `GET /v1/open/stats` | `{feedTime,vehicles,measured,onTime,late,early,onTimeDefinitionSeconds,cancelledTrips,activeRoutes}` |
 | `GET /v1/open/datasets` | `{items:[{id,kind,title,period,format,bytes,updatedAt,url,license,attribution,method}]}`; `title` and `method` are French texts, `kind` is a stable key (`punctuality`) for an app that has its own |
 

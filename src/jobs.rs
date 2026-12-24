@@ -9,10 +9,26 @@ use tokio::time::MissedTickBehavior;
 use tracing::{info, warn};
 
 use crate::app::App;
-use crate::clock::real_now;
-use crate::progress::{SETTLEMENT_HOUR, settle};
-use crate::store::StoreError;
-use crate::time::{local_day, local_hour};
+use crate::core::clock::real_now;
+use crate::core::database::{Database, Result as StoreResult, StoreError};
+use crate::core::time::{Day, local_day, local_hour};
+use crate::modules::notifications::notify;
+use crate::modules::open_data;
+use crate::modules::photos::images;
+use crate::modules::photos::service::delete_files;
+use crate::modules::reports::progress::{SETTLEMENT_HOUR, settle};
+
+impl Database {
+    /// Removes what is past its retention period, module after module. Returns
+    /// the ids of deleted photos, whose files must go too.
+    pub fn purge(&self, now: i64, today: Day) -> StoreResult<Vec<String>> {
+        self.purge_accounts(now, today)?;
+        self.purge_notifications(today)?;
+        self.purge_confirmations(today)?;
+        self.purge_moderation_log(now)?;
+        self.purge_photos(now)
+    }
+}
 
 fn interval(seconds: u64) -> tokio::time::Interval {
     let mut interval = tokio::time::interval(Duration::from_secs(seconds));
@@ -33,7 +49,7 @@ pub fn start(app: &Arc<App>) {
         let mut ticks = interval(30);
         loop {
             ticks.tick().await;
-            if let Err(error) = crate::notify::tick(&notifier).await {
+            if let Err(error) = notify::tick(&notifier).await {
                 warn!(%error, "notifications not sent");
             }
         }
@@ -60,7 +76,7 @@ pub async fn maintain(app: &Arc<App>) -> Result<()> {
     app.store(move |store| {
         shared.punctuality.flush(store)?;
         // A replay stays in its month, whatever the date of the computer.
-        crate::open::export(store, &shared.open_dir(), local_day(network_now))?;
+        open_data::export(store, &shared.open_dir(), local_day(network_now))?;
         shared.history.migrate()?;
         let oldest = network_now - shared.config.history_days * 86_400;
         let removed = shared.history.purge(oldest)?;
@@ -94,7 +110,7 @@ pub async fn maintain(app: &Arc<App>) -> Result<()> {
         })
         .await
         .map_err(flat)?;
-    delete_photo_files(app, photos).await?;
+    delete_files(app, photos).await?;
     delete_orphans(app).await
 }
 
@@ -106,25 +122,14 @@ async fn delete_orphans(app: &Arc<App>) -> Result<()> {
     let found = app
         .store(move |store| {
             let known: HashSet<String> = store.photo_ids()?.into_iter().collect();
-            Ok(crate::photos::orphans(&dir, &known, before))
+            Ok(images::orphans(&dir, &known, before))
         })
         .await
         .map_err(flat)?;
     if !found.is_empty() {
         warn!(count = found.len(), "photo files without a row deleted");
     }
-    delete_photo_files(app, found).await
-}
-
-pub async fn delete_photo_files(app: &Arc<App>, ids: Vec<String>) -> Result<()> {
-    let dir = app.photo_dir();
-    tokio::task::spawn_blocking(move || {
-        for id in ids {
-            crate::photos::delete_files(&dir, &id);
-        }
-    })
-    .await?;
-    Ok(())
+    delete_files(app, found).await
 }
 
 /// Credits the previous service days, from 06:00 on.

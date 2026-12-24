@@ -19,7 +19,9 @@ ENV DATA_DIR=/data
 # Freed memory goes back to the system after a second. The server bounds what it
 # holds by itself; this only keeps the peaks of its threads from adding up.
 # Zero instead of a second costs a third of the requests per second.
-ENV _RJEM_MALLOC_CONF=background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0
+# No huge pages: when a part of one is freed, the whole still counts for the
+# container, 25 MB at rest and 100 MB with 3,000 sockets.
+ENV _RJEM_MALLOC_CONF=background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,thp:never
 VOLUME /data
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=60s CMD ["/bus-backend", "healthcheck"]

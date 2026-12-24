@@ -910,3 +910,15 @@ Vouvoiement. Phrases courtes, présent, sans point d'exclamation. « Bus » dans
 - À l'arrêt, au soleil, le numéro d'un bus se lit au zoom 13.
 
 **À trancher hors design** : nom ; durée d'historique (RGPD) ; stabilité de l'identifiant de véhicule ; seuils de distance et de confirmation, à régler sur de vraies données ; lettre du `route_id` comme zone ; liens d'achat du TEC (`letec.be` n'a pas pu être consulté automatiquement, la source est la fiche App Store).
+
+## 10. Quatre transporteurs (24/12/2026)
+
+Cette section prime sur les précédentes là où elles diffèrent. Portée : « Carte vivante des transports en Belgique : trains, métros, trams et bus. »
+
+- **Transporteur.** Étiquette de texte : nom court sur la couleur du transporteur, contraste d'au moins 4,5:1, bord fin. Jamais de logo. Rien n'est écrit dans l'app : tout vient de `GET /v1/carriers`.
+- **Filtre (4.1).** Bouton entonnoir dans la colonne. Pastilles de 48 pt, transporteurs puis moyens de transport ; coche et bord épais quand elles sont choisies. Sans choix, tout est affiché. La carte d'état indique le nombre de filtres et propose « Tout afficher ». Choix gardé sur l'appareil, distinct de celui du trajet.
+- **Arrêt (4.6).** « Voie » pour un train, « Quai » sinon. Sous l'heure : « heure annoncée par X » ou « heure estimée par Navibee ».
+- **Trajet (4.9).** Ligne de résumé : marche, étiquette quand le transporteur change, dessin, numéro. Plusieurs transporteurs : « Un titre de transport par transporteur ».
+- **Titre (4.10).** Une section par transporteur, ceux du trajet d'abord, lien officiel, pas de prix sans relevé vérifié.
+- **Position estimée (5).** « ~ » devant le numéro, forme creuse, cercle en pointillé de près, dessin à 75 % ; la girouette reste opaque. Jamais de vitesse ni « à l'arrêt ». Vue du pays : points de 1,3 à 2,4 pt selon le zoom, losange pour un retard.
+- **Badge (6.4).** « Tour des réseaux » remplace « Tour de Wallonie ».

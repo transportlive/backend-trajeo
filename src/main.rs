@@ -1,20 +1,20 @@
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use bus_backend::app::App;
-use bus_backend::clock::Clock;
-use bus_backend::config::{Config, FeedMode, PushMode};
-use bus_backend::feed::{live, replay};
-use bus_backend::gtfs::{build, snapshot};
-use bus_backend::push::{ExpoSender, LogSender, PushSender};
-use bus_backend::server::{self, Limits};
-use bus_backend::store::Store;
-use bus_backend::store::sqlite::SqliteStore;
-use bus_backend::{addresses, api, jobs};
+use bus_backend::carriers::{Registry, merge, polling, replay};
+use bus_backend::core::clock::Clock;
+use bus_backend::core::config::{Config, FeedMode, PushMode};
+use bus_backend::core::database::Database;
+use bus_backend::core::server::{self, Limits};
+use bus_backend::modules::addresses;
+use bus_backend::modules::notifications::push::{ExpoSender, LogSender, PushSender};
+use bus_backend::timetable::{build, snapshot};
+use bus_backend::{jobs, router};
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -23,7 +23,8 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 const USAGE: &str = "usage:
   bus-backend [serve]
-  bus-backend build-timetable <gtfs.zip> <timetable.bin>
+  bus-backend build-timetable <carrier> <gtfs.zip> <timetable.bin>
+  bus-backend merge-timetables <network.bin> <timetable.bin>...
   bus-backend build-addresses <openaddress-bewal.zip> <addresses.idx>
   bus-backend set-moderator <account-id> [--revoke] [--confirm]
   bus-backend healthcheck";
@@ -47,7 +48,13 @@ fn main() -> Result<()> {
                 .build()?
                 .block_on(serve(config))
         }
-        ["build-timetable", zip, output] => build_timetable(Path::new(zip), Path::new(output)),
+        ["build-timetable", carrier, zip, output] => {
+            build_timetable(carrier, Path::new(zip), Path::new(output))
+        }
+        ["merge-timetables", output, ref parts @ ..] if !parts.is_empty() => {
+            let parts: Vec<&Path> = parts.iter().map(Path::new).collect();
+            merge_timetables(&parts, Path::new(output))
+        }
         ["build-addresses", zip, output] => build_addresses(Path::new(zip), Path::new(output)),
         ["set-moderator", id, ref options @ ..]
             if options.iter().all(|o| ["--revoke", "--confirm"].contains(o)) =>
@@ -59,13 +66,21 @@ fn main() -> Result<()> {
     }
 }
 
-fn build_timetable(zip: &Path, output: &Path) -> Result<()> {
-    // Shares the memory limit of the server: if it runs out, this process goes.
+/// Shares the memory limit of the server: if it runs out, this process goes.
+fn give_way() {
     let _ = std::fs::write("/proc/self/oom_score_adj", "1000");
+}
+
+fn build_timetable(carrier: &str, zip: &Path, output: &Path) -> Result<()> {
+    give_way();
     let started = Instant::now();
-    let (mut timetable, report) = build::build(&mut build::ZipSource::new(zip)?)?;
+    let import = Registry::enabled(&[])?.get(carrier).context("unknown carrier")?.import();
+    let folder = output.parent().filter(|p| !p.as_os_str().is_empty());
+    let (mut timetable, report) =
+        build::build(&mut build::ZipSource::new(zip)?, &import, folder.or(Some(Path::new("."))))?;
     snapshot::save(&mut timetable, output)?;
     info!(
+        carrier,
         ms = started.elapsed().as_millis() as u64,
         version = timetable.version,
         trips = report.trips,
@@ -75,10 +90,24 @@ fn build_timetable(zip: &Path, output: &Path) -> Result<()> {
     Ok(())
 }
 
+fn merge_timetables(parts: &[&Path], output: &Path) -> Result<()> {
+    give_way();
+    let started = Instant::now();
+    let network = merge::merge_files(parts, output)?;
+    info!(
+        ms = started.elapsed().as_millis() as u64,
+        version = network.version,
+        carriers = network.parts.len(),
+        trips = network.trips.len(),
+        "timetables joined"
+    );
+    Ok(())
+}
+
 /// Builds next to the target, then takes its place: a server that reads the old
 /// file finishes with it and opens the new one.
 fn build_addresses(zip: &Path, output: &Path) -> Result<()> {
-    let _ = std::fs::write("/proc/self/oom_score_adj", "1000");
+    give_way();
     let started = Instant::now();
     let temporary = output.with_extension("new");
     let report = addresses::build::from_zip(zip, &temporary)?;
@@ -107,12 +136,13 @@ fn set_moderator(id: &str, moderator: bool, confirmed: bool) -> Result<()> {
     ensure!(!id.contains('@'), "give the account id (GET /v1/me), not an email address");
     let config = Config::from_env()?;
     let store =
-        SqliteStore::open(&config.data_dir.join("bus.db")).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        Database::open(&config.data_dir.join("bus.db")).map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let user = store.user(id).map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let user = user.context("no account with this id")?;
     let (name, domain) = user.email.split_once('@').unwrap_or_default();
     let email = format!("{}***@{domain}", name.chars().take(2).collect::<String>());
-    let created = bus_backend::time::format_day(bus_backend::time::local_day(user.created_at));
+    let created =
+        bus_backend::core::time::format_day(bus_backend::core::time::local_day(user.created_at));
     println!("{} | {email} | created {created}", user.display_name);
     if !confirmed {
         println!("Nothing changed. Check with this person, then run again with --confirm.");
@@ -136,44 +166,21 @@ fn healthcheck() -> Result<()> {
     Ok(())
 }
 
-/// Path of the snapshot; built first when only the archive is there.
-async fn prepare_timetable(config: &Config) -> Result<PathBuf> {
-    let output = config.data_dir.join("timetable.bin");
-    // The archive downloaded last, else the one provided at installation.
-    let downloaded = config.data_dir.join(live::UPDATE_DIR).join("static.zip");
-    let provided = config.static_gtfs.clone();
-    let zip = if downloaded.is_file() { downloaded } else { provided };
-    let usable = output.clone();
-    if tokio::task::spawn_blocking(move || snapshot::load(&usable).is_ok()).await? {
-        return Ok(output);
-    }
-    let zip = if !zip.is_file() && config.feed_mode == FeedMode::Live {
-        info!("no archive provided: downloading the first one");
-        live::first_archive(config).await?
-    } else {
-        zip
-    };
-    ensure!(zip.is_file(), "no timetable: put the GTFS archive in {}", zip.display());
-    info!("building the timetable");
-    live::build_in_child(&zip, &output).await?;
-    Ok(output)
-}
-
 async fn serve(config: Config) -> Result<()> {
     std::fs::create_dir_all(&config.data_dir)?;
-    let snapshot_path = prepare_timetable(&config).await?;
-    let timetable = tokio::task::spawn_blocking(move || snapshot::load(&snapshot_path)).await??;
+    let carriers = Registry::enabled(&config.carriers)?;
+    let timetable = polling::prepare(&config, &carriers).await?;
     let recording = match config.feed_mode {
-        FeedMode::Replay => Some(replay::Recording::open(&config.replay_dir)?),
+        FeedMode::Replay => Some(replay::Recording::open(&config.carriers_dir, &carriers)?),
         FeedMode::Live => None,
     };
     let clock = recording.as_ref().map_or(Clock::Real, replay::Recording::clock);
     let push: Box<dyn PushSender> = match config.push_mode {
         PushMode::Log => Box::new(LogSender),
-        PushMode::Expo => Box::new(ExpoSender::new(live::client()?, &config)),
+        PushMode::Expo => Box::new(ExpoSender::new(polling::client()?, &config)),
     };
     let store =
-        SqliteStore::open(&config.data_dir.join("bus.db")).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        Database::open(&config.data_dir.join("bus.db")).map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
         .with_context(|| format!("cannot listen on {}", config.listen))?;
@@ -190,13 +197,13 @@ async fn serve(config: Config) -> Result<()> {
     let mut feed = tokio::spawn(async move {
         match recording {
             Some(recording) => replay::run(feeder, engine, recording).await,
-            None => live::run(feeder, engine).await,
+            None => polling::run(feeder, engine).await,
         }
     });
     jobs::start(&app);
 
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let (router, limits) = (api::router(app.clone()), Limits::new(&app.config));
+    let (router, limits) = (router::router(app.clone()), Limits::new(&app.config));
     let mut server =
         tokio::spawn(server::serve(listener, router, limits, async { _ = stopped.await }));
     let outcome = tokio::select! {

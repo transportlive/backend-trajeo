@@ -3,12 +3,12 @@
 mod common;
 
 use axum::http::Method;
-use bus_backend::addresses::build::from_csv;
-use bus_backend::history::block::{Frame, Point};
-use bus_backend::live::frame::UNKNOWN_BYTE;
-use bus_backend::stats::day::{Measure, Quarter};
+use bus_backend::core::time::{format_day, local_time_on, service_origin};
+use bus_backend::modules::addresses::build::from_csv;
+use bus_backend::modules::history::block::{Frame, Point};
+use bus_backend::modules::statistics::day::{Measure, Quarter};
+use bus_backend::modules::vehicles::frame::UNKNOWN_BYTE;
 use bus_backend::testing::DAY;
-use bus_backend::time::{format_day, local_time_on, service_origin};
 use common::*;
 use serde_json::{Value, json};
 
@@ -53,7 +53,7 @@ async fn addresses_and_stops_are_found_together() {
     assert!(mixed.len() <= 4 && mixed.contains(&"stop".to_owned()), "{mixed:?}");
     assert!(mixed.iter().any(|k| k != "stop"), "{mixed:?}");
     let stop = ask(json!({"query": "citadelle"})).await.expect(200);
-    assert_eq!(stop["items"][0]["stopId"], "s-e", "{stop}");
+    assert_eq!(stop["items"][0]["stopId"], "tec:s-e", "{stop}");
 
     assert_eq!(ask(json!({"query": "p"})).await.expect(200), json!({"items": []}));
     assert_eq!(ask(json!({"query": "x".repeat(201)})).await.code(), "bad_request");
@@ -69,13 +69,13 @@ async fn addresses_and_stops_are_found_together() {
     let config = bench.get("/v1/config").await.expect(200);
     let ids: Vec<&Value> =
         config["attributions"].as_array().unwrap().iter().map(|a| &a["id"]).collect();
-    assert_eq!(ids, ["network", "addresses"]);
+    assert_eq!(ids, ["network:tec", "network:stib", "network:delijn", "network:sncb", "addresses"]);
 }
 
 #[tokio::test]
 async fn bodies_follow_the_rules_of_crowding() {
     let bench = Bench::populated();
-    let handle = bench.handle("1-A").await;
+    let handle = bench.handle("tec:1-A").await;
     let token = bench.token("anna").await;
     let report = |body: &str, lat: f64| json!({"vehicleHandle": handle, "body": body, "lat": lat, "lon": 4.014});
     const PATH: &str = "/v1/reports/body";
@@ -95,11 +95,11 @@ async fn bodies_follow_the_rules_of_crowding() {
     assert_eq!(told["body"], json!({"value": "articulated", "reports": 1}));
     let mut bench = bench;
     bench.positions(4.015, now() + 15);
-    let handle = bench.handle("1-A").await;
+    let handle = bench.handle("tec:1-A").await;
     let after = bench.get(&format!("/v1/vehicles/{handle}")).await.expect(200);
     assert_eq!(after["body"]["value"], "articulated");
     let state = bench.app.state();
-    let position = state.vehicles.iter().position(|v| v.trip_id == "1-A").unwrap();
+    let position = state.vehicles.iter().position(|v| v.trip_id == "tec:1-A").unwrap();
     // The last byte but one of a record holds the flags; see `VehicleRecord`.
     assert_eq!(state.vehicles[position].body.value, 2);
 }
@@ -121,7 +121,7 @@ fn fill_history(bench: &Bench, days: std::ops::RangeInclusive<i32>) {
                     flags: 0,
                 }],
             };
-            let routes = [(7, "R1".to_owned())].into();
+            let routes = [(7, "tec:R1".to_owned())].into();
             bench.app.history.import(start, (0..30).map(frame).collect(), routes).unwrap();
         }
     }
@@ -157,11 +157,11 @@ async fn a_zone_counts_passages_and_says_what_was_recorded() {
     assert_eq!(days[0]["observedShare"], 0.083);
     let share = answer["coverage"]["observedShare"].as_f64().unwrap();
     assert!((share - 0.075).abs() < 0.001, "{share}");
-    assert_eq!(answer["routes"][0]["routeId"], "R1");
+    assert_eq!(answer["routes"][0]["routeId"], "tec:R1");
     assert_eq!(answer["routes"][0]["onTimeShare"], 0.0);
 
     let mut other = zone(300.0, from, to);
-    other["routes"] = json!(["R2"]);
+    other["routes"] = json!(["tec:R2"]);
     let none = ask(other.clone()).await.expect(200);
     assert_eq!((&none["passages"], none["days"].as_array().unwrap().len()), (&Value::Null, 9));
     other["routes"] = json!((0..51).map(|i| i.to_string()).collect::<Vec<_>>());
@@ -213,7 +213,7 @@ async fn zones_and_commutes_belong_to_their_user() {
     let (anna, ben) = (bench.token("anna").await, bench.token("ben").await);
     let place = json!({"name": " Home ", "center": {"lat": 50.123456789, "lon": 4.0}, "radiusMeters": 250.4});
     let way = json!({
-        "name": "Work", "fromStopId": "s-a", "toStopId": "D", "routeIds": [], "days": [5, 1],
+        "name": "Work", "fromStopId": "tec:s-a", "toStopId": "tec:D", "routeIds": [], "days": [5, 1],
         "between": ["07:00", "08:30"],
     });
     for (path, body, limit, change) in [
@@ -254,11 +254,11 @@ async fn zones_and_commutes_belong_to_their_user() {
     assert_eq!(list["items"][0]["days"], json!([1, 5]));
     assert_eq!(list["items"][0]["between"], json!(["07:00", "08:30"]));
 
-    let good = json!({"name": "x", "fromStopId": "A", "toStopId": "D", "days": [1], "between": ["07:00", "08:00"]});
+    let good = json!({"name": "x", "fromStopId": "tec:A", "toStopId": "tec:D", "days": [1], "between": ["07:00", "08:00"]});
     for (field, value) in [
         ("name", json!("x".repeat(61))),
         ("fromStopId", json!("none")),
-        ("fromStopId", json!("D")),
+        ("fromStopId", json!("tec:D")),
         ("routeIds", json!(["none"])),
         ("days", json!([])),
         ("days", json!([8])),
@@ -290,8 +290,8 @@ async fn a_dashboard_starts_from_the_favourites() {
         list.iter().map(|w| w["type"].as_str().unwrap().to_owned()).collect()
     };
     assert_eq!(types().await, ["disruptions", "contributions"]);
-    put("/v1/me/favorites/route/R1", json!({})).await.expect(200);
-    put("/v1/me/favorites/stop/s-b", json!({})).await.expect(200);
+    put("/v1/me/favorites/route/tec:R1", json!({})).await.expect(200);
+    put("/v1/me/favorites/stop/tec:s-b", json!({})).await.expect(200);
     let all =
         ["routePunctuality", "routeByHour", "stopReliability", "disruptions", "contributions"];
     assert_eq!(types().await, all);
@@ -299,7 +299,7 @@ async fn a_dashboard_starts_from_the_favourites() {
     const PATH: &str = "/v1/me/dashboard";
     let widget =
         |id: &str, kind: &str, params: Value| json!({"id": id, "type": kind, "params": params});
-    let mine = json!({"widgets": [widget("a", "routeByHour", json!({"routeId": "R2"}))]});
+    let mine = json!({"widgets": [widget("a", "routeByHour", json!({"routeId": "tec:R2"}))]});
     assert_eq!(put(PATH, mine.clone()).await.expect(200), mine);
     assert_eq!(bench.get_as(&anna, PATH).await.expect(200), mine);
     for bad in [
@@ -307,7 +307,7 @@ async fn a_dashboard_starts_from_the_favourites() {
         json!({"widgets": "none"}),
         json!({"widgets": [widget("a", "other", json!({}))]}),
         json!({"widgets": [widget("a", "routeByHour", json!({}))]}),
-        json!({"widgets": [widget("a", "routeByHour", json!({"stopId": "A"}))]}),
+        json!({"widgets": [widget("a", "routeByHour", json!({"stopId": "tec:A"}))]}),
         json!({"widgets": [widget("", "disruptions", json!({}))]}),
         json!({"widgets": [widget("a", "disruptions", json!({})), widget("a", "disruptions", json!({}))]}),
     ] {
@@ -326,7 +326,7 @@ async fn a_dashboard_starts_from_the_favourites() {
 fn fill_statistics(bench: &Bench) {
     let measure = |stop: &str, minute, delay, main| Measure {
         stop: stop.into(),
-        route: "R1".into(),
+        route: "tec:R1".into(),
         minute,
         delay,
         main,
@@ -334,11 +334,11 @@ fn fill_statistics(bench: &Bench) {
     let quarters: Vec<(i64, Quarter)> = (DAY - 20..DAY)
         .map(|day| {
             let measures = vec![
-                measure("B", 482, Some(60), false),
-                measure("C", 484, if day == DAY - 1 { None } else { Some(120) }, true),
-                measure("D", 486, Some(180), false),
+                measure("tec:B", 482, Some(60), false),
+                measure("tec:C", 484, if day == DAY - 1 { None } else { Some(120) }, true),
+                measure("tec:D", 486, Some(180), false),
             ];
-            let crowding = [("R1".to_owned(), [1, 0, 1])].into();
+            let crowding = [("tec:R1".to_owned(), [1, 0, 1])].into();
             let steps = (1 << 30) - 1;
             (service_origin(day) + 8 * 3_600, Quarter { steps, measures, crowding })
         })
@@ -354,26 +354,26 @@ async fn every_widget_has_its_figures() {
     let bench = bench.populate();
     let (anna, ben) = (bench.token("anna").await, bench.token("ben").await);
     bench
-        .call(Method::PUT, "/v1/me/favorites/route/R1", Some(&anna), Some(json!({})))
+        .call(Method::PUT, "/v1/me/favorites/route/tec:R1", Some(&anna), Some(json!({})))
         .await
         .expect(200);
     let area = json!({"name": "B", "center": {"lat": 50.0, "lon": 4.01}, "radiusMeters": 300});
     let area = bench.post_as(&anna, "/v1/me/zones", area).await.expect(201)["id"].clone();
     let way = json!({
-        "name": "w", "fromStopId": "s-a", "toStopId": "s-d", "days": [1, 2, 3, 4, 5],
+        "name": "w", "fromStopId": "tec:s-a", "toStopId": "tec:s-d", "days": [1, 2, 3, 4, 5],
         "between": ["07:00", "08:10"],
     });
     let way = bench.post_as(&anna, "/v1/me/commutes", way).await.expect(201)["id"].clone();
     let board = json!({"widgets": [
-        {"id": "w0", "type": "routePunctuality", "params": {"routeId": "R1"}},
-        {"id": "w1", "type": "routeByHour", "params": {"routeId": "R1"}},
-        {"id": "w2", "type": "stopReliability", "params": {"stopId": "s-b"}},
+        {"id": "w0", "type": "routePunctuality", "params": {"routeId": "tec:R1"}},
+        {"id": "w1", "type": "routeByHour", "params": {"routeId": "tec:R1"}},
+        {"id": "w2", "type": "stopReliability", "params": {"stopId": "tec:s-b"}},
         {"id": "w3", "type": "commute", "params": {"commuteId": way}},
         {"id": "w4", "type": "zoneActivity", "params": {"zoneId": area}},
-        {"id": "w5", "type": "crowdingByHour", "params": {"routeId": "R1"}},
+        {"id": "w5", "type": "crowdingByHour", "params": {"routeId": "tec:R1"}},
         {"id": "w6", "type": "disruptions"},
         {"id": "w7", "type": "contributions"},
-        {"id": "w8", "type": "routeByHour", "params": {"routeId": "R2"}},
+        {"id": "w8", "type": "routeByHour", "params": {"routeId": "tec:R2"}},
     ]});
     let data = async |who: &str, period: &str| {
         let path = format!("/v1/me/dashboard/data?period={period}");
@@ -403,7 +403,7 @@ async fn every_widget_has_its_figures() {
     );
     assert_eq!(
         (&w[2]["data"]["medianDelay"], &w[2]["data"]["routes"][0]["routeId"]),
-        (&json!(60), &json!("R1"))
+        (&json!(60), &json!("tec:R1"))
     );
     let commute = &w[3]["data"];
     assert_eq!((&commute["usualDelay"], &commute["cancelledShare"]), (&json!(180), &json!(0.0)));
@@ -413,7 +413,7 @@ async fn every_widget_has_its_figures() {
     );
     assert_eq!(
         (&commute["departureSample"], &commute["departureRouteId"]),
-        (&json!(14), &json!("R1"))
+        (&json!(14), &json!("tec:R1"))
     );
     assert_eq!(w[4]["data"]["passages"], 10);
     assert_eq!(
@@ -422,7 +422,7 @@ async fn every_widget_has_its_figures() {
     );
     assert_eq!(
         w[6]["data"],
-        json!({"cancelled": 1, "alerts": 1, "routes": [{"routeId": "R1", "cancelled": 1, "alerts": 1}]})
+        json!({"cancelled": 1, "alerts": 1, "routes": [{"routeId": "tec:R1", "cancelled": 1, "alerts": 1}]})
     );
     assert_eq!(
         w[7]["data"],
@@ -472,7 +472,7 @@ async fn replayed_and_real_statistics_are_apart() {
     let live = Bench::populated_with(&settings);
     assert!(!live.dir.path().join("demo").exists());
     assert_eq!(live.get("/v1/history/range").await.expect(200)["demo"], false);
-    let handle = live.handle("1-A").await;
+    let handle = live.handle("tec:1-A").await;
     let token = live.token("anna").await;
     for level in [3, 1] {
         let place = (50.0, 4.014);
@@ -482,6 +482,6 @@ async fn replayed_and_real_statistics_are_apart() {
     }
     live.app.stats.flush().unwrap();
     let hours = live.app.stats.hours(DAY).unwrap();
-    assert_eq!(hours.route("R1").unwrap()[&8].1, [0, 0, 1], "one voice, counted once");
+    assert_eq!(hours.route("tec:R1").unwrap()[&8].1, [0, 0, 1], "one voice, counted once");
     assert_eq!(hours.steps[8], 1);
 }

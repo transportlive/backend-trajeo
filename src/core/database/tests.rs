@@ -1,0 +1,208 @@
+use super::*;
+use crate::modules::accounts::model::{Rotation, User};
+use crate::modules::notifications::model::{Device, Sending};
+use crate::modules::open_data::model::{Punctuality, PunctualityKey};
+use crate::modules::reports::model::Report;
+use crate::modules::zones::model::Zone;
+
+fn store() -> (tempfile::TempDir, Database) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Database::open(&dir.path().join("t.db")).unwrap();
+    (dir, store)
+}
+
+fn user(id: &str) -> User {
+    User {
+        id: id.into(),
+        email: format!("{id}@example.org"),
+        password: String::new(),
+        display_name: id.into(),
+        moderator: false,
+        created_at: 0,
+        terms_version: "1".into(),
+        terms_accepted_at: 0,
+        gamification: true,
+        trust: 1.0,
+    }
+}
+
+#[test]
+fn reused_refresh_token_revokes_the_family() {
+    let (_dir, store) = store();
+    store.create_user(&user("u"), 0).unwrap();
+    store.add_refresh_token(b"a", "u", "f", 100, 0).unwrap();
+    store.add_refresh_token(b"other", "u", "g", 100, 0).unwrap();
+    let done = |session: &str| Rotation::Done { user_id: "u".into(), session: session.into() };
+    assert_eq!(store.rotate_refresh_token(b"a", b"b", 100, 1).unwrap(), done("f"));
+    assert_eq!(store.rotate_refresh_token(b"a", b"c", 100, 1).unwrap(), Rotation::Reused);
+    // The thief's or the owner's newer token is dead too; other sessions live on.
+    assert_eq!(store.rotate_refresh_token(b"b", b"d", 100, 1).unwrap(), Rotation::Unknown);
+    assert_eq!(store.rotate_refresh_token(b"other", b"e", 100, 1).unwrap(), done("g"));
+    assert_eq!(store.rotate_refresh_token(b"e", b"f", 100, 100).unwrap(), Rotation::Unknown);
+}
+
+#[test]
+fn deleting_a_user_deletes_everything() {
+    let (_dir, store) = store();
+    store.create_user(&user("u"), 0).unwrap();
+    assert!(matches!(store.create_user(&user("u"), 0), Err(StoreError::Conflict)));
+    store.add_refresh_token(b"a", "u", "f", 100, 0).unwrap();
+    store.put_device("u", &Device { push_token: "t".into(), platform: "ios".into() }).unwrap();
+    store
+        .put_report(&Report { user_id: "u".into(), trip_id: "1-A".into(), day: 1, level: 1, at: 5 })
+        .unwrap();
+    let zone = Zone { id: "z".into(), name: "home".into(), lat: 50.0, lon: 4.0, radius: 100 };
+    assert!(store.add_zone("u", &zone, 0).unwrap());
+    store.put_dashboard("u", "[]").unwrap();
+    store.delete_user("u").unwrap();
+    assert!(store.zones("u").unwrap().is_empty() && store.dashboard("u").unwrap().is_none());
+    assert!(store.user("u").unwrap().is_none());
+    assert!(store.devices("u").unwrap().is_empty() && store.reports_of("u").unwrap().is_empty());
+    assert_eq!(store.rotate_refresh_token(b"a", b"b", 100, 1).unwrap(), Rotation::Unknown);
+}
+
+/// Tables and indexes with their columns, whatever the layout of the SQL.
+fn structure(db: &Connection) -> Vec<String> {
+    let list = |sql: &str| -> Vec<String> {
+        let mut query = db.prepare(sql).unwrap();
+        query.query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    };
+    list(
+        "SELECT m.type || ' ' || m.name || ' ' || c.name || ' ' || c.type || ' '
+           || c.\"notnull\" || ' ' || ifnull(c.dflt_value, '')
+         FROM sqlite_master m JOIN pragma_table_info(m.name) c ORDER BY 1",
+    )
+    .into_iter()
+    .chain(list("SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY 1"))
+    .collect()
+}
+
+#[test]
+fn a_database_of_the_first_version_is_migrated() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.db");
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(include_str!("../../../tests/fixtures/schema_v1.sql")).unwrap();
+    old.pragma_update(None, "user_version", 1).unwrap();
+    old.execute_batch(
+        "INSERT INTO users VALUES ('u', 'u@example.org', '', 'u', 0, 0, '1', 0, 1, 0.0, 0);
+         INSERT INTO notices (id, photo_id, reason, explanation, received_at)
+         VALUES ('n1', 'p', 'other', '', 1), ('n2', 'p', 'person', '', 2);",
+    )
+    .unwrap();
+    drop(old);
+    for _ in 0..2 {
+        let store = Database::open(&path).unwrap();
+        assert_eq!(
+            store.user("u").unwrap().unwrap().trust,
+            crate::modules::reports::progress::TRUST_FLOOR
+        );
+        let open = store.open_notices(0, 9).unwrap();
+        let ids: Vec<&str> = open.iter().map(|q| q.notice.id.as_str()).collect();
+        assert_eq!(ids, ["n2", "n1"], "someone recognised themselves");
+        let (_dir, new) = self::store();
+        assert_eq!(structure(&store.write()), structure(&new.write()));
+    }
+}
+
+/// Before the version 4 there was one carrier, and its ids had no prefix.
+#[test]
+fn old_ids_get_the_prefix_of_their_carrier() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    let rows = |sql: &str| -> Vec<String> {
+        let store = Database::open(&path).unwrap();
+        store.list(sql, &[], |r| r.get(0)).unwrap()
+    };
+    rows("SELECT id FROM users");
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(
+        r#"INSERT INTO users (id, email, password, display_name, created_at, terms_version,
+             terms_accepted_at, last_active_day) VALUES ('u', 'e', '', 'u', 0, '1', 0, 0);
+         INSERT INTO favorites (user_id, kind, id, alerts, days, created_at)
+           VALUES ('u', 'route', 'H2-1', 1, 1, 0), ('u', 'stop', 'stib:12', 1, 1, 0);
+         INSERT INTO reports VALUES ('u', '1-A', 1, 1, 1);
+         INSERT INTO commutes VALUES
+           ('c', 'u', 'n', 'A', 's-b', '["R1","sncb:2"]', 1, 1, 2, 0),
+           ('d', 'u', 'n', 'A', 'B', '[]', 1, 1, 2, 0);
+         INSERT INTO dashboards VALUES ('u', '[
+           {"id":"a","type":"routeByHour","params":{"routeId":"R1"}},
+           {"id":"b","type":"stopReliability","params":{"stopId":"s-b"}},
+           {"id":"c","type":"commute","params":{"commuteId":"c"}},
+           {"id":"d","type":"disruptions"}]');
+         INSERT INTO photos (id, user_id, route_id, status, license_version, license_accepted_at,
+             open_data, created_at) VALUES ('p', 'u', 'R1', 'approved', '1', 0, 0, 0);
+         INSERT INTO punctuality VALUES ('2026-12', 'R1', 'B', 8, 1, 1, 1);
+         INSERT INTO sent_notifications VALUES
+           ('u', 'delay:1-A:20810', 'route:R1', 1, 1), ('u', 'alert:a1', 'stop:s-b', 1, 1);"#,
+    )
+    .unwrap();
+    old.pragma_update(None, "user_version", 3).unwrap();
+    drop(old);
+    // Twice: a second start changes nothing.
+    for _ in 0..2 {
+        assert_eq!(rows("SELECT id FROM favorites ORDER BY id"), ["stib:12", "tec:H2-1"]);
+        assert_eq!(rows("SELECT trip_id FROM reports"), ["tec:1-A"]);
+        let ways = "SELECT from_stop || ' ' || to_stop || ' ' || routes FROM commutes ORDER BY id";
+        assert_eq!(rows(ways), [r#"tec:A tec:s-b ["tec:R1","sncb:2"]"#, "tec:A tec:B []"]);
+        let board: serde_json::Value =
+            serde_json::from_str(&rows("SELECT widgets FROM dashboards")[0]).unwrap();
+        assert_eq!(
+            board,
+            serde_json::json!([
+                {"id": "a", "type": "routeByHour", "params": {"routeId": "tec:R1"}},
+                {"id": "b", "type": "stopReliability", "params": {"stopId": "tec:s-b"}},
+                {"id": "c", "type": "commute", "params": {"commuteId": "c"}},
+                {"id": "d", "type": "disruptions"},
+            ])
+        );
+        assert_eq!(rows("SELECT route_id FROM photos"), ["tec:R1"]);
+        assert_eq!(rows("SELECT route_id || stop_id FROM punctuality"), ["tec:R1tec:B"]);
+        assert_eq!(
+            rows("SELECT key || ' ' || subject FROM sent_notifications ORDER BY key"),
+            ["alert:tec:a1 stop:tec:s-b", "delay:tec:1-A:20810 route:tec:R1"]
+        );
+    }
+}
+
+#[test]
+fn notifications_are_not_repeated() {
+    let (_dir, store) = store();
+    store.create_user(&user("u"), 0).unwrap();
+    let claim = |key: &str, delay| {
+        store
+            .claim_notification(&Sending { user_id: "u", key, subject: "route:R1", day: 1, delay })
+            .unwrap()
+    };
+    assert!(claim("trip1", 6));
+    assert!(!claim("trip1", 10));
+    assert!(claim("trip1", 11), "five more minutes");
+    assert!(claim("trip2", 6) && claim("trip3", 6) && claim("trip4", 6));
+    assert!(!claim("trip5", 6), "four per line and day");
+}
+
+#[test]
+fn punctuality_adds_up_and_hides_small_cells() {
+    let (_dir, store) = store();
+    let key = |stop: &str| PunctualityKey {
+        month: "2026-12".into(),
+        route_id: "R1".into(),
+        stop_id: stop.into(),
+        hour: 8,
+    };
+    let value = Punctuality { passages: 3, delay_sum: 300, on_time: 2 };
+    store.add_punctuality(&[(key("A"), value), (key("B"), value)]).unwrap();
+    store.add_punctuality(&[(key("A"), value)]).unwrap();
+    let mut csv = Vec::new();
+    assert_eq!(store.export_punctuality("2026-12", 5, &mut csv).unwrap(), 1);
+    assert_eq!(String::from_utf8(csv).unwrap(), "2026-12,R1,A,8,6,100,0.667\n");
+}
+
+#[test]
+fn signing_in_counts_as_activity() {
+    let (_dir, store) = store();
+    store.create_user(&user("u"), 0).unwrap();
+    store.add_refresh_token(b"a", "u", "f", 900 * DAY_SECONDS, 700 * DAY_SECONDS).unwrap();
+    assert!(store.inactive_users(690).unwrap().is_empty());
+    assert_eq!(store.inactive_users(701).unwrap(), ["u"]);
+}

@@ -1,0 +1,13 @@
+//! Compact timetable: built from GTFS, kept in a snapshot file, read by every
+//! module. It knows neither the modules nor the carriers.
+
+pub mod build;
+pub mod days;
+pub mod model;
+pub mod naming;
+pub mod snapshot;
+
+pub use model::Timetable;
+
+#[cfg(test)]
+mod tests;

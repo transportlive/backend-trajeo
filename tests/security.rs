@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Method, Request, header};
-use bus_backend::clock::Clock;
-use bus_backend::ratelimit::{Limiter, Rule};
-use bus_backend::server::{Limits, serve};
+use bus_backend::core::clock::Clock;
+use bus_backend::core::limits::rate::{Limiter, Rule};
+use bus_backend::core::server::{Limits, serve};
 use common::{Answer, Bench, now, passphrase};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -45,8 +45,8 @@ fn f1_an_image_too_large_once_decoded_is_refused() {
     let image = image::ImageBuffer::from_pixel(4_000, 4_000, image::Rgba([7u16, 7, 7, u16::MAX]));
     let mut png = std::io::Cursor::new(Vec::new());
     image::DynamicImage::ImageRgba16(image).write_to(&mut png, image::ImageFormat::Png).unwrap();
-    assert!(png.get_ref().len() < bus_backend::photos::MAX_UPLOAD_BYTES);
-    assert!(bus_backend::photos::decode_upload(png.get_ref()).is_err());
+    assert!(png.get_ref().len() < bus_backend::modules::photos::images::MAX_UPLOAD_BYTES);
+    assert!(bus_backend::modules::photos::images::decode_upload(png.get_ref()).is_err());
 }
 
 async fn listen(bench: &Bench) -> SocketAddr {
@@ -82,7 +82,7 @@ async fn f3_a_flood_of_subscriptions_is_not_answered_one_by_one() {
 #[tokio::test]
 async fn f5_one_address_cannot_announce_a_full_bus() {
     let bench = Bench::populated_with(&PROXIED);
-    let handle = bench.handle("1-A").await;
+    let handle = bench.handle("tec:1-A").await;
     let body = json!({"vehicleHandle": handle, "level": 3, "lat": 50.0, "lon": 4.0141});
     let mut last = Value::Null;
     for i in 0..6 {
@@ -208,7 +208,7 @@ fn picture() -> Vec<u8> {
 
 async fn upload(bench: &Bench, token: &str) -> Answer {
     let mut body = Vec::new();
-    for (name, value) in [("routeId", "R1"), ("licenseVersion", "2026-12")] {
+    for (name, value) in [("routeId", "tec:R1"), ("licenseVersion", "2026-12")] {
         let head = format!("--XX\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n");
         body.extend(head.bytes().chain(value.bytes()).chain(*b"\r\n"));
     }
@@ -306,9 +306,9 @@ async fn f20_personal_data_of_notices_expires() {
     let contact = |days: i64| {
         let app = bench.app.clone();
         async move {
-            let later = bus_backend::clock::real_now() + days * DAY;
+            let later = bus_backend::core::clock::real_now() + days * DAY;
             app.store(move |s| {
-                s.purge(later, bus_backend::time::local_day(later))?;
+                s.purge(later, bus_backend::core::time::local_day(later))?;
                 Ok(s.open_notices(0, 1)?[0].notice.contact_email.clone())
             })
             .await
@@ -330,15 +330,15 @@ async fn f15_a_period_before_the_recording_is_empty() {
 
 #[tokio::test]
 async fn f16_the_month_in_progress_is_not_published() {
-    use bus_backend::store::{Punctuality, PunctualityKey};
+    use bus_backend::modules::open_data::model::{Punctuality, PunctualityKey};
     let bench = Bench::populated();
     bench
         .app
         .store(|s| {
             let key = PunctualityKey {
                 month: "2026-12".into(),
-                route_id: "R1".into(),
-                stop_id: "B".into(),
+                route_id: "tec:R1".into(),
+                stop_id: "tec:B".into(),
                 hour: 8,
             };
             s.add_punctuality(&[(key, Punctuality { passages: 9, delay_sum: 90, on_time: 9 })])

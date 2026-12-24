@@ -1,0 +1,202 @@
+//! Joins the timetables of the carriers into one network, with a single index
+//! space for search, departures and journeys.
+
+mod walks;
+
+use anyhow::{Result, ensure};
+use sha2::{Digest, Sha256};
+
+use crate::core::time::Day;
+use crate::timetable::build::sorted_by_text;
+use crate::timetable::model::*;
+use crate::timetable::{Timetable, snapshot};
+pub use walks::WALK_DETOUR;
+
+/// Longest period covered; the operators publish at most nine months.
+const MAX_DAYS: Day = 400;
+
+/// Changes when the merge itself gives another result.
+const REVISION: u8 = 1;
+
+struct Services {
+    base_day: Day,
+    day_count: u32,
+    bits: Vec<u32>,
+}
+
+/// Adds the parts one after the other: only one is in memory with the network.
+#[derive(Default)]
+pub struct Merger {
+    t: Timetable,
+    services: Vec<Services>,
+    service_count: u32,
+}
+
+impl Merger {
+    pub fn add(&mut self, part: Timetable) -> Result<()> {
+        let t = &mut self.t;
+        ensure!(
+            t.routes.len() + part.routes.len() < usize::from(u16::MAX),
+            "too many routes for the live frame format"
+        );
+        let words = part.day_count.div_ceil(32);
+        ensure!(words > 0 && !part.parts.is_empty(), "not the timetable of a carrier");
+        let strings = t.strings.append(&part.strings);
+        t.search_names.append(&part.search_names);
+        let routes = t.routes.len() as u32;
+        let stops = t.stops.len() as u32;
+        let patterns = t.patterns.len() as u32;
+        let pattern_stops = t.pattern_stops.len() as u32;
+        let trips = t.trips.len() as u32;
+        let suffixes = t.suffixes.len() as u32;
+        let profiles = t.arrivals.len() as u32;
+        let shapes = t.shape_ends.len() as u32;
+        let first_part = t.parts.len() as u32;
+
+        t.parts.extend(part.parts.iter().map(|p| Part {
+            id: p.id + strings,
+            version: p.version + strings,
+            first_route: p.first_route + routes,
+            first_trip: p.first_trip + trips,
+            first_suffix: p.first_suffix + suffixes,
+            ..*p
+        }));
+        t.routes.extend(part.routes.iter().map(|r| Route {
+            id: r.id + strings,
+            short_name: r.short_name + strings,
+            long_name: r.long_name + strings,
+            part: r.part + first_part,
+            ..*r
+        }));
+        t.stops.extend(part.stops.iter().map(|s| Stop {
+            id: s.id + strings,
+            name: s.name + strings,
+            platform: s.platform + strings,
+            parent: if s.parent == NONE { NONE } else { s.parent + stops },
+            part: s.part + first_part as u16,
+            ..*s
+        }));
+        let shift = |list: &[u32], by: u32| -> Vec<u32> { list.iter().map(|v| v + by).collect() };
+        t.children_ends.extend(shift(&part.children_ends, t.children.len() as u32));
+        t.children.extend(shift(&part.children, stops));
+        t.patterns.extend(part.patterns.iter().map(|p| Pattern {
+            route: p.route + routes,
+            shape: p.shape + shapes,
+            first_stop: p.first_stop + pattern_stops,
+            first_trip: p.first_trip + trips,
+            ..*p
+        }));
+        t.pattern_stops.extend(shift(&part.pattern_stops, stops));
+        t.pattern_sequences.extend(&part.pattern_sequences);
+        t.pattern_rules.extend(&part.pattern_rules);
+        t.pattern_along.extend(&part.pattern_along);
+        let is_text = |trip: &Trip| {
+            let route = &part.routes[part.patterns[trip.pattern as usize].route as usize];
+            part.parts[route.part as usize].suffix_count > 0
+        };
+        t.trips.extend(part.trips.iter().map(|trip| Trip {
+            low: if is_text(trip) { trip.low + suffixes } else { trip.low },
+            profile: trip.profile + profiles,
+            headsign: trip.headsign + strings,
+            pattern: trip.pattern + patterns,
+            service: trip.service + self.service_count,
+            ..*trip
+        }));
+        t.trips_by_id.extend(shift(&part.trips_by_id, trips));
+        t.suffixes.extend(shift(&part.suffixes, strings));
+        t.arrivals.extend(&part.arrivals);
+        t.departures.extend(&part.departures);
+        t.shape_ends.extend(shift(&part.shape_ends, t.shape_bytes.len() as u32));
+        t.shape_bytes.extend(&part.shape_bytes);
+        self.service_count += part.service_bits.len() as u32 / words;
+        let (base_day, day_count) = (part.base_day, part.day_count);
+        self.services.push(Services { base_day, day_count, bits: part.service_bits });
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<Timetable> {
+        ensure!(!self.t.trips.is_empty(), "no timetable at all");
+        self.join_calendars();
+        let mut t = self.t;
+        let mut uses = vec![Vec::new(); t.stops.len()];
+        for (index, pattern) in t.patterns.iter().enumerate() {
+            let bit = kind_bit(t.routes[pattern.route as usize].kind);
+            for (position, i) in pattern.stops().enumerate() {
+                let stop = t.pattern_stops[i] as usize;
+                uses[stop].push(StopUse { pattern: index as u32, position: position as u32 });
+                t.stops[stop].kinds |= bit;
+            }
+        }
+        for list in &uses {
+            t.uses.extend(list);
+            t.uses_ends.push(t.uses.len() as u32);
+        }
+        for at in 0..t.stops.len() {
+            let Stop { parent, kinds, .. } = t.stops[at];
+            if parent != NONE {
+                t.stops[parent as usize].kinds |= kinds;
+            }
+        }
+        walks::add(&mut t);
+
+        let route_text = |i: u32| t.strings.get(t.routes[i as usize].id).to_owned();
+        t.routes_by_id = sorted_by_text(t.routes.len(), route_text);
+        let stop_text = |i: u32| t.strings.get(t.stops[i as usize].id).to_owned();
+        t.stops_by_id = sorted_by_text(t.stops.len(), stop_text);
+        t.version = version_of(&t);
+        Ok(t)
+    }
+
+    /// Puts all the services on the same days.
+    fn join_calendars(&mut self) {
+        let t = &mut self.t;
+        t.base_day = self.services.iter().map(|s| s.base_day).min().unwrap_or(0);
+        let last = t.parts.iter().map(|p| p.last_day).max().unwrap_or(0);
+        t.last_day = last.min(t.base_day + MAX_DAYS);
+        t.day_count = (t.last_day - t.base_day + 1).max(1) as u32;
+        let words = t.day_count.div_ceil(32) as usize;
+        t.service_bits.reserve(self.service_count as usize * words);
+        for services in self.services.drain(..) {
+            let shift = (services.base_day - t.base_day) as usize;
+            for old in services.bits.chunks(services.day_count.div_ceil(32) as usize) {
+                let first = t.service_bits.len();
+                t.service_bits.resize(first + words, 0);
+                let days = (services.day_count as usize).min(t.day_count as usize - shift);
+                for day in (0..days).filter(|d| old[d / 32] >> (d % 32) & 1 == 1) {
+                    let day = day + shift;
+                    t.service_bits[first + day / 32] |= 1 << (day % 32);
+                }
+            }
+        }
+    }
+}
+
+/// The one of the carrier when it is alone, else a digest of them all.
+fn version_of(t: &Timetable) -> String {
+    let versions: Vec<&str> = t.parts.iter().map(|p| t.text(p.version)).collect();
+    if let [only] = versions[..] {
+        return only.to_owned();
+    }
+    let digest = Sha256::digest(format!("{REVISION} {}", versions.join(" ")));
+    digest[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn merge(parts: Vec<Timetable>) -> Result<Timetable> {
+    let mut merger = Merger::default();
+    parts.into_iter().try_for_each(|part| merger.add(part))?;
+    merger.finish()
+}
+
+/// Merges files. A damaged one is left out: the other carriers go on.
+pub fn merge_files(inputs: &[&std::path::Path], output: &std::path::Path) -> Result<Timetable> {
+    let mut merger = Merger::default();
+    for input in inputs {
+        match snapshot::load(input) {
+            Ok(part) => merger.add(part)?,
+            Err(error) => tracing::warn!(%error, file = %input.display(), "timetable left out"),
+        }
+    }
+    let mut network = merger.finish()?;
+    snapshot::save(&mut network, output)?;
+    Ok(network)
+}

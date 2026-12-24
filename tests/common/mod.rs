@@ -7,17 +7,21 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use bus_backend::api::router;
 use bus_backend::app::App;
-use bus_backend::clock::Clock;
-use bus_backend::config::Config;
-use bus_backend::feed::parse::{Observation, RawTripUpdate, RawVehicle, alerts};
-use bus_backend::geo::Point5;
-use bus_backend::live::engine::Engine;
-use bus_backend::push::{Outcome, PushMessage, PushSender, SendFuture};
-use bus_backend::store::sqlite::SqliteStore;
+use bus_backend::carriers::Registry;
+use bus_backend::carriers::gtfs_rt::alerts;
+use bus_backend::carriers::model::{Observation, RawTripUpdate, RawVehicle};
+use bus_backend::carriers::tec::model::IMPORT;
+use bus_backend::core::clock::Clock;
+use bus_backend::core::config::Config;
+use bus_backend::core::database::Database;
+use bus_backend::core::geo::Point5;
+use bus_backend::core::time::service_origin;
+use bus_backend::modules::notifications::push::{Outcome, PushMessage, PushSender, SendFuture};
+use bus_backend::modules::vehicles::engine::Engine;
+use bus_backend::router::router;
 use bus_backend::testing::{DAY, line_timetable};
-use bus_backend::time::service_origin;
+use bus_backend::timetable::Timetable;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -82,6 +86,7 @@ pub fn bus(trip: &str, route: &str, lat: f64, lon: f64, time: i64) -> RawVehicle
         sequence: None,
         stopped: false,
         time,
+        ..RawVehicle::default()
     }
 }
 
@@ -91,6 +96,16 @@ impl Bench {
     }
 
     pub fn with(settings: &[(&str, &str)], clock: Clock) -> Self {
+        Self::of(settings, clock, line_timetable(), bus_backend::testing::carriers())
+    }
+
+    /// With other carriers and their timetable.
+    pub fn of(
+        settings: &[(&str, &str)],
+        clock: Clock,
+        timetable: Timetable,
+        carriers: Registry,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().to_string_lossy().into_owned();
         let config = Config::from_lookup(&|name| {
@@ -106,13 +121,14 @@ impl Bench {
         })
         .unwrap();
         let outbox = Outbox::default();
-        let store = SqliteStore::open(&dir.path().join("bus.db")).unwrap();
-        let (app, engine) = App::new(
+        let store = Database::open(&dir.path().join("bus.db")).unwrap();
+        let (app, engine) = App::with_carriers(
             config,
             clock,
-            Arc::new(line_timetable()),
+            Arc::new(timetable),
             Arc::new(store),
             Box::new(outbox.clone()),
+            carriers,
         )
         .unwrap();
         Self { router: router(app.clone()), app, engine, outbox, dir }
@@ -134,22 +150,28 @@ impl Bench {
 
     pub fn populate(mut self) -> Self {
         let observed = Observation { sequence: 2, delay: 60, time: now() - 60 };
-        self.engine.set_updates(vec![
-            RawTripUpdate {
-                trip_id: "1-A".into(),
-                day: DAY,
-                cancelled: false,
-                observations: vec![observed],
-                skipped: vec![],
-            },
-            RawTripUpdate {
-                trip_id: "2-A".into(),
-                day: DAY,
-                cancelled: true,
-                observations: vec![],
-                skipped: vec![],
-            },
-        ]);
+        self.engine.set_updates(
+            "tec",
+            now(),
+            vec![
+                RawTripUpdate {
+                    trip_id: "tec:1-A".into(),
+                    day: DAY,
+                    cancelled: false,
+                    observations: vec![observed],
+                    skipped: vec![],
+                    ..RawTripUpdate::default()
+                },
+                RawTripUpdate {
+                    trip_id: "tec:2-A".into(),
+                    day: DAY,
+                    cancelled: true,
+                    observations: vec![],
+                    skipped: vec![],
+                    ..RawTripUpdate::default()
+                },
+            ],
+        );
         let feed = format!(
             r#"{{"header":{{"timestamp":{0}}},"entity":[{{"id":"a1","alert":{{
             "activePeriod":[{{"start":{0}}}],
@@ -158,7 +180,11 @@ impl Bench {
             "url":{{"translation":[{{"language":"fr","text":"javascript:alert(1)"}}]}}}}}}]}}"#,
             now() - 60
         );
-        self.engine.set_alerts(now(), alerts(feed.as_bytes()).unwrap().items);
+        self.engine.set_alerts(
+            "tec",
+            now(),
+            alerts(feed.as_bytes(), &IMPORT.naming).unwrap().items,
+        );
         self.positions(4.014, now());
         self
     }
@@ -166,8 +192,12 @@ impl Bench {
     /// Moves the first bus and publishes.
     pub fn positions(&mut self, lon: f64, time: i64) {
         self.engine.set_vehicles(
+            "tec",
             time,
-            vec![bus("1-A", "R1", 50.0, lon, time), bus("3-A", "R2", 50.01, 4.02, time)],
+            vec![
+                bus("tec:1-A", "tec:R1", 50.0, lon, time),
+                bus("tec:3-A", "tec:R2", 50.01, 4.02, time),
+            ],
         );
         let state = self.engine.refresh(time);
         self.app.publish(state);
@@ -246,4 +276,34 @@ pub fn registration(name: &str) -> Value {
         "birthDate": "1990-05-17",
         "termsVersion": "2026-12",
     })
+}
+
+pub fn picture() -> Vec<u8> {
+    let image = image::RgbImage::from_fn(800, 600, |x, y| image::Rgb([x as u8, y as u8, 90]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+pub async fn upload(bench: &Bench, token: &str, image: &[u8], license: &str) -> Answer {
+    let mut body = Vec::new();
+    let fields = [("routeId", "tec:R1"), ("vehicleModel", "Citaro"), ("licenseVersion", license)];
+    for (name, value) in fields {
+        let head = format!("--XX\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n");
+        body.extend(head.bytes().chain(value.bytes()).chain(*b"\r\n"));
+    }
+    body.extend(
+        b"--XX\r\nContent-Disposition: form-data; name=\"image\"; filename=\"../../x.png\"\r\n",
+    );
+    body.extend(b"Content-Type: image/png\r\n\r\n");
+    body.extend(image);
+    body.extend(b"\r\n--XX--\r\n");
+    let request = Request::post("/v1/photos")
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=XX")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"));
+    bench.send(request.body(Body::from(body)).unwrap()).await
+}
+
+pub fn stored_files(bench: &Bench) -> usize {
+    std::fs::read_dir(bench.dir.path().join("photos")).unwrap().count()
 }

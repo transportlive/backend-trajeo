@@ -1,39 +1,40 @@
 //! Shared state of the server.
 
+use std::ops::Deref;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
-use std::sync::{Arc, Mutex};
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use arc_swap::ArcSwap;
 use tokio::sync::{Semaphore, watch};
 use tracing::warn;
 
-use crate::addresses::AddressBook;
-use crate::auth::Tokens;
-use crate::clock::Clock;
-use crate::config::Config;
-use crate::crowding::Board;
-use crate::gtfs::Timetable;
-use crate::history::recorder::History;
-use crate::live::engine::{Engine, LiveState};
-use crate::open::PunctualityBook;
-use crate::plan::raptor::Scratch;
-use crate::push::PushSender;
-use crate::ratelimit::{Limiter, SocketCount};
-use crate::slots::Slots;
-use crate::stats::Stats;
-use crate::stats::area::ZoneCache;
-use crate::store::{Store, StoreError};
-use crate::tickets::Tickets;
-use crate::transfers::Transfers;
-
-/// An older feed means that nothing is being observed.
-const FRESH_FEED: i64 = 120;
+use crate::carriers::Registry;
+use crate::carriers::model::FeedKind;
+use crate::core::clock::Clock;
+use crate::core::config::Config;
+use crate::core::context::Core;
+use crate::core::database::Database;
+use crate::core::http::cached::Packed;
+use crate::core::limits::rate::SocketCount;
+use crate::core::limits::slots::Slots;
+use crate::modules::accounts::credentials::Tokens;
+use crate::modules::addresses::AddressBook;
+use crate::modules::history::recorder::History;
+use crate::modules::notifications::push::PushSender;
+use crate::modules::open_data::PunctualityBook;
+use crate::modules::planner::service::Planners;
+use crate::modules::reports::crowding::Board;
+use crate::modules::statistics::Stats;
+use crate::modules::statistics::area::ZoneCache;
+use crate::modules::tickets::model::{self as tickets, TicketBook};
+use crate::modules::vehicles::engine::Engine;
+use crate::modules::vehicles::model::LiveState;
+use crate::timetable::Timetable;
 
 pub struct App {
-    pub config: Config,
-    pub clock: Clock,
+    core: Arc<Core>,
     live: ArcSwap<LiveState>,
     /// Generation of the last published state; wakes the sockets.
     pub refreshed: watch::Sender<u64>,
@@ -41,13 +42,13 @@ pub struct App {
     pub history: History,
     pub punctuality: PunctualityBook,
     pub stats: Stats,
-    store: Arc<dyn Store>,
     pub tokens: Tokens,
     pub push: Box<dyn PushSender>,
-    pub limiter: Limiter,
     pub sockets: AtomicUsize,
     pub sockets_per_ip: SocketCount,
-    pub tickets: Tickets,
+    /// The carriers in service.
+    pub carriers: Registry,
+    pub tickets: TicketBook,
     pub planners: Planners,
     pub addresses: AddressBook,
     /// A search reads the whole street directory: some milliseconds of work.
@@ -58,38 +59,18 @@ pub struct App {
     pub image_slots: Slots,
     /// Uploads being received, 5 MB each.
     pub uploads: Semaphore,
-    /// Large answers built in memory: history and dataset exports.
-    pub bulk_slots: Slots,
-    /// Large answers on their way to a reader.
-    pub transfers: Transfers,
-    /// Answers already built that wait for room.
-    pub queue: Transfers,
-    /// Reading a month of history or a year of statistics: a single reserve for
-    /// zones and dashboards, whose memory adds up.
-    pub reading_slots: Slots,
     pub zone_cache: ZoneCache,
+    /// Every app asks for all the lines when it starts.
+    pub routes_answer: Packed,
 }
 
-/// Search buffers (about 7 MB each), one per simultaneous search.
-pub struct Planners {
-    pub slots: Slots,
-    pool: Mutex<Vec<Scratch>>,
-}
+/// `app.config`, `app.clock`, `app.limiter`, `app.store(..)` and the other shared
+/// foundations are reached directly.
+impl Deref for App {
+    type Target = Core;
 
-impl Planners {
-    fn new(count: usize) -> Self {
-        Self { slots: Slots::new(count), pool: Mutex::new(Vec::new()) }
-    }
-
-    pub fn with<T>(&self, timetable: &Timetable, run: impl FnOnce(&mut Scratch) -> T) -> T {
-        let (stops, patterns) = (timetable.stops.len(), timetable.patterns.len());
-        let taken = self.pool.lock().unwrap_or_else(|e| e.into_inner()).pop();
-        let mut scratch = taken
-            .filter(|s| s.fits(stops, patterns))
-            .unwrap_or_else(|| Scratch::new(stops, patterns));
-        let result = run(&mut scratch);
-        self.pool.lock().unwrap_or_else(|e| e.into_inner()).push(scratch);
-        result
+    fn deref(&self) -> &Core {
+        &self.core
     }
 }
 
@@ -98,11 +79,23 @@ impl App {
         config: Config,
         clock: Clock,
         timetable: Arc<Timetable>,
-        store: Arc<dyn Store>,
+        database: Arc<Database>,
         push: Box<dyn PushSender>,
     ) -> Result<(Arc<Self>, Engine)> {
+        let carriers = Registry::enabled(&config.carriers)?;
+        Self::with_carriers(config, clock, timetable, database, push, carriers)
+    }
+
+    pub fn with_carriers(
+        config: Config,
+        clock: Clock,
+        timetable: Arc<Timetable>,
+        database: Arc<Database>,
+        push: Box<dyn PushSender>,
+        carriers: Registry,
+    ) -> Result<(Arc<Self>, Engine)> {
         let board = Arc::new(Board::default());
-        let engine = Engine::new(timetable, board.clone());
+        let engine = Engine::new(timetable, board.clone(), &carriers);
         // Replayed samples never mix with what was really measured.
         let recorded = config.recorded_dir();
         let app = Self {
@@ -111,29 +104,29 @@ impl App {
             board,
             history: History::open(&recorded.join("history"))?,
             stats: Stats::open(&recorded.join("stats"), clock.now())?,
-            clock,
             punctuality: PunctualityBook::default(),
-            store,
             tokens: Tokens::new(&config.jwt_secret.0)?,
             push,
-            limiter: Limiter::new(config.rate_factor),
             sockets: AtomicUsize::new(0),
             sockets_per_ip: SocketCount::default(),
-            tickets: Tickets::load(config.tickets_file.as_deref())?,
+            tickets: tickets::load(&carriers, &config.carriers_dir)?,
+            carriers,
             planners: Planners::new(config.workers),
             addresses: AddressBook::new(config.address_index.clone()),
             address_slots: Slots::new(2),
             password_slots: Slots::new(2),
             image_slots: Slots::new(1),
             uploads: Semaphore::new(8),
-            bulk_slots: Slots::new(3),
-            transfers: Transfers::new(32 << 20),
-            queue: Transfers::new(8 << 20),
-            reading_slots: Slots::new(2),
             zone_cache: ZoneCache::default(),
-            config,
+            routes_answer: Packed::default(),
+            core: Arc::new(Core::new(config, clock, database)),
         };
         Ok((Arc::new(app), engine))
+    }
+
+    /// The part of the state that does not depend on any module.
+    pub fn core(&self) -> Arc<Core> {
+        self.core.clone()
     }
 
     pub fn state(&self) -> Arc<LiveState> {
@@ -150,24 +143,13 @@ impl App {
         }
         let now = self.clock.now();
         // The state is published even when the operator does not answer.
-        let is_watching = now - state.feed_time <= FRESH_FEED;
+        let is_watching =
+            state.feeds.iter().any(|f| f.kind == FeedKind::TripUpdates && f.is_fresh(now));
         if !self.config.is_demo()
             && let Err(error) = self.stats.tick(now, is_watching)
         {
             warn!(%error, "statistics not written");
         }
-    }
-
-    /// Runs database work on a blocking thread.
-    pub async fn store<T, F>(&self, work: F) -> std::result::Result<T, StoreError>
-    where
-        T: Send + 'static,
-        F: FnOnce(&dyn Store) -> crate::store::Result<T> + Send + 'static,
-    {
-        let store = self.store.clone();
-        tokio::task::spawn_blocking(move || work(&*store))
-            .await
-            .map_err(|_| StoreError::Other(anyhow!("database task failed")))?
     }
 
     pub fn photo_dir(&self) -> PathBuf {
@@ -176,14 +158,5 @@ impl App {
 
     pub fn open_dir(&self) -> PathBuf {
         self.config.data_dir.join("open")
-    }
-
-    pub fn dataset_date(&self) -> String {
-        crate::time::format_day(self.state().timetable.dataset_day)
-    }
-
-    /// Mention required by the licence. The date follows the loaded dataset.
-    pub fn attribution(&self) -> String {
-        format!("Source: LETEC – Open Data – {}", self.dataset_date())
     }
 }

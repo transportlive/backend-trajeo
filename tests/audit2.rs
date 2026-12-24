@@ -5,15 +5,16 @@ mod common;
 
 use axum::body::Body;
 use axum::http::{Method, Request, header};
-use bus_backend::addresses::build::from_csv;
-use bus_backend::clock::{Clock, real_now};
-use bus_backend::history::block::{Frame, Point};
-use bus_backend::live::frame::UNKNOWN_BYTE;
-use bus_backend::stats::Stats;
-use bus_backend::stats::day::{Measure, Quarter};
-use bus_backend::store::{Notice, Photo, PhotoStatus, Store, User};
+use bus_backend::core::clock::{Clock, real_now};
+use bus_backend::core::time::{Day, local_time_on, parse_iso_date, service_origin};
+use bus_backend::modules::accounts::model::User;
+use bus_backend::modules::addresses::build::from_csv;
+use bus_backend::modules::history::block::{Frame, Point};
+use bus_backend::modules::photos::model::{Notice, Photo, PhotoStatus};
+use bus_backend::modules::statistics::Stats;
+use bus_backend::modules::statistics::day::{Measure, Quarter};
+use bus_backend::modules::vehicles::frame::UNKNOWN_BYTE;
 use bus_backend::testing::DAY;
-use bus_backend::time::{Day, local_time_on, parse_iso_date, service_origin};
 use common::{Answer, Bench, now, passphrase};
 use serde_json::{Value, json};
 
@@ -120,7 +121,7 @@ fn fill_history(bench: &Bench, days: std::ops::RangeInclusive<Day>, buses: u32) 
                 })
                 .collect(),
         };
-        let routes = (0..buses).map(|bus| (7 + bus, "R1".to_owned())).collect();
+        let routes = (0..buses).map(|bus| (7 + bus, "tec:R1".to_owned())).collect();
         bench.app.history.import(start, (0..30).map(frame).collect(), routes).unwrap();
     }
     bench.app.history.index(0).unwrap();
@@ -184,7 +185,7 @@ async fn n6_the_film_can_be_turned_off_without_the_statistics() {
 #[tokio::test]
 async fn n8_a_body_needs_someone_who_is_there() {
     let bench = Bench::populated();
-    let handle = bench.handle("1-A").await;
+    let handle = bench.handle("tec:1-A").await;
     let told = async |device: &str, place: Value| {
         let mut body = json!({"vehicleHandle": handle, "body": "articulated"});
         body.as_object_mut().unwrap().extend(place.as_object().unwrap().clone());
@@ -204,7 +205,7 @@ async fn n8_a_body_needs_someone_who_is_there() {
 async fn n9_only_checked_reports_enter_the_statistics() {
     let settings = [("FEED_MODE", "live"), ("BMC_PARTNER_KEY", "test-value")];
     let bench = Bench::populated_with(&settings);
-    let handle = bench.handle("1-A").await;
+    let handle = bench.handle("tec:1-A").await;
     let (anna, ben) = (bench.token("anna").await, bench.token("ben").await);
     let path = "/v1/reports/crowding";
     let far = json!({"vehicleHandle": handle, "level": 3});
@@ -213,7 +214,7 @@ async fn n9_only_checked_reports_enter_the_statistics() {
     bench.post_as(&ben, path, near).await.expect(200);
     bench.app.stats.flush().unwrap();
     let hours = bench.app.stats.hours(DAY).unwrap();
-    assert_eq!(hours.route("R1").unwrap()[&8].1, [1, 0, 0]);
+    assert_eq!(hours.route("tec:R1").unwrap()[&8].1, [1, 0, 0]);
 }
 
 /// After a month or two, nothing tells what happened to one bus on one day.
@@ -224,27 +225,28 @@ fn n10_counters_of_a_single_passage_do_not_last() {
     let today = parse_iso_date("2026-12-23").unwrap();
     let measure = |stop: &str, delay| Measure {
         stop: stop.into(),
-        route: "R1".into(),
+        route: "tec:R1".into(),
         minute: 482,
         delay: Some(delay),
-        main: stop == "B",
+        main: stop == "tec:B",
     };
     // One bus a day through B at 8, and one, once, through C at 22.
     let mut quarters: Vec<(i64, Quarter)> = (today - 80..=today)
         .map(|day| {
-            let quarter = Quarter { steps: 7, measures: vec![measure("B", 60)], ..<_>::default() };
+            let quarter =
+                Quarter { steps: 7, measures: vec![measure("tec:B", 60)], ..<_>::default() };
             (local_time_on(day, 8), quarter)
         })
         .collect();
-    let rare = Quarter { steps: 7, measures: vec![measure("C", 900)], ..<_>::default() };
+    let rare = Quarter { steps: 7, measures: vec![measure("tec:C", 900)], ..<_>::default() };
     quarters.push((local_time_on(today - 75, 22), rare));
     stats.write(&quarters).unwrap();
     stats.purge(today, 30).unwrap();
-    let ids = ["B".to_owned(), "C".to_owned()];
+    let ids = ["tec:B".to_owned(), "tec:C".to_owned()];
     for day in today - 80..=today - 62 {
         let hours = stats.hours(day).unwrap();
         assert!(hours.stops(&ids).unwrap().is_empty(), "a single passage {} days ago", today - day);
-        assert!(hours.route("R1").unwrap().is_empty());
+        assert!(hours.route("tec:R1").unwrap().is_empty());
     }
     let recent = stats.hours(today - 10).unwrap();
     assert_eq!(recent.stops(&ids).unwrap().len(), 1, "the last month is whole");
@@ -313,7 +315,7 @@ async fn f13_every_network_is_heard_first() {
     let bench = Bench::new();
     let shown = bench
         .app
-        .store(|s: &dyn Store| {
+        .store(|s: &bus_backend::core::database::Database| {
             let time = real_now();
             let user = User {
                 id: "u".into(),
@@ -332,7 +334,7 @@ async fn f13_every_network_is_heard_first() {
                 id: "p".into(),
                 user_id: "u".into(),
                 credit: "a".into(),
-                route_id: "R1".into(),
+                route_id: "tec:R1".into(),
                 vehicle_model: None,
                 status: PhotoStatus::Pending,
                 reason: None,

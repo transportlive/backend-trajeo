@@ -6,9 +6,11 @@
 
 use std::collections::HashMap;
 
-use crate::gtfs::Timetable;
-use crate::gtfs::build::{Report, build};
-use crate::time::Day;
+use crate::carriers::merge::merge;
+use crate::carriers::{Carrier, Registry, tec};
+use crate::core::time::Day;
+use crate::timetable::Timetable;
+use crate::timetable::build::{Report, build};
 
 /// 2026-12-23.
 pub const DAY: Day = 20_810;
@@ -113,12 +115,31 @@ pub fn fixture() -> HashMap<&'static str, String> {
     ])
 }
 
+/// The timetable of the first carrier, made from some files, as the only one of
+/// the network.
+///
+/// # Panics
+/// When the files are not a valid timetable.
+pub fn network_of(mut files: HashMap<&'static str, String>) -> (Timetable, Report) {
+    let import = tec::Tec.import();
+    let (part, report) = build(&mut files, &import, None).expect("valid files");
+    (merge(vec![part]).expect("a valid network"), report)
+}
+
 /// # Panics
 /// When the fixture is broken.
 pub fn build_fixture() -> (Timetable, Report) {
-    build(&mut fixture()).expect("the fixture is valid")
+    network_of(fixture())
 }
 
 pub fn line_timetable() -> Timetable {
     build_fixture().0
+}
+
+/// All the carriers, as in production.
+///
+/// # Panics
+/// Never: an empty list is valid.
+pub fn carriers() -> Registry {
+    Registry::enabled(&[]).expect("all of them")
 }
