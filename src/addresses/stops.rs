@@ -1,0 +1,93 @@
+//! Stops scored on the scale of the addresses, so that both can be merged.
+
+use super::text::{Word, is_filler, name_words, parse_query, word_cost};
+use crate::geo::distance;
+use crate::gtfs::Timetable;
+use crate::gtfs::model::NONE;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StopHit {
+    pub stop: u32,
+    /// Same scale as `Hit::cost`.
+    pub cost: u32,
+}
+
+/// Words of the name that were not typed.
+const EXTRA_WORD: u32 = 15;
+const MISSING_FILLER: u32 = 30;
+
+fn name_cost(words: &[Word], name: &[String]) -> Option<u32> {
+    let mut covered = vec![false; name.len()];
+    let mut total = 0;
+    for (at, word) in words.iter().enumerate() {
+        let open = at + 1 == words.len();
+        let best = name
+            .iter()
+            .enumerate()
+            .filter_map(|(i, target)| {
+                let readings = word.readings.iter().enumerate();
+                let costs =
+                    readings.filter_map(|(r, text)| word_cost(text, target, open && r == 0));
+                costs.min().map(|cost| (cost, i))
+            })
+            .min();
+        match best {
+            Some((cost, i)) => {
+                covered[i] = true;
+                total += u32::from(cost);
+            }
+            None if word.filler => total += MISSING_FILLER,
+            None => return None,
+        }
+    }
+    let missed = name.iter().zip(&covered).filter(|(w, done)| !**done && !is_filler(w)).count();
+    covered.contains(&true).then_some(total + missed as u32 * EXTRA_WORD)
+}
+
+/// Stations, and stops without one, whose name holds every word. Best first.
+pub fn search_stops(
+    timetable: &Timetable,
+    query: &str,
+    near: Option<(f64, f64)>,
+    limit: usize,
+) -> Vec<StopHit> {
+    let words = parse_query(query);
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let stops = timetable.stops.iter().enumerate();
+    let mut hits: Vec<StopHit> = stops
+        .filter(|(_, s)| s.is_station == 1 || s.parent == NONE)
+        .filter_map(|(index, stop)| {
+            let name = name_words(timetable.search_names.get(index as u32));
+            let away = near.map_or(0, |(lat, lon)| {
+                super::query::distance_cost(distance(lat, lon, stop.lat(), stop.lon()))
+            });
+            Some(StopHit { stop: index as u32, cost: name_cost(&words, &name)? + away })
+        })
+        .collect();
+    hits.sort_unstable_by_key(|h| (h.cost, h.stop));
+    hits.truncate(limit);
+    hits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stops_are_found_by_words_in_any_order() {
+        let t = crate::testing::line_timetable();
+        let names = |query: &str, near| -> Vec<&str> {
+            let hits = search_stops(&t, query, near, 9).into_iter();
+            hits.map(|h| t.text(t.stops[h.stop as usize].name)).collect()
+        };
+        assert_eq!(names("gare namur", None), ["NAMUR Gare"]);
+        assert_eq!(names("namur hopi", None), ["NAMUR Hôpital"]);
+        assert_eq!(names("namur citadele", None), ["NAMUR Citadelle"]);
+        assert!(names("namur zoo", None).is_empty() && names("", None).is_empty());
+        assert!(names("de", None).is_empty(), "a small word alone matches nothing");
+        assert_eq!(names("namur", Some((50.05, 4.02)))[0], "NAMUR Hôpital");
+        assert_eq!(names("namur", None).len(), 6, "stations only");
+    }
+}

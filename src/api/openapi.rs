@@ -1,0 +1,276 @@
+//! OpenAPI description, generated from one table. A test in `tests/network.rs`
+//! checks that every operation listed here is really served.
+
+use std::sync::LazyLock;
+
+use axum::http::header::CONTENT_TYPE;
+use axum::response::IntoResponse;
+use serde_json::{Value, json};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Access {
+    Public,
+    User,
+    Moderator,
+}
+use Access::{Moderator, Public, User};
+
+struct Operation {
+    method: &'static str,
+    path: &'static str,
+    access: Access,
+    summary: &'static str,
+    /// Query parameters; a leading `!` marks a required one.
+    query: &'static str,
+    /// Fields of the JSON body, same convention.
+    body: &'static str,
+}
+
+const fn op(
+    method: &'static str,
+    path: &'static str,
+    access: Access,
+    summary: &'static str,
+    query: &'static str,
+    body: &'static str,
+) -> Operation {
+    Operation { method, path, access, summary, query, body }
+}
+
+const OPERATIONS: &[Operation] = &[
+    op("get", "/v1/config", Public, "Server settings the app needs at start", "", ""),
+    op("get", "/v1/vehicles", Public, "Vehicles on the road", "bbox routes", ""),
+    op("get", "/v1/vehicles/{handle}", Public, "One vehicle, its shape and next stops", "", ""),
+    op("get", "/v1/live", Public, "WebSocket with binary live frames", "", ""),
+    op("get", "/v1/routes", Public, "All routes, in index order", "", ""),
+    op("get", "/v1/routes/{id}", Public, "One route: shapes, stops, alerts", "lang", ""),
+    op("get", "/v1/stops", Public, "Stops in an area", "!bbox kinds", ""),
+    op("get", "/v1/stops/{id}", Public, "One stop or station", "lang", ""),
+    op("get", "/v1/stops/{id}/departures", Public, "Next departures", "limit", ""),
+    op("get", "/v1/search", Public, "Search routes and stops", "!q", ""),
+    op("post", "/v1/geocode", Public, "Search addresses and stops", "", "!query near limit"),
+    op("post", "/v1/geocode/reverse", Public, "Address at a point", "", "!lat !lon"),
+    op("get", "/v1/alerts", Public, "Service alerts", "routeId stopId state lang cursor limit", ""),
+    op("get", "/v1/history/range", Public, "Period that can be replayed", "", ""),
+    op(
+        "get",
+        "/v1/history",
+        Public,
+        "Recorded positions, binary",
+        "!from !to step bbox routes",
+        "",
+    ),
+    op(
+        "post",
+        "/v1/history/zone",
+        Public,
+        "Statistics of the passages through a circle, rounded to 250 m and whole hours",
+        "",
+        "!center !radiusMeters !from !to routes",
+    ),
+    op(
+        "post",
+        "/v1/history/zone/frames",
+        Public,
+        "Recorded positions inside a circle, binary; 404 unless `film` is `all`",
+        "",
+        "!center !radiusMeters !from !to routes",
+    ),
+    op("post", "/v1/plan", Public, "Itineraries", "", "!from !to time arriveBy maxWalkMeters"),
+    op(
+        "post",
+        "/v1/auth/register",
+        Public,
+        "Create an account",
+        "",
+        "!email !password !displayName !birthDate !termsVersion",
+    ),
+    op("post", "/v1/auth/login", Public, "Sign in", "", "!email !password"),
+    op("post", "/v1/auth/refresh", Public, "Rotate the refresh token", "", "!refreshToken"),
+    op("post", "/v1/auth/logout", Public, "End the session", "", "!refreshToken"),
+    op("get", "/v1/me", User, "Own account", "", ""),
+    op(
+        "patch",
+        "/v1/me",
+        User,
+        "Change the account",
+        "",
+        "displayName gamification email currentPassword newPassword",
+    ),
+    op("delete", "/v1/me", User, "Delete the account and its data", "", "!currentPassword"),
+    op("get", "/v1/me/export", User, "All personal data", "", ""),
+    op("get", "/v1/me/favorites", User, "Favourites", "", ""),
+    op("get", "/v1/me/favorites/{kind}/{id}", User, "One favourite", "", ""),
+    op("put", "/v1/me/favorites/{kind}/{id}", User, "Add or change a favourite", "", "notify"),
+    op("delete", "/v1/me/favorites/{kind}/{id}", User, "Remove a favourite", "", ""),
+    op("post", "/v1/me/devices", User, "Register a push token", "", "!pushToken !platform"),
+    op("delete", "/v1/me/devices", User, "Forget a push token", "", "!pushToken"),
+    op("get", "/v1/me/progress", User, "Points, level and badges", "", ""),
+    op("get", "/v1/me/photos", User, "Own photos with their status", "cursor limit", ""),
+    op("get", "/v1/me/zones", User, "Saved zones", "", ""),
+    op("post", "/v1/me/zones", User, "Save a zone", "", "!name !center !radiusMeters"),
+    op("patch", "/v1/me/zones/{id}", User, "Change a zone", "", "name center radiusMeters"),
+    op("delete", "/v1/me/zones/{id}", User, "Delete a zone", "", ""),
+    op("get", "/v1/me/commutes", User, "Saved commutes", "", ""),
+    op(
+        "post",
+        "/v1/me/commutes",
+        User,
+        "Save a commute",
+        "",
+        "!name !fromStopId !toStopId routeIds !days !between",
+    ),
+    op(
+        "patch",
+        "/v1/me/commutes/{id}",
+        User,
+        "Change a commute",
+        "",
+        "name fromStopId toStopId routeIds days between",
+    ),
+    op("delete", "/v1/me/commutes/{id}", User, "Delete a commute", "", ""),
+    op("get", "/v1/me/dashboard", User, "Widgets of the dashboard", "", ""),
+    op("put", "/v1/me/dashboard", User, "Arrange the dashboard", "", "!widgets"),
+    op("get", "/v1/me/dashboard/data", User, "Figures of the dashboard", "!period", ""),
+    op(
+        "post",
+        "/v1/reports/crowding",
+        Public,
+        "Say how full a bus is",
+        "",
+        "!vehicleHandle !level lat lon",
+    ),
+    op(
+        "post",
+        "/v1/reports/body",
+        Public,
+        "Say which body a bus has",
+        "",
+        "!vehicleHandle !body lat lon",
+    ),
+    op("get", "/v1/photos", Public, "Published photos", "routeId vehicleModel cursor limit", ""),
+    op("post", "/v1/photos", User, "Send a photo (multipart/form-data)", "", ""),
+    op("delete", "/v1/photos/{id}", User, "Delete one's own photo", "", ""),
+    op("get", "/v1/photos/{id}/{file}", Public, "Image: 1280.webp or 320.webp", "", ""),
+    op(
+        "post",
+        "/v1/photos/{id}/flag",
+        Public,
+        "Report a photo",
+        "",
+        "!reason !explanation contactName contactEmail !goodFaith",
+    ),
+    op("get", "/v1/notices/{id}", Public, "Follow a report", "", ""),
+    op(
+        "get",
+        "/v1/moderation/photos",
+        Moderator,
+        "Photos waiting for a decision",
+        "cursor limit",
+        "",
+    ),
+    op(
+        "post",
+        "/v1/moderation/photos/{id}",
+        Moderator,
+        "Approve or reject",
+        "",
+        "!decision reason blur",
+    ),
+    op("get", "/v1/moderation/photos/{id}/{file}", Moderator, "Image of a waiting photo", "", ""),
+    op("get", "/v1/moderation/notices", Moderator, "Open reports about photos", "cursor limit", ""),
+    op(
+        "post",
+        "/v1/moderation/notices/{id}",
+        Moderator,
+        "Remove or keep the photo",
+        "",
+        "!decision !reason wholePhoto",
+    ),
+    op("get", "/v1/tickets/options", Public, "Official products and links", "", ""),
+    op("get", "/v1/open/stats", Public, "Punctuality now", "", ""),
+    op("get", "/v1/open/datasets", Public, "Open data files", "", ""),
+    op("get", "/v1/open/datasets/{file}", Public, "One CSV file", "", ""),
+    op("get", "/v1/openapi.json", Public, "This document", "", ""),
+    op("get", "/healthz", Public, "The process is alive", "", ""),
+    op("get", "/readyz", Public, "Timetable and feed are usable", "", ""),
+];
+
+/// Splits "!a b" into (name, required).
+fn fields(list: &'static str) -> impl Iterator<Item = (&'static str, bool)> {
+    list.split_whitespace().map(|f| (f.trim_start_matches('!'), f.starts_with('!')))
+}
+
+fn describe(operation: &Operation) -> Value {
+    let in_path = operation.path.split('{').skip(1).filter_map(|p| p.split('}').next());
+    let mut parameters: Vec<Value> = in_path
+        .map(|name| json!({"name": name, "in": "path", "required": true, "schema": {"type": "string"}}))
+        .collect();
+    parameters.extend(fields(operation.query).map(|(name, required)| {
+        json!({"name": name, "in": "query", "required": required, "schema": {"type": "string"}})
+    }));
+    let mut value = json!({
+        "summary": operation.summary,
+        "parameters": parameters,
+        "responses": {
+            "2XX": {"description": "Success"},
+            "default": {
+                "description": "Error",
+                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}},
+            },
+        },
+    });
+    if operation.access != Public {
+        value["security"] = json!([{"bearer": []}]);
+    }
+    if operation.access == Moderator {
+        value["description"] = json!("Moderators only.");
+    }
+    if !operation.body.is_empty() {
+        let properties: serde_json::Map<String, Value> =
+            fields(operation.body).map(|(name, _)| (name.to_owned(), json!({}))).collect();
+        let required: Vec<&str> =
+            fields(operation.body).filter(|f| f.1).map(|(name, _)| name).collect();
+        let mut schema = json!({"type": "object", "properties": properties});
+        if !required.is_empty() {
+            schema["required"] = json!(required);
+        }
+        value["requestBody"] =
+            json!({"required": true, "content": {"application/json": {"schema": schema}}});
+    }
+    value
+}
+
+static DOCUMENT: LazyLock<String> = LazyLock::new(|| {
+    let mut paths = serde_json::Map::new();
+    for operation in OPERATIONS {
+        paths.entry(operation.path).or_insert_with(|| json!({}))[operation.method] =
+            describe(operation);
+    }
+    json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": "Navibee API",
+            "version": env!("CARGO_PKG_VERSION"),
+            "description": "Live bus map for Wallonia. Response shapes and binary frames are described in docs/api-contract.md.",
+        },
+        "paths": paths,
+        "components": {
+            "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}},
+            "schemas": {"Error": {
+                "type": "object",
+                "required": ["error"],
+                "properties": {"error": {
+                    "type": "object",
+                    "required": ["code", "message"],
+                    "properties": {"code": {"type": "string"}, "message": {"type": "string"}},
+                }},
+            }},
+        },
+    })
+    .to_string()
+});
+
+pub async fn document() -> impl IntoResponse {
+    ([(CONTENT_TYPE, "application/json")], DOCUMENT.as_str())
+}
