@@ -203,6 +203,18 @@ Line       {routeId,carrierId,kind,shortName,longName}
 - **Errors**: 400 for an unknown period, carrier, kind or value; 404 for an unknown line; 429 beyond the limit (`Statistics`: 60 at once, 120 a minute, per address); 503 when the server is busy.
 - `demo: true`: made-up figures of a server in replay mode; the app says so on every page.
 
+## Road traffic seen from the buses (beta)
+
+- `GET /v1/traffic?bbox=west,south,east,north&zoom=` -> `{time,demo,windowMinutes,area:{servedMeters,freeMeters,slowMeters,jammedMeters},items:[{id,state,line,ratio,trips,minutes,reference,from?,to?}]}`. Public. 404 `not_found` unless `TRAFFIC_ENABLED=true`; `trafficEnabled` of `GET /v1/config` tells it beforehand.
+- An item is one direction of a piece of street, 200 to 500 m long. `state` is `free`, `slow` or `jammed`. **A street that is not in the list is unknown**, which is the usual case: never show it as free.
+- It speaks of buses, not of cars. Only buses whose position is measured and given with a trip count. Trams, metros and trains do not.
+- At least 3 different trips agree on a state within `windowMinutes`. `trips` is how many, `minutes` the time since the first of them.
+- `ratio`: times slower than normal, to the nearest half, at most 4 (read it as "4 or more"). `reference`: what normal is, `usual` (time usually taken here at such an hour) or `timetable` (planned running time, coarser, until the usual one is learnt). No speed is given.
+- `line`: encoded polyline, precision 5, in the direction of the buses. It is simplified for `zoom` (0 to 24, 16 when missing). `from` and `to`: names of the stops at both ends, left out below zoom 11.
+- `area` is in metres, each direction apart. `servedMeters` is all streets with a bus, known or not.
+- `time` is null until the first computation. States are computed at most once a minute. ETag; `Cache-Control: public, max-age=20`.
+- `id` changes with the timetable. `demo:true`: computed from a recording.
+
 ## Address search
 
 - `POST /v1/geocode` `{query,near?:{lat,lon},limit?}` -> `{items:[Place]}`, best first. `limit` is 8 by default, 20 at most. A query under 2 letters or digits gives an empty list, over 200 characters 400.
@@ -370,7 +382,7 @@ Photo      {id,routeId,vehicleModel?,month:"YYYY-MM",credit,url,thumbUrl}
 
 | Endpoint | Response |
 |---|---|
-| `GET /v1/config` | `{serverTime,feedMode:"live"\|"replay",photosEnabled,history:{retentionDays,stepSeconds,delayMinutes},termsVersion,photoLicenseVersion,minimumAge,mapStyleUrl?,attribution:{text,url,license,datasetDate},attributions:[{id,text,url,license,datasetDate?}],timetable:{version,from,to}}` |
+| `GET /v1/config` | `{serverTime,feedMode:"live"\|"replay",photosEnabled,trafficEnabled,history:{retentionDays,stepSeconds,delayMinutes},termsVersion,photoLicenseVersion,minimumAge,mapStyleUrl?,attribution:{text,url,license,datasetDate},attributions:[{id,text,url,license,datasetDate?}],timetable:{version,from,to}}` |
 | `GET /v1/vehicles` | `{feedTime,items:[Vehicle]}` |
 | `GET /v1/vehicles/{handle}` | the fields of the section above, plus `directionId`, `startDate`, `positionTime`, `stale`, `atStop`, `shape?`; `nextStops[].{lat,lon}` |
 | `GET /v1/routes/{id}` | `{feedTime,route:Route,directions:[{directionId,headsign,shape?,stops:[Stop + sequence]}],alerts:[Alert],liveVehicles}`. One entry per direction: the variant with the most trips. |

@@ -19,6 +19,15 @@ pub enum PushMode {
     Expo,
 }
 
+/// The road seen from the buses, a beta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrafficMode {
+    Off,
+    /// Learns the usual speeds, and shows nothing.
+    Learn,
+    On,
+}
+
 /// A value that must never reach the logs.
 #[derive(Clone, Default)]
 pub struct Secret(pub String);
@@ -114,6 +123,7 @@ pub struct Config {
     pub terms_version: String,
     pub photo_license_version: String,
     pub history_film: Film,
+    pub traffic: TrafficMode,
     /// What all the tokens of one account may spend, and all the accounts
     /// together. Zero a day = no access with tokens.
     pub api_units_per_minute: u32,
@@ -206,6 +216,12 @@ impl Config {
             "none" => Film::None,
             other => bail!("HISTORY_FILM must be all, general or none, not {other}"),
         };
+        let traffic = match text("TRAFFIC_ENABLED", "false").as_str() {
+            "false" => TrafficMode::Off,
+            "learn" => TrafficMode::Learn,
+            "true" => TrafficMode::On,
+            other => bail!("TRAFFIC_ENABLED must be false, learn or true, not {other}"),
+        };
         let push_mode = match text("PUSH_MODE", "log").as_str() {
             "log" => PushMode::Log,
             "expo" => PushMode::Expo,
@@ -255,6 +271,7 @@ impl Config {
             terms_version: text("TERMS_VERSION", "2026-12"),
             photo_license_version: text("PHOTO_LICENSE_VERSION", "2026-12"),
             history_film,
+            traffic,
             api_units_per_minute: parsed(get, "API_UNITS_PER_MINUTE", 60)?,
             api_units_per_day: parsed(get, "API_UNITS_PER_DAY", 5_000)?,
             api_global_units_per_minute: parsed(get, "API_GLOBAL_UNITS_PER_MINUTE", 600)?,

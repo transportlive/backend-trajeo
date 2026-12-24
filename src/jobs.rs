@@ -12,6 +12,7 @@ use tracing::{info, warn};
 
 use crate::app::App;
 use crate::core::clock::real_now;
+use crate::core::config::TrafficMode;
 use crate::core::database::{Database, Result as StoreResult};
 use crate::core::time::local_day;
 use crate::modules::api_tokens;
@@ -20,6 +21,7 @@ use crate::modules::open_data;
 use crate::modules::photos::images;
 use crate::modules::photos::service::delete_files;
 use crate::modules::reports::service::settle_points;
+use crate::modules::traffic::service as traffic;
 
 fn interval(seconds: u64) -> tokio::time::Interval {
     let mut interval = tokio::time::interval(Duration::from_secs(seconds));
@@ -42,6 +44,9 @@ pub fn start(app: &Arc<App>) -> JoinSet<()> {
             }
         }
     });
+    if app.config.traffic != TrafficMode::Off {
+        tasks.spawn(traffic::follow(app.clone()));
+    }
     let keeper = app.clone();
     tasks.spawn(async move {
         let mut ticks = interval(600);
@@ -168,6 +173,7 @@ async fn save(steps: &mut Steps) {
         .await;
     steps.run("use of the API", |app, s| Ok(api_tokens::service::settle(app, s, false)?)).await;
     steps.run("habits of the lines", move |app, _| app.detours.flush(now, false)).await;
+    steps.run("usual speeds of the road", |app, _| app.traffic.save()).await;
     steps.run("punctuality", |app, store| Ok(app.punctuality.flush(store)?)).await;
     // A replay stays in its month, whatever the date of the computer.
     let day = local_day(now);

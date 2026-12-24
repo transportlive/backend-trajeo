@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use super::response::{HistoryView, MapView, Readiness, ServerConfig, ValidityView, attributions};
 use crate::app::App;
 use crate::carriers::model::FeedKind;
-use crate::core::config::{FeedMode, MINIMUM_AGE};
+use crate::core::config::{FeedMode, MINIMUM_AGE, TrafficMode};
 use crate::core::time::{format_day, local_day};
 use crate::modules::carriers::service::credits;
 use crate::modules::history::model::STEP_SECONDS;
@@ -59,6 +59,7 @@ pub fn config(app: &App) -> ServerConfig {
         server_time: app.clock.now(),
         feed_mode: mode,
         photos_enabled: app.config.photos_enabled,
+        traffic_enabled: app.config.traffic == TrafficMode::On,
         history: HistoryView {
             retention_days: app.config.history_days,
             step_seconds: STEP_SECONDS,

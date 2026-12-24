@@ -41,6 +41,7 @@ pub struct ServerConfig {
     pub server_time: i64,
     pub feed_mode: &'static str,
     pub photos_enabled: bool,
+    pub traffic_enabled: bool,
     pub history: HistoryView,
     pub terms_version: String,
     pub photo_license_version: String,

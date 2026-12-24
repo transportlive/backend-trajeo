@@ -59,6 +59,7 @@ pub fn router(app: Arc<App>) -> Router {
         reports::controller::routes(),
         status::controller::routes(),
         tickets::controller::routes(),
+        traffic::controller::routes(),
         vehicles::controller::routes(),
         zones::controller::routes(),
     ];

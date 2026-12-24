@@ -235,6 +235,9 @@ async fn save_all(app: &Arc<App>) {
     let shared = app.clone();
     let saved = app.store(move |store| {
         let counted = if shared.config.is_demo() { Ok(()) } else { shared.stats.flush() };
+        if let Err(error) = shared.traffic.save() {
+            error!(error = %format_args!("{error:#}"), "usual speeds of the road not saved");
+        }
         if let Err(error) = shared.detours.flush(shared.clock.now(), true) {
             error!(%error, "habits of the lines not saved");
         }

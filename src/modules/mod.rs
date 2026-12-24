@@ -24,5 +24,6 @@ pub mod reports;
 pub mod statistics;
 pub mod status;
 pub mod tickets;
+pub mod traffic;
 pub mod vehicles;
 pub mod zones;

@@ -236,6 +236,7 @@ const OPERATIONS: &[Operation] = &[
         "",
         "!jsonrpc id !method params",
     ),
+    op("get", "/v1/traffic", Public, "The road seen from the buses (beta)", "!bbox zoom", ""),
     op("get", "/v1/statistics/range", Public, "What the network statistics cover", "", ""),
     op(
         "get",

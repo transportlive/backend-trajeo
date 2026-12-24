@@ -33,6 +33,7 @@ use crate::modules::reports::crowding::Board;
 use crate::modules::statistics::Stats;
 use crate::modules::statistics::area::ZoneCache;
 use crate::modules::tickets::model::{self as tickets, TicketBook};
+use crate::modules::traffic::Traffic;
 use crate::modules::vehicles::engine::Engine;
 use crate::modules::vehicles::model::LiveState;
 use crate::timetable::Timetable;
@@ -48,6 +49,7 @@ pub struct App {
     pub stats: Stats,
     pub detours: Detours,
     pub network_statistics: NetworkStatistics,
+    pub traffic: Traffic,
     pub tokens: Tokens,
     /// What the holders of API tokens use.
     pub api_meter: Meter,
@@ -120,6 +122,10 @@ impl App {
                 clock.now(),
             )?,
             detours: Detours::open(&recorded.join("detours"), config.is_demo())?,
+            traffic: Traffic::open(
+                config.traffic,
+                (!config.is_demo()).then(|| recorded.join("traffic")).as_deref(),
+            )?,
             punctuality: PunctualityBook::default(),
             tokens: Tokens::new(&config.jwt_secret.0)?,
             api_meter: Meter::default(),
