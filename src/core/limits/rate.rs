@@ -18,6 +18,8 @@ pub enum Rule {
     /// Any request from one IPv6 site (/48), which holds 65 536 networks.
     Site,
     Search,
+    /// Next departures: a screen asks again for each of its stops.
+    Departures,
     /// Address search, one request per typed letter.
     Geocode,
     Plan,
@@ -61,6 +63,7 @@ impl Rule {
             Self::General => (120.0, 300.0),
             Self::Site => (3_000.0, 9_000.0),
             Self::Search | Self::Geocode => (30.0, 120.0),
+            Self::Departures => (60.0, 150.0),
             Self::Plan => (10.0, 30.0),
             Self::Zone => (30.0, 40.0),
             Self::Statistics => (60.0, 120.0),
@@ -265,6 +268,7 @@ const ALL: [Rule; RULES] = [
     Rule::General,
     Rule::Site,
     Rule::Search,
+    Rule::Departures,
     Rule::Geocode,
     Rule::Plan,
     Rule::History,

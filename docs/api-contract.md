@@ -1,10 +1,10 @@
-# API contract v1.3
+# API contract v1.4
 
 Shared by `backend-bus` (Rust) and `frontend-bus` (Expo). Change this file first, then the code.
 
 ## Conventions
 
-- Base path `/v1`. JSON, UTF-8, camelCase keys. Times are Unix seconds (UTC) unless the name ends in `Date` (`YYYY-MM-DD`, Europe/Brussels service date).
+- Base path `/v1`; in public `https://trajeo.be/api/v1`, on the origin of the app: the proxy removes `/api`. JSON, UTF-8, camelCase keys. Times are Unix seconds (UTC) unless the name ends in `Date` (`YYYY-MM-DD`, Europe/Brussels service date).
 - Ids are the GTFS ids without the feed prefix: `gr:tec:H2133-24291` -> `H2133-24291`. A live vehicle is identified by `(tripId, startDate)`: the upstream `vehicle.id` changes with each trip and does not identify a physical bus. It is never exposed.
 - Errors: `{"error":{"code":"not_found","message":"..."}}` with the matching HTTP status. `code` is stable, `message` is for developers; the app owns user-facing text.
 - Lists that can grow use `?cursor=&limit=` and return `{"items":[],"nextCursor":null}`.
@@ -24,6 +24,7 @@ A request over a limit gets 429 `rate_limited` with `Retry-After`. "30, then 40 
 |---|---|---|
 | All requests | 120, then 300 per minute | |
 | `search`, `geocode` | 30, then 120 per minute each | |
+| `stops/{id}/departures` | 60, then 150 per minute | |
 | `plan` | 10, then 30 per minute | |
 | `history`, `history/zone/frames` | 20, then 60 per minute | |
 | `history/zone` | 30, then 40 per minute | |
@@ -37,7 +38,7 @@ A request over a limit gets 429 `rate_limited` with `Retry-After`. "30, then 40 
 
 - An IPv6 /48 has four times the allowance of an address on every line except the first, where it has 3,000, then 9,000 per minute: a provider gives a /48 to one client, who would otherwise have 65,536 allowances. IPv4 has no such second level, because one IPv4 address is often a whole school or mobile operator already. The figures are chosen for that: a class of 30 can open a zone or a dashboard at the same moment.
 - A `zoneActivity` widget counts as one `history/zone` request, but only when its answer is not already known: the same zone is computed once and kept 10 minutes. When the allowance is used up, `me/dashboard/data` answers 429 as a whole.
-- **503 `unavailable`** with `Retry-After`: the server has no room for one more large answer. Try again after the delay, with an increasing wait. The bytes of the answers on their way are limited to 32 MB in total and to a quarter of that per address or /48.
+- **503 `unavailable`** with `Retry-After`: the server has no room for one more large answer. Try again after the delay, with an increasing wait. `routes`, `departures`, `plan`, `geocode`, `statistics` and the requests that check a password also give it when their queue lasts more than 5 s. The bytes of the answers on their way are limited to 32 MB in total and to a quarter of that per address or /48.
 - **A reader must take at least 16 KB per second** on average, over 30 seconds, while an answer is waiting for it; otherwise the connection is reset. The app only meets this on a network where the answer would not have arrived in time anyway.
 - When the server is short of memory, which only an attack should cause, it resets the connections and sockets that leave data unread for 2 seconds, then refuses new ones for a moment. The app reconnects as after any network loss, with an increasing and random wait.
 
@@ -58,7 +59,9 @@ Carrier      {id,name,shortName,color,textColor,region,kinds:[kind],website,lang
               capabilities:{positions:"measured"|"estimated",delays:bool,alerts:bool,crowding:bool,body:bool},
               attribution:{text,url,license,datasetDate?},available:bool}
               available false = its timetable is not loaded
-CarrierStatus {id,available,timetable?:{version,from,to},feeds:[{kind:"positions"|"tripUpdates"|"waitingTimes"|"alerts",feedTime?,fresh}],vehicles}
+CarrierStatus {id,available,timetable?:{version,from,to},feeds:[{kind:"positions"|"tripUpdates"|"waitingTimes"|"alerts",feedTime?,fresh,refreshSeconds?}],vehicles}
+              refreshSeconds = seconds between two readings at the present pace; null = not read at the moment,
+              or recorded samples. See "Pace" in Operations
 kind         "train" | "metro" | "tram" | "bus"
 ```
 
@@ -106,7 +109,7 @@ Client to server, JSON text frames:
 {"type":"subscribe","bbox":[4.3,50.4,4.6,50.6],"routes":["H2133-24291"]}
 ```
 
-`bbox` is west,south,east,north. `routes` is optional and narrows the result. A new `subscribe` replaces the previous one. The server answers with a snapshot, then one delta per upstream refresh. A message holds at most 128 vehicles: what does not fit follows at once in more deltas, so a large area is complete after some messages. When the operator's feed stops, deltas still come about every 18 s, with an unchanged feed time, so that buses turn stale and then disappear. Until a trip's scheduled start, its bus is shown with delay 0 unless it has really left.
+`bbox` is west,south,east,north. `routes` is optional and narrows the result. A new `subscribe` replaces the previous one. The server answers with a snapshot, then one delta per upstream refresh. A message holds at most 128 vehicles: what does not fit follows at once in more deltas, so a large area is complete after some messages. When the operator's feed stops, deltas still come at most about 18 s apart, whatever the pace, with an unchanged feed time, so that buses turn stale and then disappear. Until a trip's scheduled start, its bus is shown with delay 0 unless it has really left.
 
 Limits per socket: 10 snapshots at once, then 2 per second. Faster subscriptions are not refused: only the last one is answered, as soon as possible. 60 messages of any kind (pings included) at once, then 10 per second; beyond that the socket is closed with code 1008. The snapshots sent to one address are also limited in volume, wide enough for many riders behind one mobile operator. A client that stops reading for 10 s is disconnected. At most 200 sockets per address (`MAX_SOCKETS_PER_IP`). The app must debounce map moves and wait a little before it reconnects.
 
@@ -143,6 +146,39 @@ Same data as JSON, for the list alternative to the map and for open data users.
 
 ### `GET /v1/vehicles/{handle}`
 `{handle, routeId, tripId, headsign, lat, lon, bearing, speedKmh, delay, kind, body:{value,reports}, crowding:{level,reports,updatedAt,mixed,fullToConfirm}, nextStops:[{stopId,name,sequence,scheduled,expected,skipped}], feedTime}`
+
+## Detours (v1.4)
+
+Several vehicles of a line leave their planned route at the same place, follow about the same other way and come back at the same place. Observed by this service from the measured positions of the vehicles, for the carriers that publish measured positions and delays; only announced for the others. Public, without an account. Nothing tells which trips or vehicles were seen.
+
+### `GET /v1/detours?bbox=&routes=&stops=&trips=&carriers=&kinds=&source=&lang=`
+
+Every filter is optional, and they add up. `routes`, `stops` (platforms or stations) and `trips` take at most 50 ids. `source` = `all` (default), `observed` or `announced`. `lang` = `fr` (default), `nl`, `de` or `en`, for the texts of the operators. -> `{detours:[Detour],announced:[Announcement]}`
+
+With `trips`, only the detours that these planned trips meet and that are not over, each with `passages`, and no announcement. The planner itself does not change its results: it is up to the client to warn.
+
+### `GET /v1/detours/{id}?lang=`
+
+-> `Detour`, without `passages`. 404 once it is forgotten.
+
+```
+Detour       {id,demo,state,confidence:"high"|"medium",since,lastSeen,ended?,vehicles,bounds:[w,s,e,n],
+              ways:[{state,path,skipped,lines:[{routeId,direction,headsign}]}],
+              stops:[{id,name,lat,lon,routeIds}],notices:[Notice],
+              passages?:[{tripId,afterStopId?,beforeStopId?,missedStopIds}]}
+Notice       {alertId,carrierId,header,description,url?,samePlace}
+Announcement {notice:Notice,since?,routeIds,stops}
+```
+
+- **`state`**: `active`; `ending`, the last vehicles drove the planned route again; `over`, enough of them did, `ended` says when, kept 30 min; `unknown`, no vehicle passed for 2 h (night, end of service), which is **not** a return to normal.
+- **`ways`**: one per way around and direction. `path` (the way taken) and `skipped` (the part left out) are encoded polylines, in the order of travel. `path` joins positions received 15 to 30 s apart: it is approximate and cuts corners.
+- **`stops`**: probably not served, for the lines in `routeIds`.
+- **`vehicles`**: different trips that went around. Three at least. `confidence` is `high` from five on, or when the operator announces it at the same place.
+- **`notices`**: alerts of the operator on these lines. `samePlace: true` names a stop of the part left out; `false` may be about something else on the line.
+- **Times** of an observed detour are rounded to 5 min.
+- **`demo: true`**: made by the development tool, in a server in replay mode.
+- **Caching**: `ETag`, `If-None-Match` -> 304, `Cache-Control: public, max-age=20`.
+- **Errors**: 400 for an unknown filter value; 404 for an unknown detour. An older server answers 404 to both addresses: show nothing.
 
 ## Network
 
@@ -267,9 +303,9 @@ It is a POST so that coordinates never end up in URLs or access logs. They are n
 - An access token belongs to its session: after `logout`, a password change or the reuse of a refresh token, it gives 401 at once.
 - Wrong passwords are counted per account and address or /48 (5, then 1 per minute) and apart for each known device (10, then 2 per minute). Good ones are not counted. Past 100 failures for one account, all addresses together, a **new** device is not refused but waits 3 seconds for its answer: keep the button in its loading state.
 - `weak_password` also covers common passwords (`password123`, `azertyuiop`, dates).
-- `GET|PATCH|DELETE /v1/me`, `GET /v1/me/export` (data portability; also holds `lastActiveDate`, `knownDevices:[{lastSignInDate}]`, `sessions:[{expiresAt}]`, `notifications:[{key,subject,date,delayMinutes}]`, `recentConfirmations:[date]`, `zones:[Zone]`, `commutes:[Commute]`, `dashboard:[Widget]` or null)
+- `GET|PATCH|DELETE /v1/me`, `GET /v1/me/export` (data portability; also holds `lastActiveDate`, `knownDevices:[{lastSignInDate}]`, `sessions:[{expiresAt}]`, `notifications:[{key,subject,date,delayMinutes}]`, `recentConfirmations:[date]`, `zones:[Zone]`, `commutes:[Commute]`, `dashboard:[Widget]` or null, `moderationDecisions`)
 - `GET|PUT|DELETE /v1/me/favorites/{kind}/{id}` with `kind` = `route` or `stop`; `PUT` body `{notify:{alerts,delayMinutes,days,from,to}}`. When `from` equals `to`, the window lasts 24 hours from that time. With `alerts`, a favourite stop also announces a departure that will not serve it, within the hour (push data `{type:"skipped",routeId}`).
-- `POST|DELETE /v1/me/devices` `{pushToken,platform}`
+- `POST|DELETE /v1/me/devices` `{pushToken,platform}`. A phone belongs to the session that registered it and leaves with it: logout, revocation, expiry and password change remove it, so the app needs no `DELETE` at logout. **After a password change the app must `POST` its token again** with the new session. A token already known moves to the session that sends it.
 
 ## Zones, commutes and dashboard
 
@@ -328,7 +364,7 @@ Account required; only the owner can read them (404 `not_found` for anyone else)
 
 Guide for users, with the units, limits and measures: `developers.md`.
 
-- **API tokens** (`nvb_` + 43 characters) read public data only, on the routes that `GET /v1/developers` lists. Every other route answers 403 `forbidden`. They are not session tokens: neither kind works in the place of the other. Unknown, expired, revoked or malformed: 401 with `WWW-Authenticate: Bearer`.
+- **API tokens** (`trj_` + 43 characters) read public data only, on the routes that `GET /v1/developers` lists. Every other route answers 403 `forbidden`. They are not session tokens: neither kind works in the place of the other. Unknown, expired, revoked or malformed: 401 with `WWW-Authenticate: Bearer`.
 - `GET /v1/developers` (public) -> `{enabled,unitsPerMinute,unitsPerDay,tokensPerAccount,tokenDays:[int],endpoints:[{method,path,units}]}`. `enabled:false`: the server offers no tokens, and the routes below give 404 `feature_disabled`.
 - `GET /v1/me/api-tokens` (session) -> `{items:[ApiToken],usage:{today,perDay,perMinute,resetsAt}}`, in units.
 - `POST /v1/me/api-tokens` `{name,days,currentPassword}` -> 201 `ApiToken` + `token`, the only time that the secret is given. `name` 1 to 60 characters, `days` one of `tokenDays`. Wrong password: 403 `invalid_credentials`. Already `tokensPerAccount` active: 409 `conflict`.
@@ -338,15 +374,39 @@ Guide for users, with the units, limits and measures: `developers.md`.
 - Limits are per account, in units: 60 per minute and 5,000 per day by default, plus 600 per minute for all the accounts (503 `unavailable`). They come on top of the limits per address, which a token does not raise. Headers on every answer to a token: `X-RateLimit-Limit|Remaining|Reset`, `X-RateLimit-Day-Limit|Remaining|Reset`, `X-Data-License`, `X-Data-Attribution`.
 - `POST /v1/mcp`: Model Context Protocol, "Streamable HTTP" without stream or session, API token required. Revisions 2026-07-28, 2025-11-25 and 2025-06-18. An `Origin` header must be one of `CORS_ORIGINS`, else 403. `GET` and `DELETE`: 405.
 
+## Pages for search engines (`/pages/*`)
+
+HTML, not JSON. Read by the web server of the site, which shows them on its own origin without `/pages`; apps do not use them. No account. Details: `docs/pages.md`.
+
+| Address | Answer |
+|---|---|
+| `GET /pages/{language}/…` | an HTML page. `301` to its present address, `404` unknown, `410` gone |
+| `GET /pages/robots.txt` | rules for the robots, from `SITE_URL` and `ROBOTS_*` |
+| `GET /pages/sitemap.xml`, `GET /pages/sitemaps/{part}.xml` | list of the pages; `404` when the site may not be indexed |
+| `GET /pages/llms.txt` | short guide for assistants; `404` likewise |
+| `GET /robots.txt` | rules for the origin of the API itself: `/pages/` is closed |
+
+`Cache-Control: public, max-age=3600` and an `ETag`; `304` with `If-None-Match`. `X-Robots-Tag: noindex` when a page may not be indexed. Links go to the app with its own addresses: `/`, `/stop/{stopId}`, `/line/{routeId}`, `/trip`, `/network/statistics`, `/network/data`.
+
+In production the API is under `/api` on the origin of the app (`https://trajeo.be/api/v1/…`, WebSocket included): the front proxy removes `/api`. Paths in answers stay relative to the address of the API (`/v1/…`).
+
 ## Operations
 
-- `GET /healthz` (process up), `GET /readyz` (timetable loaded and at least one carrier fresh).
+- `GET /healthz` (process up), `GET /readyz` (timetable loaded and at least one carrier fresh; with an allowance too small to read the feeds all day, only the timetable counts).
+
+### Pace
+
+`GET /v1/config` has `refresh:[{carrierId,positionsSeconds?}]`, one entry for each carrier with measured positions; the other feeds are in `feeds[].refreshSeconds` of `GET /v1/carriers/{id}`. It is the usual number of seconds between two readings now, a whole number. Null = not read at the moment: nobody looks and the allowance is small, it is used up, or the samples are recorded.
+
+- The value changes while the service runs: faster when somebody looks, slower at night or when the allowance is short. It is brought up to date every 30 s at most, and at once when somebody starts to look at a carrier. The answer of `/v1/config` that an app read at its start may therefore show the slow pace, usually 60: read it again after a minute on the map, then every few minutes.
+- It tells how often this service reads, not how old a position is: that is `positionTime`.
+- A position leaves the map 300 s after its date, or one period and a minute, up to 600 s. The flag `stale` comes after 60 s, or two and a half periods, up to 180 s.
 
 ## Upstream feeds
 
 - Host `https://api.belgianmobility.io/api/`, header `bmc-partner-key`, read from the `BMC_PARTNER_KEY` environment variable. The key is never committed, logged or sent to the app.
-- Without a key the quota is 100 requests per day, so development and tests run on recorded samples.
-- One poller per deployment. With a key: one shared budget for all the carriers, with the periods of `architecture.md` section 5; the timetables hourly, with `If-None-Match`.
+- The key is optional. Without it the header is not sent and the service keeps to 95 requests a day (the platform accepts 100), spent while somebody looks. Development and tests run on recorded samples.
+- One poller per deployment, one shared budget for all the carriers, with the pace of `architecture.md` section 5; the timetables hourly, once a day without a key, with `If-None-Match`.
 - `scheduleRelationship`: trip 3 = cancelled; stop 1 = skipped, 2 = no data. `startTime` of cancelled trips is unreliable and is ignored.
 - Attribution shown in the app: one entry per carrier in `attributions` of `GET /v1/config`, for example `Source: LETEC – Open Data – <dataset date>` (CC BY 4.0).
 
@@ -404,7 +464,7 @@ Photo      {id,routeId,vehicleModel?,month:"YYYY-MM",credit,url,thumbUrl}
 | `GET /v1/me/progress` | `{points,level,nextLevelAt?,badges:[key]}`; `level` is `passenger`, `regular`, `landmark`, `connector` or `lookout` |
 | `GET /v1/carriers/{id}/tickets` | `{officialOnly:true,notice,purchase:{website,ios?,android?},products:[{name,network,priceCents,validFrom,validTo?}],source,sourceDate}` |
 | `GET /v1/open/stats` | `{feedTime,vehicles,measured,onTime,late,early,onTimeDefinitionSeconds,cancelledTrips,activeRoutes}` |
-| `GET /v1/open/datasets` | `{items:[{id,kind,title,period,format,bytes,updatedAt,url,license,attribution,method}]}`; `title` and `method` are French texts, `kind` is a stable key (`punctuality`) for an app that has its own |
+| `GET /v1/open/datasets` | `{items:[{id,kind,title,period,format,bytes,updatedAt,url,license,attribution,method}]}`; `title` and `method` are French texts, `kind` is a stable key (`punctuality`) for an app that has its own. `bytes` is the size of the compressed file, the one that travels |
 
 Refresh tokens rotate: each one works once. Using one twice revokes the whole session, so the app must run one refresh at a time.
 

@@ -16,18 +16,26 @@ use super::library::{Library, build};
 use super::upstream::{Upstream, client, header};
 use crate::carriers::model::Profile;
 use crate::core::clock::real_now;
-use crate::core::time::Day;
+use crate::core::files::free_bytes;
+use crate::core::time::{Day, local_day};
 use crate::timetable::{Timetable, snapshot};
 
 /// An archive that could not be used is not downloaded again before this.
 pub(super) const REJECTED_SECONDS: i64 = 86_400;
 
 const MAX_STATIC_BYTES: u64 = 400 * 1024 * 1024;
+/// A whole archive must arrive within this many seconds, however slowly it drips:
+/// the carriers are served one after the other.
+const DOWNLOAD_TIMEOUT: u32 = 900;
+/// Must stay free besides the archive: its conversion writes files too, and the
+/// database must always find room.
+const MARGIN_BYTES: u64 = 512 << 20;
 
 /// Refuses a new timetable that lost a large part of the network of its carrier.
 /// `old` holds all the carriers in service.
 pub(super) fn check_replacement(old: &Timetable, new: &Timetable, today: Day) -> Result<()> {
     ensure!(new.last_day >= today, "the new timetable is already over");
+    ensure!(new.base_day <= today, "the new timetable has not begun");
     let carrier = new.parts.first().map_or("", |part| new.text(part.id));
     let Some(at) = old.parts.iter().position(|p| old.text(p.id) == carrier) else {
         return Ok(());
@@ -47,8 +55,19 @@ pub(super) async fn watch_static(shared: Arc<Shared>) {
     loop {
         for carrier in shared.app.carriers.iter() {
             let profile = carrier.profile();
+            if !shared.budget.take_archive(shared.clock.now()) {
+                continue;
+            }
             match update_static(&shared, profile).await {
-                Ok(changed) => is_new |= changed,
+                Ok(changed) => {
+                    is_new |= changed;
+                    // Its riders have nothing yet: they do not wait for the others.
+                    let is_first = changed && !is_in_service(&shared, profile.id);
+                    if is_first && put_in_service(&shared).await.is_ok() {
+                        info!(carrier = profile.id, "first timetable in service");
+                        is_new = false;
+                    }
+                }
                 Err(error) => {
                     let carrier = profile.id;
                     warn!(carrier, %error, "timetable not updated, the current one stays");
@@ -64,13 +83,29 @@ pub(super) async fn watch_static(shared: Arc<Shared>) {
                 Err(error) => warn!(%error, "timetables not joined, the current one stays"),
             }
         }
-        tokio::time::sleep(Duration::from_secs(3_600)).await;
+        tokio::time::sleep(Duration::from_secs_f64(shared.budget.archive_period())).await;
     }
+}
+
+fn is_in_service(shared: &Shared, carrier: &str) -> bool {
+    let t = &shared.app.state().timetable;
+    t.parts.iter().any(|part| t.text(part.id) == carrier)
 }
 
 /// Downloads the archive unless it is one of `known`. Returns the file and its
 /// ETag.
 async fn download(
+    upstream: &Upstream,
+    url: &str,
+    known: &str,
+    dir: &Path,
+    second: Duration,
+) -> Result<Option<(PathBuf, Option<String>)>> {
+    let work = receive(upstream, url, known, dir);
+    tokio::time::timeout(second * DOWNLOAD_TIMEOUT, work).await.context("archive too slow")?
+}
+
+async fn receive(
     upstream: &Upstream,
     url: &str,
     known: &str,
@@ -83,6 +118,11 @@ async fn download(
         status => bail!("upstream answered {status}"),
     }
     let etag = header(&response, ETAG);
+    let expected = response.content_length().unwrap_or(MAX_STATIC_BYTES);
+    ensure!(expected <= MAX_STATIC_BYTES, "archive too large");
+    let folder = dir.to_owned();
+    let free = tokio::task::spawn_blocking(move || free_bytes(&folder)).await??;
+    ensure!(free >= expected + MARGIN_BYTES, "the data disk is almost full");
     let path = dir.join("static.download");
     let mut file = tokio::fs::File::create(&path).await?;
     let mut size = 0u64;
@@ -104,7 +144,9 @@ pub(super) async fn first_archive(
     let upstream = Upstream { client: client()?, key: config.partner_key.0.clone() };
     tokio::fs::create_dir_all(dir).await?;
     let url = format!("{}/{path}", config.upstream_url.trim_end_matches('/'));
-    let (path, _) = download(&upstream, &url, "", dir).await?.context("no archive received")?;
+    let (path, _) = download(&upstream, &url, "", dir, Duration::from_secs(1))
+        .await?
+        .context("no archive received")?;
     let archive = dir.join("static.zip");
     tokio::fs::rename(path, &archive).await?;
     Ok(archive)
@@ -127,12 +169,10 @@ async fn update_static(shared: &Shared, profile: &Profile) -> Result<bool> {
     // The archive in service, and the one that was refused lately.
     let known: Vec<&str> =
         current.as_deref().into_iter().chain(rejected_etag(&note, real_now())).collect();
-    shared.budget.take(real_now());
     let url = shared.url(profile.archive_path);
-    let Some((archive, etag)) = download(&shared.upstream, &url, &known.join(", "), &dir).await?
-    else {
-        return Ok(false);
-    };
+    let known_too = known.join(", ");
+    let found = download(&shared.upstream, &url, &known_too, &dir, shared.second).await?;
+    let Some((archive, etag)) = found else { return Ok(false) };
     // Without conditional requests the server may send again what was refused.
     if etag.as_deref().is_some_and(|etag| known.contains(&etag)) {
         return Ok(false);
@@ -153,12 +193,21 @@ async fn update_static(shared: &Shared, profile: &Profile) -> Result<bool> {
 
 /// Converts an archive, checks it and puts it in the place of the old one.
 async fn install(shared: &Shared, carrier: &str, dir: &Path, archive: &Path) -> Result<()> {
-    let candidate = dir.join("candidate.bin");
+    let library = Library::new(&shared.app.config);
+    let candidate = library.candidate(carrier);
     build(carrier, archive, &candidate).await?;
-    let current = Library::new(&shared.app.config).part(carrier);
+    let today = local_day(shared.app.clock.now());
+    // The whole network with it, before it replaces anything: at the next start
+    // there would be no way back.
+    let joined = library.try_merge(&shared.app.carriers, carrier, today).await?;
+    let is_kept = |id: &str| joined.iter().any(|known| known == id);
+    ensure!(is_kept(carrier), "refused by the merge");
+    let state = shared.app.state();
+    let t = &state.timetable;
+    ensure!(t.parts.iter().all(|part| is_kept(t.text(part.id))), "leaves no room for another");
+    let current = library.part(carrier);
     let (archive, stored) = (archive.to_owned(), dir.join("static.zip"));
     let app = shared.app.clone();
-    let today = crate::core::time::local_day(app.clock.now());
     tokio::task::spawn_blocking(move || -> Result<()> {
         check_replacement(&app.state().timetable, &snapshot::load(&candidate)?, today)?;
         if let Some(folder) = current.parent() {
@@ -175,7 +224,8 @@ async fn install(shared: &Shared, carrier: &str, dir: &Path, archive: &Path) -> 
 }
 
 async fn put_in_service(shared: &Arc<Shared>) -> Result<()> {
-    let network = Library::new(&shared.app.config).merge(&shared.app.carriers).await?;
+    let today = local_day(shared.app.clock.now());
+    let network = Library::new(&shared.app.config).merge(&shared.app.carriers, today).await?;
     let shared = shared.clone();
     tokio::task::spawn_blocking(move || {
         let mut engine = shared.engine();

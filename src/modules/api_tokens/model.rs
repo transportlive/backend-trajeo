@@ -5,7 +5,7 @@ use crate::core::time::Day;
 
 /// Makes a token easy to recognise, for people and for the tools that look for
 /// leaked secrets.
-pub const PREFIX: &str = "nvb_";
+pub const PREFIX: &str = "trj_";
 /// The prefix, then 32 random bytes in URL-safe base64.
 pub const LENGTH: usize = PREFIX.len() + 43;
 /// Characters that the owner still sees afterwards.
@@ -59,6 +59,9 @@ pub const OPEN: &[(&str, &str, u32)] = &[
     ("POST", "/v1/geocode", 2),
     ("POST", "/v1/geocode/reverse", 1),
     ("GET", "/v1/alerts", 1),
+    ("GET", "/v1/detours", 2),
+    ("GET", "/v1/detours/{id}", 1),
+    ("GET", "/v1/traffic", 3),
     ("GET", "/v1/history/range", 1),
     ("POST", "/v1/history/zone", 10),
     ("POST", "/v1/plan", 10),

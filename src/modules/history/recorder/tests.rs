@@ -62,7 +62,7 @@ fn handles(frame: &Bytes) -> Vec<[u8; 4]> {
 #[test]
 fn range_across_a_block_boundary() {
     let dir = tempfile::tempdir().unwrap();
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     let t = Arc::new(line_timetable());
     let mut engine = Engine::new(t.clone(), Arc::default(), &carriers());
     for time in [T - 60, T - 30, T, T + 30] {
@@ -93,7 +93,7 @@ fn any_period_can_be_asked() {
     let dir = tempfile::tempdir().unwrap();
     let t = Arc::new(line_timetable());
     let mut engine = Engine::new(t.clone(), Arc::default(), &carriers());
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     assert_eq!(history.range(), None);
     for time in [T + 120, T + 900] {
         record(&history, &mut engine, time);
@@ -112,7 +112,7 @@ fn exact_blocks_are_written_again_with_their_links() {
     let dir = tempfile::tempdir().unwrap();
     let t = Arc::new(line_timetable());
     let mut engine = Engine::new(t.clone(), Arc::default(), &carriers());
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     for time in [T + 870, T + 900, T + 1_800] {
         record(&history, &mut engine, time);
     }
@@ -125,7 +125,7 @@ fn exact_blocks_are_written_again_with_their_links() {
         bytes[..4].copy_from_slice(b"BHB1");
         fs::write(path, bytes).unwrap();
     }
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     assert_eq!(history.migrate().unwrap(), 2);
     assert_eq!(history.migrate().unwrap(), 0);
     assert!(paths.iter().all(|p| fs::read(p).unwrap().starts_with(b"BHB2")));
@@ -138,10 +138,10 @@ fn restart_keeps_the_current_block_then_purge_removes_it() {
     let dir = tempfile::tempdir().unwrap();
     let t = Arc::new(line_timetable());
     let mut engine = Engine::new(t.clone(), Arc::default(), &carriers());
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     record(&history, &mut engine, T);
     drop(history);
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     record(&history, &mut engine, T + 30);
     assert_eq!(frames(history.query(&t, &query(T, T + 60)).unwrap()).len(), 2);
     record(&history, &mut engine, T + 900);
@@ -158,7 +158,7 @@ fn several_days_are_purged_with_their_folders() {
     let dir = tempfile::tempdir().unwrap();
     let t = Arc::new(line_timetable());
     let mut engine = Engine::new(t.clone(), Arc::default(), &carriers());
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     for day in 0..5 {
         for offset in [0, 900, 7_200] {
             record(&history, &mut engine, T + day * DAY_LENGTH + offset);
@@ -176,7 +176,7 @@ fn several_days_are_purged_with_their_folders() {
     let kept = Some((T + 2 * DAY_LENGTH, T + 4 * DAY_LENGTH + 7_200));
     assert_eq!(history.range(), kept);
     drop(history);
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     assert_eq!(history.range(), kept);
     let gone = history.query(&t, &query(T, T + 900)).unwrap();
     assert!(gone.is_empty());
@@ -187,7 +187,7 @@ fn a_failed_write_keeps_the_block_for_the_next_attempt() {
     let dir = tempfile::tempdir().unwrap();
     let t = Arc::new(line_timetable());
     let mut engine = Engine::new(t.clone(), Arc::default(), &carriers());
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     record(&history, &mut engine, T);
     record(&history, &mut engine, T + 30);
     // The day folder cannot be created: a file is in the way.
@@ -207,7 +207,7 @@ fn frames_recorded_after_a_torn_journal_survive_the_next_restart() {
     let dir = tempfile::tempdir().unwrap();
     let t = Arc::new(line_timetable());
     let mut engine = Engine::new(t.clone(), Arc::default(), &carriers());
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     record(&history, &mut engine, T);
     record(&history, &mut engine, T + 30);
     let path = history.journal_path();
@@ -215,11 +215,11 @@ fn frames_recorded_after_a_torn_journal_survive_the_next_restart() {
     // The machine stopped in the middle of the second frame.
     let bytes = fs::read(&path).unwrap();
     fs::write(&path, &bytes[..bytes.len() - 5]).unwrap();
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     record(&history, &mut engine, T + 60);
     record(&history, &mut engine, T + 90);
     drop(history);
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     assert_eq!(frames(history.query(&t, &query(T, T + 90)).unwrap()).len(), 3);
 }
 
@@ -228,10 +228,36 @@ fn a_damaged_block_does_not_hide_the_others() {
     let dir = tempfile::tempdir().unwrap();
     let t = Arc::new(line_timetable());
     let mut engine = Engine::new(t.clone(), Arc::default(), &carriers());
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     for time in [T, T + 900, T + 1_800] {
         record(&history, &mut engine, time);
     }
     fs::write(history.block_path(T), "damaged").unwrap();
     assert_eq!(frames(history.query(&t, &query(T, T + 1_800)).unwrap()).len(), 2);
+}
+
+/// One feed dated next month stopped the recording until then, even after a restart.
+#[test]
+fn a_date_in_the_future_does_not_stop_the_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = Engine::new(Arc::new(line_timetable()), Arc::default(), &carriers());
+    let month = 30 * 86_400;
+    let history = History::open(dir.path(), T).unwrap();
+    record(&history, &mut engine, T);
+    engine.set_vehicles("tec", T + month, vec![vehicle("tec:1-A", 4.01, T + 30)]);
+    history.record(&engine.refresh(T + 30)).unwrap();
+    record(&history, &mut engine, T + 60);
+    let seen = |history: &History, from| {
+        frames(history.query(&line_timetable(), &query(from, T + 200)).unwrap()).len()
+    };
+    assert_eq!(seen(&history, T), 3);
+    drop(history);
+
+    // A block and a journal written by a clock that was wrong.
+    let wrong = History::open(dir.path(), i64::MAX).unwrap();
+    record(&wrong, &mut engine, T + month);
+    drop(wrong);
+    let history = History::open(dir.path(), T + BLOCK_SECONDS).unwrap();
+    record(&history, &mut engine, T + BLOCK_SECONDS);
+    assert_eq!(history.range(), Some((T, T + BLOCK_SECONDS)));
 }

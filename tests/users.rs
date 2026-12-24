@@ -138,7 +138,7 @@ async fn notifications_are_sent_once() {
     let mut titles: Vec<String> =
         bench.outbox.0.lock().unwrap().iter().map(|m| m.title.clone()).collect();
     titles.sort();
-    assert_eq!(titles, ["Ligne 1 : départ de 08:30 supprimé", "Navibee : alerte sur vos suivis"]);
+    assert_eq!(titles, ["Ligne 1 : départ de 08:30 supprimé", "Trajeo : alerte sur vos suivis"]);
     bench.call(Method::DELETE, "/v1/me/devices", Some(&anna), Some(phone)).await.expect(204);
 }
 

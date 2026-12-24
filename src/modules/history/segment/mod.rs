@@ -226,6 +226,18 @@ impl Segment {
         Ok(Self { source, header, base: 8 + length as u64 })
     }
 
+    /// Reads every part of it.
+    pub fn check(&self) -> Result<()> {
+        for key in self.header.tiles.keys() {
+            let raw = self.tile(*key)?.unwrap_or_default();
+            for run in (Runs { input: &raw, way: 0 }) {
+                let is_known = (run.way as usize) < self.header.ways.len();
+                ensure!(is_known && run.end().is_some(), "damaged history segment");
+            }
+        }
+        Ok(())
+    }
+
     fn tile(&self, key: u32) -> Result<Option<Vec<u8>>> {
         let Some(slot) = self.header.tiles.get(&key) else { return Ok(None) };
         let bytes = self.source.read(self.base + slot.offset, slot.length as usize)?;

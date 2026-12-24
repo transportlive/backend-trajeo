@@ -13,11 +13,13 @@ use crate::timetable::model::*;
 use crate::timetable::{Timetable, snapshot};
 pub use walks::WALK_DETOUR;
 
-/// Longest period covered; the operators publish at most nine months.
-const MAX_DAYS: Day = 400;
+/// Days covered around the one of the merge; the operators publish at most nine
+/// months. The dates of one operator never decide for the others.
+const DAYS_BEFORE: Day = 60;
+const DAYS_AFTER: Day = 339;
 
 /// Changes when the merge itself gives another result.
-const REVISION: u8 = 2;
+const REVISION: u8 = 3;
 
 struct Services {
     base_day: Day,
@@ -26,14 +28,19 @@ struct Services {
 }
 
 /// Adds the parts one after the other: only one is in memory with the network.
-#[derive(Default)]
 pub struct Merger {
+    today: Day,
     t: Timetable,
     services: Vec<Services>,
     service_count: u32,
 }
 
 impl Merger {
+    pub fn new(today: Day) -> Self {
+        Self { today, t: Timetable::default(), services: Vec::new(), service_count: 0 }
+    }
+
+    /// A part that is refused leaves the network as it was.
     pub fn add(&mut self, part: Timetable) -> Result<()> {
         let t = &mut self.t;
         ensure!(
@@ -41,7 +48,7 @@ impl Merger {
             "too many routes for the live frame format"
         );
         let words = part.day_count.div_ceil(32);
-        ensure!(words > 0 && !part.parts.is_empty(), "not the timetable of a carrier");
+        ensure!(words > 0 && part.parts.len() == 1, "not the timetable of a carrier");
         let strings = t.strings.append(&part.strings);
         t.search_names.append(&part.search_names);
         let routes = t.routes.len() as u32;
@@ -150,22 +157,31 @@ impl Merger {
     /// Puts all the services on the same days.
     fn join_calendars(&mut self) {
         let t = &mut self.t;
-        t.base_day = self.services.iter().map(|s| s.base_day).min().unwrap_or(0);
-        let last = t.parts.iter().map(|p| p.last_day).max().unwrap_or(0);
-        t.last_day = last.min(t.base_day + MAX_DAYS);
-        t.day_count = (t.last_day - t.base_day + 1).max(1) as u32;
+        let (from, to) = (self.today - DAYS_BEFORE, self.today + DAYS_AFTER);
+        let spans = self.services.iter().zip(&t.parts).map(|(services, part)| {
+            let end = services.base_day.saturating_add_unsigned(services.day_count - 1);
+            (services.base_day.max(from), end.min(part.last_day).min(to))
+        });
+        // A timetable that is over, or whose dates are wrong, has no day at all.
+        let spans: Vec<(Day, Day)> = spans.filter(|(first, last)| first <= last).collect();
+        t.base_day = spans.iter().map(|span| span.0).min().unwrap_or(self.today);
+        t.last_day = spans.iter().map(|span| span.1).max().unwrap_or(self.today);
+        t.day_count = (t.last_day - t.base_day + 1) as u32;
         let words = t.day_count.div_ceil(32) as usize;
         let bits = t.service_bits.as_vec();
         bits.reserve(self.service_count as usize * words);
         for services in self.services.drain(..) {
-            let shift = (services.base_day - t.base_day) as usize;
+            // Negative for a calendar that begins before the days covered.
+            let shift = i64::from(services.base_day) - i64::from(t.base_day);
+            let own = |day: usize| usize::try_from(day as i64 - shift).ok();
             for old in services.bits.chunks(services.day_count.div_ceil(32) as usize) {
                 let first = bits.len();
                 bits.resize(first + words, 0);
-                let days = (services.day_count as usize).min(t.day_count as usize - shift);
-                for day in (0..days).filter(|d| old[d / 32] >> (d % 32) & 1 == 1) {
-                    let day = day + shift;
-                    bits[first + day / 32] |= 1 << (day % 32);
+                for day in 0..t.day_count as usize {
+                    let runs = own(day)
+                        .filter(|d| *d < services.day_count as usize)
+                        .is_some_and(|d| old[d / 32] >> (d % 32) & 1 == 1);
+                    bits[first + day / 32] |= u32::from(runs) << (day % 32);
                 }
             }
         }
@@ -182,18 +198,23 @@ fn version_of(t: &Timetable) -> String {
     digest[..8].iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn merge(parts: Vec<Timetable>) -> Result<Timetable> {
-    let mut merger = Merger::default();
+pub fn merge(parts: Vec<Timetable>, today: Day) -> Result<Timetable> {
+    let mut merger = Merger::new(today);
     parts.into_iter().try_for_each(|part| merger.add(part))?;
     merger.finish()
 }
 
-/// Merges files. A damaged one is left out: the other carriers go on.
-pub fn merge_files(inputs: &[&std::path::Path], output: &std::path::Path) -> Result<Timetable> {
-    let mut merger = Merger::default();
+/// Merges files. One that is damaged or refused is left out: the other carriers
+/// go on.
+pub fn merge_files(
+    inputs: &[&std::path::Path],
+    output: &std::path::Path,
+    today: Day,
+) -> Result<Timetable> {
+    let mut merger = Merger::new(today);
     for input in inputs {
-        match snapshot::load(input) {
-            Ok(part) => merger.add(part)?,
+        match snapshot::load(input).and_then(|part| merger.add(part)) {
+            Ok(()) => {}
             Err(error) => tracing::warn!(%error, file = %input.display(), "timetable left out"),
         }
     }
@@ -201,3 +222,6 @@ pub fn merge_files(inputs: &[&std::path::Path], output: &std::path::Path) -> Res
     snapshot::save_in_place(&mut network, output)?;
     Ok(network)
 }
+
+#[cfg(test)]
+mod tests;

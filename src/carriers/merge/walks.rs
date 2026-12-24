@@ -6,6 +6,8 @@ use crate::timetable::model::*;
 /// Interchanges between stops farther apart are not useful on foot.
 const TRANSFER_STRAIGHT_METERS: f64 = 350.0;
 pub const WALK_DETOUR: f64 = 1.3;
+/// Links kept for a stop; the busiest one has 54.
+const MOST: usize = 250;
 
 /// Links nearby stops that are served by at least one line.
 pub(super) fn add(t: &mut Timetable) {
@@ -23,7 +25,10 @@ pub(super) fn add(t: &mut Timetable) {
             if b.lat - a.lat > reach {
                 break;
             }
-            if (b.lon - a.lon).abs() > across {
+            if links[from as usize].len() >= MOST {
+                break;
+            }
+            if (b.lon - a.lon).abs() > across || links[to as usize].len() >= MOST {
                 continue;
             }
             let straight = distance(a.lat(), a.lon(), b.lat(), b.lon());

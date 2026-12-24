@@ -165,3 +165,24 @@ async fn the_live_poller_feeds_the_statistics() {
         poller.abort();
     }
 }
+
+/// Long questions about the past wait for each other, and nobody else for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_question_does_not_block_the_riders() {
+    let bench = Bench::populated();
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let app = bench.app.clone();
+    let long = tokio::spawn(async move { app.statistics_slots.run(move || wait.recv()).await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let ask = async {
+        bench.get("/v1/stops/tec:B/departures").await.expect(200);
+        bench.get("/v1/routes").await.expect(200);
+        bench.get("/v1/statistics/range").await.expect(200);
+    };
+    tokio::time::timeout(Duration::from_secs(3), ask).await.unwrap();
+    // The next question is told to come back, not kept for ever.
+    let path = format!("/v1/statistics/network?period={}", format_day(DAY));
+    assert_eq!(bench.get(&path).await.status.as_u16(), 503);
+    done.send(()).unwrap();
+    long.await.unwrap().unwrap().unwrap();
+}

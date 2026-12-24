@@ -54,6 +54,16 @@ impl Selection {
         Ok(Self::lenient(registry, carriers, kinds))
     }
 
+    /// The same text for the same choice, whatever the order of the names.
+    pub fn key(&self) -> String {
+        let mut carriers = self.carriers.clone();
+        if let Some(list) = &mut carriers {
+            list.sort_unstable();
+            list.dedup();
+        }
+        format!("{carriers:?} {:?}", self.kinds)
+    }
+
     pub fn is_everything(&self) -> bool {
         self.carriers.is_none() && self.kinds.is_none()
     }

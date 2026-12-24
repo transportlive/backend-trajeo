@@ -2,28 +2,15 @@
 
 use serde::Serialize;
 
-use super::cell::{MINIMUM, Tally};
+use super::cell::Tally;
 use super::directory::Line;
 use super::model::{Caveat, Cell, Period, Span, Unit};
 use super::report::Figures;
+use crate::core::figures::{self, count};
 use crate::core::time::{Day, format_day};
 
-/// Shares of fewer trips are published by steps of 5 %, the others of 1 %, and
-/// of 0.1 % from ten times as many.
-const LARGE: u64 = 100;
-
-/// The nearest multiple of five; `None` under five, zero included.
-pub fn count(value: u64) -> Option<u64> {
-    (value >= MINIMUM).then(|| (value + 2) / 5 * 5)
-}
-
 fn share(value: Option<f64>, sample: u64) -> Option<f64> {
-    let steps = match sample {
-        0..LARGE => 20.0,
-        LARGE..1_000 => 100.0,
-        _ => 1_000.0,
-    };
-    value.map(|v| (v * steps).round() / steps)
+    value.map(|v| figures::share(v, sample))
 }
 
 fn hundredth(value: f64) -> f64 {

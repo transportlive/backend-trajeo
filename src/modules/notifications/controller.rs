@@ -12,7 +12,7 @@ use super::service;
 use crate::app::App;
 use crate::core::http::ApiResult;
 use crate::core::http::extract::Json;
-use crate::modules::accounts::extract::Auth;
+use crate::modules::accounts::extract::{Auth, AuthSession};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new().route("/v1/me/devices", post(add).delete(remove))
@@ -20,10 +20,10 @@ pub fn routes() -> Router<Arc<App>> {
 
 async fn add(
     State(app): State<Arc<App>>,
-    Auth(user): Auth,
+    asked: AuthSession,
     Json(body): Json<DeviceBody>,
 ) -> ApiResult<StatusCode> {
-    service::add_device(&app, user.id, body.check()?).await?;
+    service::add_device(&app, asked, body.check()?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

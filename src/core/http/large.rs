@@ -2,8 +2,10 @@
 //! compression: inside, the size of the answer is known; outside, it is seen
 //! until its last byte has gone.
 
+use std::io::Read;
 use std::sync::{Arc, Mutex};
 
+use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::header::CONTENT_ENCODING;
 use axum::middleware::Next;
@@ -19,6 +21,12 @@ use crate::core::limits::transfers::{Metered, Place, SMALL};
 
 /// Memory of the compressor of one answer.
 const COMPRESSOR: usize = 300 << 10;
+
+/// Read from the disk at once.
+const PIECE: usize = 64 << 10;
+/// Room of a download, whatever the size of the file: a piece being read, one
+/// being sent, and the compressor for the few clients that need another one.
+pub const DOWNLOAD: usize = 2 * PIECE + COMPRESSOR;
 
 /// Bytes of an answer before its compression, and whether it was compressed
 /// already: the same bytes for everyone, without a compressor of its own.
@@ -106,4 +114,28 @@ where
     let body = core.bulk_slots.run(work).await?.map_err(ApiError::internal)?;
     let size = body.len();
     Ok(with_place((headers, body).into_response(), place, size))
+}
+
+/// Sends a file while it is read. Its place does not depend on its size.
+pub async fn stream(
+    core: &Core,
+    client: &Client,
+    headers: impl IntoResponseParts,
+    source: impl Read + Send + 'static,
+) -> ApiResult<Response> {
+    let place = core.downloads.reserve(&client.site, DOWNLOAD, PATIENCE).await;
+    let place = place.ok_or_else(ApiError::busy)?;
+    let pieces = futures_util::stream::try_unfold(source, async |mut source| {
+        // On a thread of its own: a disk can be slow.
+        tokio::task::spawn_blocking(move || {
+            let mut piece = Vec::with_capacity(PIECE);
+            (&mut source).take(PIECE as u64).read_to_end(&mut piece)?;
+            Ok::<_, std::io::Error>((!piece.is_empty()).then(|| (Bytes::from(piece), source)))
+        })
+        .await
+        .map_err(std::io::Error::other)?
+    });
+    let mut response = (headers, Body::from_stream(pieces)).into_response();
+    response.extensions_mut().insert(Taken(Arc::new(Mutex::new(Some(place)))));
+    Ok(response)
 }

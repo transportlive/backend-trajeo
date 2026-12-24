@@ -12,7 +12,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, ensure};
 use tracing::{info, warn};
 
-use super::model::{Context, FeedKind, FeedSpec, Realtime};
+use super::model::{Context, FeedKind, FeedSpec};
 use super::{Carrier, Decoder, Registry};
 use crate::app::App;
 use crate::core::clock::Clock;
@@ -129,7 +129,6 @@ struct Player {
     /// Sample shown for each track.
     shown: Vec<Option<usize>>,
     published: i64,
-    is_first: bool,
 }
 
 fn decoders(carriers: &Registry) -> Vec<(&'static str, Box<dyn Decoder>)> {
@@ -144,12 +143,12 @@ impl Player {
             engine,
             decoders: decoders(carriers),
             published: 0,
-            is_first: true,
         }
     }
 
-    /// Reads a sample and gives it to the engine.
-    fn show(&mut self, app: &App, track: usize, sample: usize) -> Result<()> {
+    /// Reads a sample and gives it to the engine. Nothing is counted: made-up
+    /// passages would join the real ones.
+    fn show(&mut self, track: usize, sample: usize) -> Result<()> {
         let track = &self.recording.tracks[track];
         let (time, path) = &track.samples[sample];
         let profile = track.carrier.profile();
@@ -158,13 +157,6 @@ impl Player {
         let (timetable, days) = (self.engine.timetable.clone(), self.engine.days());
         let context = Context { timetable: &timetable, days: &days, now: *time };
         let feed = decoder.decode(track.kind, &std::fs::read(path)?, &context)?;
-        if let Realtime::TripUpdates(updates) = &feed
-            && profile.capabilities.delays
-            && self.is_first
-        {
-            let now = app.clock.now();
-            app.punctuality.observe_all(profile.id, &timetable, &updates.items, now);
-        }
         self.engine.apply(profile.id, feed);
         Ok(())
     }
@@ -186,13 +178,12 @@ impl Player {
             }
             self.shown[track] = Some(sample);
             is_new = true;
-            if let Err(error) = self.show(app, track, sample) {
+            if let Err(error) = self.show(track, sample) {
                 let Track { carrier, kind, .. } = &self.recording.tracks[track];
                 let carrier = carrier.profile().id;
                 warn!(carrier, feed = ?kind, %error, "sample not understood");
             }
         }
-        self.is_first = false;
         if is_new || now - self.published >= PUBLISH_PERIOD {
             app.publish(self.engine.refresh(now));
             self.published = now;

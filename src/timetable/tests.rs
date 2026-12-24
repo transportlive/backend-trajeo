@@ -170,3 +170,48 @@ fn missing_files_and_bad_rows_are_errors() {
     broken.insert("stop_times.txt", fixture()["stop_times.txt"].replace("08:02:00", "xx"));
     assert!(raw(broken).is_err());
 }
+
+/// A file with a good digest and wrong contents: every index leads somewhere, or
+/// the file is refused. Later, each one would be a panic in a request.
+#[test]
+fn a_snapshot_with_a_wrong_index_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.bin");
+    let is_loaded = |change: &dyn Fn(&mut Timetable)| {
+        let (mut t, _) = build_fixture();
+        change(&mut t);
+        snapshot::save_in_place(&mut t, &path).unwrap();
+        snapshot::load(&path).is_ok()
+    };
+    assert!(is_loaded(&|_| {}));
+    let changes: [&dyn Fn(&mut Timetable); 25] = [
+        &|t| t.strings.ends.as_vec()[2] = u32::MAX,
+        &|t| t.search_names.ends.as_vec().truncate(1),
+        &|t| t.day_count = 0,
+        &|t| t.day_count = u32::MAX,
+        &|t| t.base_day = i32::MIN,
+        &|t| t.last_day = i32::MAX,
+        &|t| t.parts.as_vec()[0].trip_count = u32::MAX,
+        &|t| t.parts.as_vec()[0].first_suffix = u32::MAX,
+        &|t| t.routes.as_vec()[0].part = 9,
+        &|t| t.stops.as_vec()[0].part = 9,
+        &|t| t.stops.as_vec()[0].parent = 9_999,
+        &|t| t.children.as_vec()[0] = 9_999,
+        &|t| t.patterns.as_vec()[0].route = 9_999,
+        &|t| t.patterns.as_vec()[0].stop_count = 0,
+        &|t| t.patterns.as_vec()[0].first_stop = u32::MAX,
+        &|t| t.pattern_stops.as_vec()[0] = 9_999,
+        &|t| t.pattern_along.as_vec().truncate(1),
+        &|t| t.trips.as_vec()[0].pattern = 9_999,
+        &|t| t.trips.as_vec()[0].profile = u32::MAX - 1,
+        &|t| t.trips.as_vec()[0].start = u32::MAX,
+        &|t| t.trips.as_vec()[0].low = 9_999,
+        &|t| t.trips_by_id.as_vec()[0] = 9_999,
+        &|t| t.uses.as_vec()[0].position = 9_999,
+        &|t| t.uses_ends.as_vec()[0] = 9_999,
+        &|t| t.shape_ends.as_vec()[0] = u32::MAX,
+    ];
+    for (number, change) in changes.iter().enumerate() {
+        assert!(!is_loaded(change), "change {number}");
+    }
+}

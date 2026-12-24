@@ -8,6 +8,8 @@ use super::source::{Limits, Source, read_table};
 use crate::core::time::{Day, iso_weekday, parse_gtfs_date};
 
 const MAX_DAYS: i32 = 400;
+/// Of which before the date of the dataset, at most.
+const DAYS_BEFORE: i32 = 60;
 
 pub(super) struct Services {
     pub(super) index: HashMap<String, u32>,
@@ -21,6 +23,7 @@ pub(super) fn read_services(
     source: &mut dyn Source,
     limits: Limits,
     feed_end: Option<Day>,
+    dataset_day: Option<Day>,
 ) -> Result<Services> {
     struct Rule {
         id: String,
@@ -74,7 +77,12 @@ pub(super) fn read_services(
 
     let first = rules.iter().map(|r| r.start).chain(exceptions.iter().map(|e| e.1)).min();
     let last = rules.iter().map(|r| r.end).chain(exceptions.iter().map(|e| e.1)).max();
-    let (base_day, last) = (first.context("empty calendar")?, last.context("empty calendar")?);
+    let (first, last) = (first.context("empty calendar")?, last.context("empty calendar")?);
+    // One old date among the others must not shut the present out of the days covered.
+    let base_day = match dataset_day {
+        Some(day) if (first..=last).contains(&day) => first.max(day - DAYS_BEFORE),
+        _ => first,
+    };
     // Some calendars run past the end of the feed: only the feed date is reliable.
     let last_day = feed_end.map_or(last, |end| last.min(end)).min(base_day + MAX_DAYS);
     ensure!(last_day >= base_day, "the feed is over before it starts");

@@ -125,7 +125,7 @@ pub fn fixture() -> HashMap<&'static str, String> {
 pub fn network_of(mut files: HashMap<&'static str, String>) -> (Timetable, Report) {
     let import = tec::Tec.import();
     let (part, report) = build(&mut files, &import, None).expect("valid files");
-    (merge(vec![part]).expect("a valid network"), report)
+    (merge(vec![part], DAY).expect("a valid network"), report)
 }
 
 /// # Panics

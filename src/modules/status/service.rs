@@ -2,12 +2,14 @@
 
 use std::sync::atomic::Ordering;
 
-use super::response::{HistoryView, MapView, Readiness, ServerConfig, ValidityView, attributions};
+use super::response::{
+    HistoryView, MapView, Readiness, RefreshView, ServerConfig, ValidityView, attributions,
+};
 use crate::app::App;
 use crate::carriers::model::FeedKind;
 use crate::core::config::{FeedMode, MINIMUM_AGE, TrafficMode};
 use crate::core::time::{format_day, local_day};
-use crate::modules::carriers::service::credits;
+use crate::modules::carriers::service::{credits, paces};
 use crate::modules::history::model::STEP_SECONDS;
 use crate::timetable::Timetable;
 
@@ -32,7 +34,9 @@ pub fn readiness(app: &App) -> (bool, Readiness) {
         vehicles: state.vehicles.len(),
         sockets: app.sockets.load(Ordering::Relaxed),
     };
-    (fresh && timetable_valid, body)
+    // Without a true allowance the feeds rest until somebody looks: the timetable is
+    // what the service promises then.
+    ((fresh || app.pulse.is_on_demand()) && timetable_valid, body)
 }
 
 /// Where the stops are, inside the country.
@@ -77,5 +81,9 @@ pub fn config(app: &App) -> ServerConfig {
             from: format_day(t.base_day),
             to: format_day(t.last_day),
         },
+        refresh: paces(app)
+            .into_iter()
+            .map(|(carrier_id, positions_seconds)| RefreshView { carrier_id, positions_seconds })
+            .collect(),
     }
 }

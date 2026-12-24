@@ -6,6 +6,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use tracing::warn;
+
 use super::container::{read_size, read_text, write_text};
 use super::model::{LineInfo, Series};
 use crate::core::files::{ReadError, ReadResult};
@@ -14,7 +16,7 @@ use crate::core::geo::write_varint;
 /// Old ids that still lead to a line.
 const MAX_IDS: usize = 12;
 /// More lines than any country has.
-const MAX_LINES: usize = 200_000;
+pub(super) const MAX_LINES: usize = 200_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
@@ -47,6 +49,18 @@ fn stem(id: &str) -> Option<&str> {
 }
 
 impl Directory {
+    /// When the list is lost for good: the new lines get numbers that no month has
+    /// used, so that the figures of one never go to another.
+    pub fn after(count: usize) -> Self {
+        let nameless = Line {
+            series: Series { carrier: String::new(), kind: String::new() },
+            ids: Vec::new(),
+            short_name: String::new(),
+            long_name: String::new(),
+        };
+        Self { lines: vec![nameless; count.min(MAX_LINES)], ..Self::default() }
+    }
+
     pub fn version(&self) -> &str {
         &self.version
     }
@@ -60,7 +74,7 @@ impl Directory {
     }
 
     pub fn line(&self, number: u32) -> Option<&Line> {
-        self.lines.get(number as usize)
+        self.lines.get(number as usize).filter(|line| !line.ids.is_empty())
     }
 
     /// Takes over the lines of a new timetable.
@@ -88,7 +102,12 @@ impl Directory {
         let same_name = |line: &Line, info: &LineInfo| line.long_name == info.long_name;
         self.adopt(&mut new, &mut free, &same_stem);
         self.adopt(&mut new, &mut free, &same_name);
-        for info in new {
+        // Beyond, the file would be refused at the next start.
+        let room = MAX_LINES.saturating_sub(self.lines.len());
+        if new.len() > room {
+            warn!(left_out = new.len() - room, "too many lines, the last ones are not counted");
+        }
+        for info in new.into_iter().take(room) {
             self.push(Line {
                 series: Series { carrier: info.carrier.clone(), kind: info.kind.clone() },
                 ids: vec![info.id.clone()],

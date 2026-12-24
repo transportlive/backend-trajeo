@@ -5,9 +5,9 @@ use serde_json::Value;
 use super::super::cell::Cell;
 use super::super::model::{Caveat, DayFilter, Order, Period, Scope};
 use super::super::report::{Figures, Subject, caveats};
-use super::super::response::count;
 use super::super::service::{Question, compute};
 use super::*;
+use crate::core::figures::count;
 
 fn ask(stats: &NetworkStatistics, question: &Question) -> Value {
     let body = compute(stats, question, false, &AtomicBool::new(false)).unwrap();
@@ -191,4 +191,30 @@ fn an_abandoned_question_stops() {
     let stats = fill(dir.path(), &events(1, day("2027-01-30"), day("2027-02-02")));
     let stopped = AtomicBool::new(true);
     assert!(compute(&stats, &report(Subject::Network, "2027", 5), false, &stopped).is_err());
+}
+
+/// Five hundred orders and lengths are not five hundred readings of the disk.
+#[test]
+fn the_sums_are_read_once_for_all_the_rankings() {
+    let dir = tempfile::tempdir().unwrap();
+    let stats = fill(dir.path(), &events(1, day("2027-02-20"), day("2027-04-10")));
+    let ranking = |text: &str, order, limit| Question::Ranking {
+        scope: Scope::default(),
+        period: Period::parse(text).unwrap(),
+        order,
+        limit,
+    };
+    let count = |question| ask(&stats, &question)["items"].as_array().unwrap().len();
+    let first = count(ranking("2027-03", Order::Late, 50));
+    assert!(first > 1);
+    for entry in std::fs::read_dir(dir.path()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) }
+            .unwrap();
+    }
+    assert_eq!(count(ranking("2027-03", Order::Punctual, 50)), first);
+    assert_eq!(count(ranking("2027-03", Order::Cancelled, 1)), 1);
+    let other = compute(&stats, &ranking("2027-02", Order::Late, 5), false, &AtomicBool::default());
+    let read = other.map(|body| String::from_utf8_lossy(&body).contains("\"items\":[]"));
+    assert!(read.unwrap_or(true), "the disk was really needed");
 }

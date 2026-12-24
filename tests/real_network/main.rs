@@ -50,7 +50,7 @@ fn network() -> Option<Arc<Timetable>> {
             let mut source = ZipSource::new(&zip).unwrap();
             parts.push(build(&mut source, &carrier.import(), Some(spill.path())).unwrap().0);
         }
-        Some(Arc::new(merge(parts).unwrap()))
+        Some(Arc::new(merge(parts, local_day(NOW)).unwrap()))
     };
     NETWORK.get_or_init(build_all).clone()
 }

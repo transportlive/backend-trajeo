@@ -163,7 +163,7 @@ fn compare(history: &History, frames: &[Frame], seed: u64) -> usize {
 #[test]
 fn passages_agree_with_a_slow_count_at_every_stage_of_the_index() {
     let dir = tempfile::tempdir().unwrap();
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     // Two hours before midnight to three after, with an interruption.
     let hole = |t: i64| (T + 1_500..T + 2_700).contains(&t);
     let frames = traffic(5, T - 2 * HOUR, T + 3 * HOUR, hole);
@@ -185,7 +185,7 @@ fn passages_agree_with_a_slow_count_at_every_stage_of_the_index() {
     assert_eq!(files(), 4, "nothing left to do");
     // After a restart.
     drop(history);
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     compare(&history, &frames, 3);
     stop.store(true, Ordering::Relaxed);
     let stopped = history.passages(&circle, T - DAY, T + DAY, &[], &stop);
@@ -195,7 +195,7 @@ fn passages_agree_with_a_slow_count_at_every_stage_of_the_index() {
 #[test]
 fn routes_coverage_and_retention() {
     let dir = tempfile::tempdir().unwrap();
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     let hole = |t: i64| (T + 900..T + 1_800).contains(&t);
     let frames = traffic(9, T, T + 26 * HOUR, hole);
     import(&history, &frames);
@@ -231,7 +231,7 @@ fn routes_coverage_and_retention() {
 #[test]
 fn a_damaged_segment_does_not_hide_the_others() {
     let dir = tempfile::tempdir().unwrap();
-    let history = History::open(dir.path()).unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
     import(&history, &traffic(3, T, T + 3 * HOUR, |_| false));
     history.index(T).unwrap();
     fs::write(history.zones.path(T, T + HOUR), "damaged").unwrap();
@@ -239,4 +239,28 @@ fn a_damaged_segment_does_not_hide_the_others() {
     let found = history.passages(&circle, T, T + 3 * HOUR, &[], &AtomicBool::new(false)).unwrap();
     assert!(!found.list.is_empty());
     assert_eq!(found.recorded[0].0, T + HOUR, "the lost hour is not called empty");
+}
+
+/// One damaged hour stopped the joining of every later day, and the purge.
+#[test]
+fn a_damaged_hour_is_set_aside_and_indexed_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let history = History::open(dir.path(), i64::MAX).unwrap();
+    import(&history, &traffic(3, T, T + 23 * HOUR, |_| false));
+    history.index(T).unwrap();
+    let hours = history.zones.list();
+    assert_eq!(hours.len(), 23);
+    fs::write(history.zones.path(T, T + HOUR), "damaged").unwrap();
+    // The head is good, a later part is not.
+    let path = history.zones.path(T + HOUR, T + 2 * HOUR);
+    let mut bytes = fs::read(&path).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0x55;
+    fs::write(&path, bytes).unwrap();
+    import(&history, &traffic(4, T + 24 * HOUR, T + 48 * HOUR, |_| false));
+    history.index(T).unwrap();
+    assert!(path.with_extension("damaged").is_file());
+    assert!(history.zones.list().iter().any(|(s, e)| e - s > 20 * HOUR), "the next day is joined");
+    history.index(T).unwrap();
+    assert!(history.zones.list()[0].1 - T > 20 * HOUR, "then this one, nothing lost");
 }

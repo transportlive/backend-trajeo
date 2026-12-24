@@ -1,4 +1,4 @@
-# Audit de sécurité : backend Navibee
+# Audit de sécurité : backend Trajeo
 
 **Date : 23 décembre 2026.** Audit défensif demandé par le propriétaire, sur une copie figée du code (branche `feature/live-bus-backend`, aucun commit). Les numéros de ligne renvoient à cette copie ; ils peuvent bouger si le code est corrigé en parallèle.
 

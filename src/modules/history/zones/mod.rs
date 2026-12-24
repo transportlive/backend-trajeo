@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use super::model::{BLOCK_SECONDS, Passage, Passages, STEP_SECONDS, ZoneError};
 use super::recorder::History;
@@ -93,6 +93,30 @@ impl ZoneIndex {
         Ok(())
     }
 
+    fn checked(&self, start: i64, end: i64) -> Result<Segment> {
+        let segment = self.open_segment(start, end)?;
+        segment.check()?;
+        Ok(segment)
+    }
+
+    /// A disk that does not answer is not a damaged file: it stays.
+    fn set_aside(&self, start: i64, end: i64, why: &anyhow::Error) -> Result<()> {
+        if let Some(error) = why.downcast_ref::<std::io::Error>()
+            && error.kind() != std::io::ErrorKind::NotFound
+            && error.kind() != std::io::ErrorKind::UnexpectedEof
+        {
+            return Ok(());
+        }
+        error!(start, end, %why, "history segment damaged, set aside");
+        let path = self.path(start, end);
+        match fs::rename(&path, path.with_extension("damaged")) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+        self.lock().remove(&start);
+        Ok(())
+    }
+
     fn roots_at(&self, end: i64) -> HashMap<u32, Root> {
         let found = self.lock().iter().find(|(_, e)| **e == end).map(|(s, e)| (*s, *e));
         let segment = found.and_then(|(start, end)| self.open_segment(start, end).ok());
@@ -139,8 +163,20 @@ impl History {
             let is_over = (day + 1) * DAY <= closed;
             let is_old = list[0].0 < before - HOUR;
             if (list.len() > 1 && is_over) || (is_old && list[0].1 - list[0].0 > HOUR) {
+                let opened: Vec<_> =
+                    list.iter().map(|(s, e)| (*s, *e, zones.checked(*s, *e))).collect();
+                if opened.iter().any(|(.., segment)| segment.is_err()) {
+                    // The next pass joins the others, and indexes again what the film
+                    // still holds.
+                    for (start, end, segment) in opened {
+                        if let Err(error) = segment {
+                            zones.set_aside(start, end, &error)?;
+                        }
+                    }
+                    continue;
+                }
                 let parts: Vec<Segment> =
-                    list.iter().map(|(s, e)| zones.open_segment(*s, *e)).collect::<Result<_>>()?;
+                    opened.into_iter().filter_map(|(.., segment)| segment.ok()).collect();
                 let (start, bytes) = merge(&parts, before)?;
                 zones.put(start, list[list.len() - 1].1, &bytes, &list)?;
             }

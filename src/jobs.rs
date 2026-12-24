@@ -158,7 +158,12 @@ async fn purge(steps: &mut Steps) {
         })
         .await;
     delete(steps, photos).await;
-    steps.run("compaction of the database", |_, store| Ok(store.compact()?)).await;
+    steps
+        .run("compaction of the database", |_, store| {
+            anyhow::ensure!(store.compact()?, "a reader is in the way, tried again later");
+            Ok(())
+        })
+        .await;
     let orphans = steps.run("search for lost photo files", orphans).await;
     delete(steps, orphans).await;
 }
@@ -177,7 +182,12 @@ async fn save(steps: &mut Steps) {
     steps.run("punctuality", |app, store| Ok(app.punctuality.flush(store)?)).await;
     // A replay stays in its month, whatever the date of the computer.
     let day = local_day(now);
-    steps.run("open data", move |app, store| open_data::export(store, &app.open_dir(), day)).await;
+    // Nothing is counted in a replay, and what the table holds is not of the replay.
+    if !app.config.is_demo() {
+        let export =
+            move |app: &App, store: &Database| open_data::export(store, &app.open_dir(), day);
+        steps.run("open data", export).await;
+    }
     steps.run("migration of the history", |app, _| app.history.migrate()).await;
     let oldest = now - app.config.history_days * 86_400;
     steps.run("index of the history", move |app, _| app.history.index(oldest)).await;

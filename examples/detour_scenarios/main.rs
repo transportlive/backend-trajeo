@@ -73,8 +73,8 @@ fn main() -> Result<()> {
     let [command, file, date, rest @ ..] = args.as_slice() else {
         bail!("usage: detour_scenarios cases|load <timetable.bin> <day> [count]");
     };
-    let t = merge(vec![snapshot::load(Path::new(file))?])?;
     let day = parse_iso_date(date).context("a day like 2026-12-23")?;
+    let t = merge(vec![snapshot::load(Path::new(file))?], day)?;
     if let ("recordings", [start, dir]) = (command.as_str(), rest) {
         return recordings::run(&t, Path::new(dir), start.parse()?, 16);
     }

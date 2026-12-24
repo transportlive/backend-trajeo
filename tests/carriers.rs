@@ -16,7 +16,7 @@ use bus_backend::carriers::model::{
 };
 use bus_backend::carriers::{Carrier, Decoder, Registry, gtfs_rt, tec};
 use bus_backend::core::clock::Clock;
-use bus_backend::testing::fixture;
+use bus_backend::testing::{DAY, fixture};
 use bus_backend::timetable::Timetable;
 use bus_backend::timetable::build::{Import, Limits, build, whole};
 use bus_backend::timetable::days::DayCache;
@@ -53,6 +53,7 @@ static FEEDS: [FeedSpec; 1] = [FeedSpec {
     kind: FeedKind::TripUpdates,
     path: "hills/updates",
     period: 90,
+    max_bytes: 1 << 20,
     samples: "trip-updates",
     dated: true,
 }];
@@ -123,7 +124,7 @@ fn trains() -> HashMap<&'static str, String> {
 
 fn network() -> Timetable {
     let part = |mut files, import: &Import| build(&mut files, import, None).unwrap().0;
-    merge(vec![part(fixture(), &tec::Tec.import()), part(trains(), &Hills.import())]).unwrap()
+    merge(vec![part(fixture(), &tec::Tec.import()), part(trains(), &Hills.import())], DAY).unwrap()
 }
 
 /// The first train is two minutes late. `age` = seconds since the feed of the

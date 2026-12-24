@@ -72,7 +72,7 @@ fn prepare(network: &Path, carriers: &Path) -> Result<()> {
         parts.push(output);
     }
     let started = Instant::now();
-    merge_files(&parts.iter().map(|p| p.as_path()).collect::<Vec<_>>(), network)?;
+    merge_files(&parts.iter().map(|p| p.as_path()).collect::<Vec<_>>(), network, local_day(NOW))?;
     show("merge", started, network);
     Ok(())
 }
@@ -110,8 +110,9 @@ fn refresh(network: &Path, carriers: &Path) -> Result<()> {
             let name = format!("decode {id} {}, {} KB", spec.kind.name(), bytes.len() / 1_000);
             let feed = time(&name, || decoder.decode(spec.kind, &bytes, &context).unwrap());
             if let Realtime::TripUpdates(updates) = &feed {
+                book.observe(id, &timetable, &[], NOW);
                 time(&format!("count the passages of {id}"), || {
-                    book.observe_all(id, &timetable, &updates.items, NOW);
+                    book.observe(id, &timetable, &updates.items, NOW);
                 });
             }
             let started = Instant::now();
@@ -129,7 +130,7 @@ fn refresh(network: &Path, carriers: &Path) -> Result<()> {
     let dir = std::env::temp_dir().join(format!("costs-{}", std::process::id()));
     time("history of a refresh", || {
         let _ = std::fs::remove_dir_all(&dir);
-        History::open(&dir).unwrap().record(&state).unwrap();
+        History::open(&dir, i64::MAX).unwrap().record(&state).unwrap();
     });
     std::fs::remove_dir_all(dir)?;
     Ok(())
@@ -201,7 +202,7 @@ fn day(network: &Path, dir: &Path) -> Result<()> {
         if is_maintenance {
             let (before, started) = (written(), Instant::now());
             book.flush(&database)?;
-            database.compact()?;
+            anyhow::ensure!(database.compact()?);
             bytes[1] += written() - before;
             spent[1] += started.elapsed().as_secs_f64();
         }

@@ -12,6 +12,7 @@ use super::usage::{Outcome, Quota, Refusal, Standing};
 use crate::app::App;
 use crate::core::clock::real_now;
 use crate::core::database::{Database, Result as StoreResult};
+use crate::core::http::extract::Client;
 use crate::core::http::{ApiError, ApiResult, PATIENCE};
 use crate::core::random::{random_id, random_token};
 use crate::core::time::{local_day, local_time_on};
@@ -51,13 +52,14 @@ pub fn check_enabled(app: &App) -> ApiResult<()> {
 
 pub async fn create(
     app: &App,
+    client: &Client,
     user: User,
     (name, days): (String, u32),
     password: Option<String>,
 ) -> ApiResult<CreatedToken> {
     check_enabled(app)?;
     // A stolen session must not leave a longer access behind.
-    confirm(app, &user, password).await?;
+    confirm(app, client, &user, password).await?;
     let secret = format!("{PREFIX}{}", random_token());
     let now = real_now();
     let token = ApiToken {

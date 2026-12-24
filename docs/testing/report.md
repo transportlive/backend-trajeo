@@ -1,4 +1,4 @@
-# Rapport de test : backend Navibee
+# Rapport de test : backend Trajeo
 
 **Date : 23 décembre 2026.** Tests indépendants sur la branche `feature/live-bus-backend` (aucun commit), puis correction des défauts prouvés. L'API de l'opérateur n'a jamais été appelée : flux enregistrés et faux opérateur local.
 

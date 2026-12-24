@@ -14,6 +14,7 @@ use anyhow::{Context, Result, bail, ensure};
 use bytemuck::Pod;
 
 use super::array::{Array, Map};
+use super::check::check;
 use super::model::{Strings, Timetable};
 use crate::core::files::write_atomic_with;
 
@@ -111,7 +112,7 @@ impl<R: Read> Codec for Reader<R> {
 }
 
 /// Notices any change of a file by accident. Not a proof against a forgery: the
-/// folder is ours.
+/// folder is ours, and `check` looks at every index all the same.
 #[derive(Default)]
 struct Digest(u64);
 
@@ -201,7 +202,7 @@ pub fn is_in_place(path: &Path) -> bool {
 /// Read once in the ordinary way before it is used in place: an unreadable sector
 /// is then an error, and the file is made again. In the map it would stop the
 /// process, at each start.
-fn check(mut file: &File) -> Result<()> {
+fn check_digest(mut file: &File) -> Result<()> {
     file.seek(SeekFrom::Start(MAPPED.len() as u64))?;
     let mut expected = [0; HEAD - MAPPED.len()];
     file.read_exact(&mut expected)?;
@@ -215,7 +216,7 @@ fn check(mut file: &File) -> Result<()> {
 }
 
 fn load_in_place(file: &File) -> Result<Timetable> {
-    check(file)?;
+    check_digest(file)?;
     let map = Arc::new(Map::open(file)?);
     let mut reader = InPlace { map, at: HEAD };
     let mut timetable = Timetable::default();
@@ -238,11 +239,12 @@ pub fn load(path: &Path) -> Result<Timetable> {
     let mut file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     let mut magic = [0u8; 8];
     file.read_exact(&mut magic)?;
-    let timetable = match &magic {
-        MAGIC => load_compressed(file)?,
-        MAPPED => load_in_place(&file)?,
+    let (timetable, is_network) = match &magic {
+        MAGIC => (load_compressed(file)?, false),
+        MAPPED => (load_in_place(&file)?, true),
         _ => bail!("not a timetable snapshot, or an older format: rebuild it"),
     };
     ensure!(!timetable.trips.is_empty(), "the snapshot has no trip");
+    check(&timetable, is_network)?;
     Ok(timetable)
 }

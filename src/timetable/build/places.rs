@@ -11,6 +11,8 @@ use crate::timetable::model::{NONE, Stop, Timetable};
 /// Two villages can have a stop of the same name.
 const NEXT_METERS: f64 = 300.0;
 const ACROSS_METERS: f64 = 500.0;
+/// The largest station has 22 platforms. All the pairs of a name are compared.
+const MOST: usize = 500;
 
 fn between(a: &Stop, b: &Stop) -> f64 {
     distance(a.lat(), a.lon(), b.lat(), b.lon())
@@ -46,7 +48,7 @@ pub(super) fn group(
     for (at, stop) in t.stops.iter().enumerate().filter(|(_, s)| s.parent == NONE) {
         by_name.entry(stop.name).or_default().push(at as u32);
     }
-    for mut stops in by_name.into_values().filter(|list| list.len() > 1) {
+    for mut stops in by_name.into_values().filter(|list| (2..=MOST).contains(&list.len())) {
         // A station of the whole place leads, then the smallest id, whatever the
         // order of the file.
         stops.sort_by_key(|&s| {

@@ -14,7 +14,7 @@ fn limit(default: usize, most: usize) -> Value {
 
 fn carriers() -> Value {
     json!({"type": "array", "items": {"type": "string"},
-        "description": "Only these carriers, by id as in navibee://carriers; all by default"})
+        "description": "Only these carriers, by id as in trajeo://carriers; all by default"})
 }
 
 fn kinds() -> Value {
@@ -135,7 +135,7 @@ pub const TOOLS: &[Tool] = &[
         schema: || {
             object(
                 json!({"lineId": text("Id from line_info"), "stopId": text("Id from find_stop"),
-                    "carrier": text("Id as in navibee://carriers"),
+                    "carrier": text("Id as in trajeo://carriers"),
                     "upcoming": {"type": "boolean", "default": false,
                         "description": "Announced for later, instead of now"},
                     "language": {"type": "string", "enum": ["fr", "nl", "en", "de"],
@@ -166,7 +166,7 @@ pub const TOOLS: &[Tool] = &[
                 json!({"period": text("2027-03-05, 2027-W09, 2027-03 or 2027; the last month \
                         with figures by default"),
                     "lineId": text("Id from line_info; excludes carrier, kind and ranking"),
-                    "carrier": text("Id as in navibee://carriers"),
+                    "carrier": text("Id as in trajeo://carriers"),
                     "kind": {"type": "string", "enum": ["train", "metro", "tram", "bus"]},
                     "days": {"type": "string", "enum": ["all", "working", "resting"],
                         "default": "all"},

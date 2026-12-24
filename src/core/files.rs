@@ -87,6 +87,12 @@ pub fn write_atomic_with<E: From<std::io::Error>>(
     Ok(sync_folder(path)?)
 }
 
+/// Bytes that can still be written in a folder.
+pub fn free_bytes(folder: &Path) -> std::io::Result<u64> {
+    let disk = rustix::fs::statvfs(folder)?;
+    Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+}
+
 /// Makes the names in the folder of this file final.
 pub fn sync_folder(path: &Path) -> std::io::Result<()> {
     match path.parent().filter(|folder| !folder.as_os_str().is_empty()) {

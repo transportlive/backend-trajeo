@@ -12,6 +12,7 @@ use tracing::warn;
 
 use crate::carriers::Registry;
 use crate::carriers::model::FeedKind;
+use crate::carriers::pulse::Pulse;
 use crate::core::clock::Clock;
 use crate::core::config::Config;
 use crate::core::context::Core;
@@ -59,6 +60,8 @@ pub struct App {
     pub sockets_per_ip: SocketCount,
     /// The carriers in service.
     pub carriers: Registry,
+    /// Who looks at each of them, and how often it is read.
+    pub pulse: Pulse,
     pub tickets: TicketBook,
     pub planners: Planners,
     pub addresses: AddressBook,
@@ -70,6 +73,11 @@ pub struct App {
     pub image_slots: Slots,
     /// Uploads being received, 5 MB each.
     pub uploads: Semaphore,
+    /// One question at a time about the statistics of the network, apart from the
+    /// zones and the dashboards.
+    pub statistics_slots: Slots,
+    /// Lists built from the whole timetable: lines, departures of a large station.
+    pub list_slots: Slots,
     /// Reads every name of the network: some milliseconds of work.
     pub search_slots: Slots,
     pub search_index: SearchIndex,
@@ -118,7 +126,7 @@ impl App {
             live: ArcSwap::new(engine.state()),
             refreshed: watch::Sender::new(0),
             board,
-            history: History::open(&recorded.join("history"))?,
+            history: History::open(&recorded.join("history"), clock.now())?,
             stats: Stats::open(&recorded.join("stats"), clock.now())?,
             network_statistics: NetworkStatistics::open(
                 &recorded.join("network-statistics"),
@@ -136,6 +144,7 @@ impl App {
             sockets: AtomicUsize::new(0),
             sockets_per_ip: SocketCount::default(),
             tickets: tickets::load(&carriers, &config.carriers_dir)?,
+            pulse: Pulse::new(&carriers),
             carriers,
             planners: Planners::new(config.workers),
             addresses: AddressBook::new(config.address_index.clone()),
@@ -143,6 +152,8 @@ impl App {
             password_slots: Slots::new(2),
             image_slots: Slots::new(1),
             uploads: Semaphore::new(8),
+            statistics_slots: Slots::new(1),
+            list_slots: Slots::new(2),
             search_slots: Slots::new(2),
             search_index: SearchIndex::default(),
             zone_cache: ZoneCache::default(),
@@ -188,6 +199,6 @@ impl App {
     }
 
     pub fn open_dir(&self) -> PathBuf {
-        self.config.data_dir.join("open")
+        self.config.recorded_dir().join("open")
     }
 }

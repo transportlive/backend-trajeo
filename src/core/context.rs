@@ -7,6 +7,7 @@ use anyhow::anyhow;
 use super::clock::Clock;
 use super::config::Config;
 use super::database::{Database, Result, StoreError};
+use super::http::large::DOWNLOAD;
 use super::limits::rate::Limiter;
 use super::limits::slots::Slots;
 use super::limits::transfers::Transfers;
@@ -19,6 +20,9 @@ pub struct Core {
     pub bulk_slots: Slots,
     /// Large answers on their way to a reader.
     pub transfers: Transfers,
+    /// Files on their way, read piece by piece. Apart from the answers, so that slow
+    /// downloads only make other downloads wait.
+    pub downloads: Transfers,
     /// Answers already built that wait for room.
     pub queue: Transfers,
     /// Reading a month of history or a year of statistics: a single reserve for
@@ -33,6 +37,7 @@ impl Core {
             limiter: Limiter::new(config.rate_factor),
             bulk_slots: Slots::new(3),
             transfers: Transfers::new(32 << 20),
+            downloads: Transfers::new(8 * DOWNLOAD),
             queue: Transfers::new(8 << 20),
             reading_slots: Slots::new(2),
             config,

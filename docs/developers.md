@@ -1,12 +1,12 @@
-# Reusing Navibee's data: API tokens and the MCP server
+# Reusing Trajeo's data: API tokens and the MCP server
 
-Anyone with an account can read the public data of Navibee from a program, or connect an AI agent to it. The app has the same guide in French, under « API et agents IA ». `https://api.example.org` stands for the address of the server.
+Anyone with an account can read the public data of Trajeo from a program, or connect an AI agent to it. The app has the same guide in French, under « API et agents IA ». The public address is `https://trajeo.be/api/v1`, on the origin of the app; questions: contact@trajeo.be.
 
 ## 1. Tokens
 
 Create one in the app: « Gérer mon compte », « API et agents IA », « Gérer mes jetons ». It is shown once.
 
-- It starts with `nvb_`, followed by 256 random bits. The server only keeps its SHA-256 hash and its first ten characters.
+- It starts with `trj_`, followed by 256 random bits. The server only keeps its SHA-256 hash and its first ten characters.
 - It lasts 30, 90 or 365 days. At most 5 are active per account. Creating one needs the current password.
 - It reads public data and nothing else. It never opens the account, reports, photos, moderation, the film of the past or the live socket: those answer 403. The session tokens of the app do not open the MCP server either.
 - Revoking works at once. A change of password and the deletion of the account remove all the tokens: whoever knew the old password may have made one.
@@ -15,12 +15,12 @@ Create one in the app: « Gérer mon compte », « API et agents IA », « Gére
 ## 2. API
 
 ```sh
-curl -H "Authorization: Bearer $NAVIBEE_TOKEN" 'https://api.example.org/v1/search?q=Namur%20gare'
+curl -H "Authorization: Bearer $TRAJEO_TOKEN" 'https://trajeo.be/api/v1/search?q=Namur%20gare'
 ```
 
 ```js
-const response = await fetch('https://api.example.org/v1/search?q=Namur%20gare', {
-  headers: { Authorization: `Bearer ${process.env.NAVIBEE_TOKEN}` },
+const response = await fetch('https://trajeo.be/api/v1/search?q=Namur%20gare', {
+  headers: { Authorization: `Bearer ${process.env.TRAJEO_TOKEN}` },
 });
 ```
 
@@ -28,8 +28,8 @@ const response = await fetch('https://api.example.org/v1/search?q=Namur%20gare',
 import json, os, urllib.request
 
 request = urllib.request.Request(
-    "https://api.example.org/v1/search?q=Namur%20gare",
-    headers={"Authorization": "Bearer " + os.environ["NAVIBEE_TOKEN"]},
+    "https://trajeo.be/api/v1/search?q=Namur%20gare",
+    headers={"Authorization": "Bearer " + os.environ["TRAJEO_TOKEN"]},
 )
 print(json.load(urllib.request.urlopen(request)))
 ```
@@ -50,9 +50,9 @@ They count **units**, per account, all its tokens together.
 
 | Units | Requests |
 |---|---|
-| 1 | most of them: departures, one stop, one line, one vehicle, alerts, carriers |
-| 2 | `stops`, `search`, `geocode` |
-| 3 | `statistics/network`, `statistics/lines`, `statistics/lines/{id}` |
+| 1 | most of them: departures, one stop, one line, one vehicle, one detour, alerts, carriers |
+| 2 | `stops`, `search`, `geocode`, `detours` |
+| 3 | `traffic`, `statistics/network`, `statistics/lines`, `statistics/lines/{id}` |
 | 5 | `vehicles`, `routes`, a file of `open/datasets` |
 | 10 | `plan`, `history/zone` |
 
@@ -89,37 +89,37 @@ The count of the day is kept in memory and reserved in the database by blocks of
 
 ## 4. MCP server
 
-`POST https://api.example.org/v1/mcp`, transport "Streamable HTTP", read-only, stateless, with the same token. It speaks the revision 2026-07-28 of the protocol, and 2025-11-25 and 2025-06-18 for the clients that begin with a handshake. It has no stream and no session: `GET` and `DELETE` answer 405. Batches are refused.
+`POST https://trajeo.be/api/v1/mcp`, transport "Streamable HTTP", read-only, stateless, with the same token. It speaks the revision 2026-07-28 of the protocol, and 2025-11-25 and 2025-06-18 for the clients that begin with a handshake. It has no stream and no session: `GET` and `DELETE` answer 405. Batches are refused.
 
 ### Clients
 
-Claude Code, in `.mcp.json` (or `claude mcp add --transport http navibee <address> --header "Authorization: Bearer <token>"`):
+Claude Code, in `.mcp.json` (or `claude mcp add --transport http trajeo <address> --header "Authorization: Bearer <token>"`):
 
 ```json
-{ "mcpServers": { "navibee": { "type": "http", "url": "https://api.example.org/v1/mcp",
-  "headers": { "Authorization": "Bearer ${NAVIBEE_TOKEN}" } } } }
+{ "mcpServers": { "trajeo": { "type": "http", "url": "https://trajeo.be/api/v1/mcp",
+  "headers": { "Authorization": "Bearer ${TRAJEO_TOKEN}" } } } }
 ```
 
 VS Code, in `.vscode/mcp.json`; it asks for the token and keeps it:
 
 ```json
-{ "inputs": [{ "type": "promptString", "id": "navibee-token", "description": "Navibee token", "password": true }],
-  "servers": { "navibee": { "type": "http", "url": "https://api.example.org/v1/mcp",
-    "headers": { "Authorization": "Bearer ${input:navibee-token}" } } } }
+{ "inputs": [{ "type": "promptString", "id": "trajeo-token", "description": "Trajeo token", "password": true }],
+  "servers": { "trajeo": { "type": "http", "url": "https://trajeo.be/api/v1/mcp",
+    "headers": { "Authorization": "Bearer ${input:trajeo-token}" } } } }
 ```
 
 Codex, in `~/.codex/config.toml`:
 
 ```toml
-[mcp_servers.navibee]
-url = "https://api.example.org/v1/mcp"
-bearer_token_env_var = "NAVIBEE_TOKEN"
+[mcp_servers.trajeo]
+url = "https://trajeo.be/api/v1/mcp"
+bearer_token_env_var = "TRAJEO_TOKEN"
 ```
 
 Gemini CLI (writes the token in its settings):
 
 ```sh
-gemini mcp add --transport http --header "Authorization: Bearer $NAVIBEE_TOKEN" navibee https://api.example.org/v1/mcp
+gemini mcp add --transport http --header "Authorization: Bearer $TRAJEO_TOKEN" trajeo https://trajeo.be/api/v1/mcp
 ```
 
 State on 2026-12-24:
@@ -148,7 +148,7 @@ Any other client works if it lets you add a request header. OAuth is not offered
 | `network_status` | 1 | the network now |
 | `punctuality_statistics` | 3 | a day, week, month or year, and the ranking of the lines |
 
-The other messages (`tools/list`, `ping`...) cost 1 unit. Two resources: `navibee://carriers` and `navibee://licence`.
+The other messages (`tools/list`, `ping`...) cost 1 unit. Two resources: `trajeo://carriers` and `trajeo://licence`.
 
 - An answer is at most 32 KB of JSON. Times are local, with their offset. `estimated` and `source` say what is computed, `demo` that the server plays a recording.
 - Mistakes come back as the result of the tool, with what to do about them, so that a model can correct itself.
@@ -156,7 +156,7 @@ The other messages (`tools/list`, `ping`...) cost 1 unit. Two resources: `navibe
 
 ## 5. Licence and fair use
 
-- The data comes from the carriers under the licences given by `GET /v1/carriers` (CC BY 4.0 on 2026-12-24). Show the credit of each carrier you use, with its date, and say that Navibee modified the data: delays, estimated positions, journeys and statistics are computed. Do not use the logos of the carriers.
+- The data comes from the carriers under the licences given by `GET /v1/carriers` (CC BY 4.0 on 2026-12-24). Show the credit of each carrier you use, with its date, and say that Trajeo modified the data: delays, estimated positions, journeys and statistics are computed. Do not use the logos of the carriers.
 - Do not ask for the vehicles more than once every 10 seconds: the feeds are not faster.
 - Do not use the data to follow or assess a driver.
 - Do not share a token. If someone saw it, revoke it.

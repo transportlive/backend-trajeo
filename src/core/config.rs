@@ -93,6 +93,7 @@ pub struct Config {
     pub carriers: Vec<String>,
     /// Requests a day that the feeds of all the carriers may share.
     pub daily_requests: u32,
+    pub refresh: Refresh,
     pub upstream_url: String,
     pub partner_key: Secret,
     pub jwt_secret: Secret,
@@ -137,6 +138,15 @@ pub struct Config {
     pub rate_factor: f64,
 }
 
+/// How often the feeds are read, in seconds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Refresh {
+    /// Shortest time between two requests for measured positions.
+    pub live: u32,
+    /// Carrier, kind of feed and period, for some feeds.
+    pub feeds: Vec<(String, String, u32)>,
+}
+
 /// Who can watch the recorded positions. The statistics do not depend on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Film {
@@ -159,6 +169,13 @@ impl Film {
 
 pub const MINIMUM_AGE: i32 = 13;
 
+/// Shortest time between two requests for positions, unless it is set.
+const LIVE_REFRESH: u32 = 5;
+/// Requests a day with a free key, which allows about 12,000.
+const KEY_REQUESTS: u32 = 11_500;
+/// Without a key the platform accepts 100 a day.
+const ANONYMOUS_REQUESTS: u32 = 95;
+
 type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 fn parsed<T: FromStr>(get: Lookup, name: &str, default: T) -> Result<T>
@@ -169,6 +186,19 @@ where
         Some(value) => value.parse().with_context(|| format!("{name} is not valid")),
         None => Ok(default),
     }
+}
+
+/// `tec:tripUpdates=30,stib:positions=5`. The names are checked by the poller, which
+/// knows the feeds.
+fn feed_periods(text: &str) -> Result<Vec<(String, String, u32)>> {
+    let read = |item: String| {
+        let (feed, seconds) = item.split_once('=')?;
+        let (carrier, kind) = feed.trim().split_once(':')?;
+        let seconds = seconds.trim().parse().ok().filter(|s| (1..=3_600).contains(s))?;
+        Some((carrier.to_owned(), kind.to_owned(), seconds))
+    };
+    let form = "FEED_REFRESH_SECONDS is like tec:tripUpdates=30, from 1 to 3600 seconds";
+    list(text).into_iter().map(|item| read(item).context(form)).collect()
 }
 
 /// Web sites that may call the service, exactly as a browser names them.
@@ -231,6 +261,13 @@ impl Config {
             "expo" => PushMode::Expo,
             other => bail!("PUSH_MODE must be log or expo, not {other}"),
         };
+        let partner_key = text("BMC_PARTNER_KEY", "").trim().to_owned();
+        // The value is not repeated: it may be a true key, badly copied.
+        ensure!(
+            HeaderValue::from_str(&partner_key).is_ok(),
+            "BMC_PARTNER_KEY holds characters that no key has"
+        );
+        let has_key = !partner_key.is_empty();
         let mut config = Self {
             production,
             listen: parsed(get, "LISTEN", SocketAddr::from(([0, 0, 0, 0], 8080)))?,
@@ -241,9 +278,17 @@ impl Config {
                 &data_dir.join("carriers").to_string_lossy(),
             )),
             carriers: list(&text("CARRIERS", "")),
-            daily_requests: parsed(get, "DAILY_REQUESTS", 11_500)?,
+            daily_requests: parsed(
+                get,
+                "DAILY_REQUESTS",
+                if has_key { KEY_REQUESTS } else { ANONYMOUS_REQUESTS },
+            )?,
+            refresh: Refresh {
+                live: parsed(get, "LIVE_REFRESH_SECONDS", LIVE_REFRESH)?,
+                feeds: feed_periods(&text("FEED_REFRESH_SECONDS", ""))?,
+            },
             upstream_url: text("UPSTREAM_URL", "https://api.belgianmobility.io/api"),
-            partner_key: Secret(text("BMC_PARTNER_KEY", "")),
+            partner_key: Secret(partner_key),
             jwt_secret: Secret(text("JWT_SECRET", "")),
             cors_origins: origins(&text("CORS_ORIGINS", ""))?,
             site: Site::from_lookup(get, production && feed_mode == FeedMode::Live)?,
@@ -300,13 +345,11 @@ impl Config {
     }
 
     fn check(&mut self) -> Result<()> {
-        // The anonymous quota (100 requests a day) cannot feed a live map.
         ensure!(
-            self.feed_mode == FeedMode::Replay || !self.partner_key.0.is_empty(),
-            "BMC_PARTNER_KEY is required when FEED_MODE=live"
+            (1..=300).contains(&self.refresh.live),
+            "LIVE_REFRESH_SECONDS must be between 1 and 300"
         );
         if self.production {
-            ensure!(!self.partner_key.0.is_empty(), "BMC_PARTNER_KEY is required in production");
             ensure!(!self.jwt_secret.0.is_empty(), "JWT_SECRET is required in production");
             ensure!(self.rate_factor <= 1.0, "RATE_FACTOR cannot exceed 1 in production");
             ensure!(
@@ -361,101 +404,4 @@ fn is_repetitive(secret: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn config(pairs: &[(&str, &str)]) -> Result<Config> {
-        Config::from_lookup(&|name| {
-            pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| (*v).to_owned())
-        })
-    }
-
-    #[test]
-    fn a_wrong_web_origin_is_refused() {
-        let origins = |text| config(&[("CORS_ORIGINS", text)]).map(|c| c.cors_origins);
-        assert_eq!(origins("https://a.example, http://localhost:8081").unwrap().len(), 2);
-        for wrong in ["a.example", "https://", "https://a.example/", "*", "https://a\u{7f}.be"] {
-            assert!(origins(wrong).is_err(), "{wrong}");
-        }
-    }
-
-    #[test]
-    fn defaults_are_safe() {
-        let c = config(&[]).unwrap();
-        assert_eq!((c.feed_mode, c.push_mode), (FeedMode::Replay, PushMode::Log));
-        assert!(!c.photos_enabled && c.cors_origins.is_empty());
-        assert_eq!(c.history_film, Film::None, "recorded positions are not public");
-        assert!(c.jwt_secret.0.len() >= 32);
-    }
-
-    #[test]
-    fn production_requires_both_secrets() {
-        let long = crate::core::random::random_token();
-        let (key, secret) = (("BMC_PARTNER_KEY", "k"), ("JWT_SECRET", long.as_str()));
-        let with = |pairs: &[(&'static str, &str)]| {
-            let base = [("APP_ENV", "production"), ("TRUSTED_PROXIES", "0")];
-            config(&[pairs, &base[..]].concat())
-        };
-        assert!(with(&[]).is_err());
-        assert!(with(&[secret]).is_err());
-        assert!(with(&[key]).is_err());
-        assert!(with(&[key, ("JWT_SECRET", "short")]).is_err());
-        assert!(with(&[key, secret]).is_ok());
-        assert!(with(&[key, secret, ("PUSH_MODE", "expo")]).is_err());
-        assert!(with(&[key, secret, ("TRUSTED_PROXIES", "1")]).is_err(), "which addresses?");
-    }
-
-    #[test]
-    fn networks() {
-        let network: Network = "172.30.0.0/24".parse().unwrap();
-        assert!(network.contains("172.30.0.9".parse().unwrap()));
-        assert!(network.contains("::ffff:172.30.0.9".parse().unwrap()));
-        assert!(!network.contains("172.30.1.9".parse().unwrap()));
-        let v6: Network = "fd00::/8".parse().unwrap();
-        assert!(
-            v6.contains("fd12::1".parse().unwrap()) && !v6.contains("fe80::1".parse().unwrap())
-        );
-        assert!("10.0.0.1".parse::<Network>().unwrap().contains("10.0.0.1".parse().unwrap()));
-        for bad in ["10.0.0.0/33", "0.0.0.0/0", "10.0.0/8", "proxy"] {
-            assert!(bad.parse::<Network>().is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn production_refuses_weak_or_ambiguous_settings() {
-        let secret = crate::core::random::random_token();
-        let good = [
-            ("APP_ENV", "production"),
-            ("FEED_MODE", "live"),
-            ("BMC_PARTNER_KEY", "k"),
-            ("JWT_SECRET", secret.as_str()),
-            ("TRUSTED_PROXIES", "1"),
-            ("TRUSTED_PROXY_NETWORKS", "172.30.0.0/24"),
-        ];
-        let with = |name: &'static str, value: &'static str| {
-            let mut pairs: Vec<(&str, &str)> =
-                good.into_iter().filter(|(n, _)| *n != name).collect();
-            pairs.push((name, value));
-            config(&pairs)
-        };
-        config(&good).unwrap();
-        for (name, value) in [
-            ("TRUSTED_PROXIES", ""),
-            ("UPSTREAM_URL", "http://api.example.org"),
-            ("PUSH_URL", "http://push.example.org"),
-            ("JWT_SECRET", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"),
-            ("JWT_SECRET", "abcdabcdabcdabcdabcdabcdabcdabcdabcd"),
-        ] {
-            assert!(with(name, value).is_err(), "{name}={value}");
-        }
-    }
-
-    #[test]
-    fn live_mode_requires_a_key_and_secrets_stay_hidden() {
-        assert!(config(&[("FEED_MODE", "live")]).is_err());
-        let c = config(&[("FEED_MODE", "live"), ("BMC_PARTNER_KEY", "hidden-key")]).unwrap();
-        assert!(!format!("{c:?}").contains("hidden-key"));
-        assert!(config(&[("FEED_MODE", "other")]).is_err());
-        assert!(config(&[("HISTORY_DAYS", "abc")]).is_err());
-    }
-}
+mod tests;

@@ -3,6 +3,7 @@
 
 pub mod array;
 pub mod build;
+mod check;
 pub mod days;
 pub mod model;
 pub mod naming;

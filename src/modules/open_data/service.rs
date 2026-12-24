@@ -1,7 +1,7 @@
 //! Live figures, and the list of the published files.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::fs::File;
 
 use super::dataset_path;
 use super::response::{Dataset, LiveStats};
@@ -43,14 +43,10 @@ pub async fn datasets(app: &App) -> ApiResult<Vec<Dataset>> {
     Ok(tokio::task::spawn_blocking(move || super::datasets(&dir, &attribution)).await?)
 }
 
-/// Path and size of a published file.
-pub async fn file(app: &App, id: String) -> ApiResult<(PathBuf, usize)> {
+/// A published file, compressed.
+pub async fn file(app: &App, id: String) -> ApiResult<File> {
     let dir = app.open_dir();
-    let work = move || {
-        let path = dataset_path(&dir, &id)?;
-        let size = path.metadata().ok()?.len() as usize;
-        Some((path, size))
-    };
+    let work = move || File::open(dataset_path(&dir, &id)?).ok();
     let found = tokio::task::spawn_blocking(work).await?;
     found.ok_or_else(|| ApiError::not_found("no such dataset"))
 }

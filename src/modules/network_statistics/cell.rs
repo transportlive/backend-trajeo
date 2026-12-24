@@ -17,7 +17,7 @@ pub const CLASSES: usize = 35;
 /// The classes, then the cancelled trips.
 pub const PLANES: usize = CLASSES + 1;
 /// Statistics on fewer trips are neither kept nor published.
-pub const MINIMUM: u64 = 5;
+pub use crate::core::figures::MINIMUM;
 
 pub fn class_of(delay: i32) -> u8 {
     STARTS.partition_point(|start| *start <= delay) as u8

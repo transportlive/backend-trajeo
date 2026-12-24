@@ -22,14 +22,14 @@ impl Database {
     }
 
     /// `false` for a new phone past the limit.
-    pub fn put_device(&self, user_id: &str, device: &Device) -> Result<bool> {
-        // A phone that changes hands takes its token to the new account.
+    pub fn put_device(&self, user_id: &str, session: &str, device: &Device) -> Result<bool> {
+        // A phone that changes hands takes its token to the new account and session.
         let added = self.write().execute(
-            "INSERT INTO devices (push_token, user_id, platform) SELECT ?1, ?2, ?3
+            "INSERT INTO devices (push_token, user_id, platform, session) SELECT ?1, ?2, ?3, ?5
              WHERE EXISTS (SELECT 1 FROM devices WHERE push_token = ?1 AND user_id = ?2)
              OR (SELECT COUNT(*) FROM devices WHERE user_id = ?2) < ?4
-             ON CONFLICT DO UPDATE SET user_id = ?2, platform = ?3",
-            params![device.push_token, user_id, device.platform, MAX_DEVICES],
+             ON CONFLICT DO UPDATE SET user_id = ?2, platform = ?3, session = ?5",
+            params![device.push_token, user_id, device.platform, MAX_DEVICES, session],
         )?;
         Ok(added == 1)
     }

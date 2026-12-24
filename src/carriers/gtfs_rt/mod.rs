@@ -13,11 +13,18 @@ use crate::carriers::model::{
     Alert, Localized, Observation, PLAUSIBLE_DELAY, Parsed, RawTripUpdate, RawVehicle, TripLink,
 };
 use crate::core::geo::Point5;
+use crate::core::json::at_most;
 use crate::core::time::parse_gtfs_date;
 use crate::timetable::naming::Naming;
 
 /// Most entities read from a feed; the largest one has 2,700.
 const MAX_ENTITIES: usize = 20_000;
+/// Most elements read from the lists of one entity. The longest trip has 95 stops,
+/// the widest alert 102 lines and stops, and there are four languages.
+const MAX_STOPS: usize = 500;
+const MAX_INFORMED: usize = 2_000;
+const MAX_PERIODS: usize = 50;
+const MAX_LANGUAGES: usize = 8;
 
 /// A 64-bit time: a number, a string, or `{low, high, unsigned}`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -133,13 +140,13 @@ impl<'de, E: Deserialize<'de>, K: FnMut(E)> Visitor<'de> for Entities<'_, K, E> 
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<(), A::Error> {
-        while let Some(entity) = list.next_element()? {
-            // The rest is still read: a feed cut in the middle is an error.
-            if let Some(left) = self.0.left.checked_sub(1) {
-                self.0.left = left;
-                (self.0.keep)(entity);
-            }
+        while self.0.left > 0 {
+            let Some(entity) = list.next_element()? else { return Ok(()) };
+            self.0.left -= 1;
+            (self.0.keep)(entity);
         }
+        // The rest is still read: a feed cut in the middle is an error.
+        while list.next_element::<IgnoredAny>()?.is_some() {}
         Ok(())
     }
 }
@@ -243,7 +250,7 @@ struct TripEntity<'a> {
 struct TripUpdateJson<'a> {
     #[serde(borrow, default)]
     trip: TripRef<'a>,
-    #[serde(borrow, default)]
+    #[serde(borrow, default, deserialize_with = "at_most::<_, _, MAX_STOPS>")]
     stop_time_update: Vec<StopUpdateJson<'a>>,
 }
 
@@ -329,9 +336,9 @@ struct AlertEntity<'a> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", bound(deserialize = "'de: 'a"))]
 struct AlertJson<'a> {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_PERIODS>")]
     active_period: Vec<PeriodJson>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_INFORMED>")]
     informed_entity: Vec<InformedJson<'a>>,
     cause: Option<u32>,
     effect: Option<u32>,
@@ -364,7 +371,7 @@ struct InformedJson<'a> {
 
 #[derive(Deserialize, Default)]
 struct TextJson {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_LANGUAGES>")]
     translation: Vec<TranslationJson>,
 }
 

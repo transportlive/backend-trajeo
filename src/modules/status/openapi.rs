@@ -332,7 +332,7 @@ static DOCUMENT: LazyLock<String> = LazyLock::new(|| {
     json!({
         "openapi": "3.1.0",
         "info": {
-            "title": "Navibee API",
+            "title": "Trajeo API",
             "version": env!("CARGO_PKG_VERSION"),
             "description": "Live map of the buses, trams, metros and trains of Belgium. Response shapes and binary frames are described in docs/api-contract.md. Operations with `x-units` accept an API token, created in an account, and take that many units from its allowance; the others refuse it. Data under CC BY 4.0: see /v1/carriers for the credits.",
         },
@@ -341,7 +341,7 @@ static DOCUMENT: LazyLock<String> = LazyLock::new(|| {
             "securitySchemes": {
                 "bearer": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT",
                     "description": "Session of the app"},
-                "apiToken": {"type": "http", "scheme": "bearer", "bearerFormat": "nvb_...",
+                "apiToken": {"type": "http", "scheme": "bearer", "bearerFormat": "trj_...",
                     "description": "API token: read-only, public data"},
             },
             "schemas": {"Error": {

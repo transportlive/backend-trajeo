@@ -74,6 +74,9 @@ pub struct FeedSpec {
     /// Beginning of the names of the recorded samples: `vehicles` for
     /// `vehicles-00.json`.
     pub samples: &'static str,
+    /// Largest answer accepted, decompressed: about three times the usual one, for
+    /// the rush hours.
+    pub max_bytes: usize,
     /// The feed tells when it was made. Otherwise it is as old as its reception.
     pub dated: bool,
 }
@@ -204,7 +207,32 @@ pub struct Alert {
     pub trips: Vec<String>,
 }
 
+/// Longest text and lists of an alert. The longest text has 755 characters, the
+/// widest alert 102 lines and stops.
+const MAX_TEXT: usize = 4_000;
+const MAX_SUBJECTS: usize = 2_000;
+
+impl Localized {
+    fn shorten(&mut self) {
+        // Counted in bytes first: copies of a text share it as long as it fits.
+        if self.0.iter().any(|(_, text)| text.len() > MAX_TEXT) {
+            let cut = |text: &str| text.chars().take(MAX_TEXT).collect();
+            self.0 = self.0.iter().map(|(l, text)| (l.clone(), cut(text))).collect();
+        }
+    }
+}
+
 impl Alert {
+    /// Keeps to what a rider can read, whatever the operator sends.
+    pub fn shorten(&mut self) {
+        for text in [&mut self.url, &mut self.header, &mut self.description] {
+            text.shorten();
+        }
+        for list in [&mut self.routes, &mut self.stops, &mut self.trips] {
+            list.truncate(MAX_SUBJECTS);
+        }
+    }
+
     pub fn is_active(&self, now: i64) -> bool {
         self.periods.is_empty()
             || self

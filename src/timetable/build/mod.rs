@@ -106,7 +106,7 @@ pub fn build(
         dataset_day = date_in(&feed_version).or(parse_gtfs_date(row.text(2)?));
         Ok(())
     })?;
-    let services = read_services(source, limits, feed_end)?;
+    let services = read_services(source, limits, feed_end, dataset_day)?;
     (t.base_day, t.day_count, t.last_day) =
         (services.base_day, services.day_count, services.last_day);
     t.service_bits = services.bits.into();

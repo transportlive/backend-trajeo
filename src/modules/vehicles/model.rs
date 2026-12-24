@@ -19,6 +19,8 @@ use crate::timetable::model::NONE;
 pub const STALE_AFTER: i64 = 60;
 
 pub const DROP_AFTER: i64 = 300;
+/// The apps hide any position from this age.
+pub const HIDE_AFTER: i64 = 600;
 
 /// How the position of a vehicle, and its trip, are known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +177,8 @@ pub struct LiveState {
     pub timetable: Arc<Timetable>,
     pub days: Arc<DayCache>,
     pub generation: u64,
+    /// When it was made, by the clock of the service.
+    pub time: i64,
     /// The most recent feed that puts vehicles on the map, all carriers together.
     pub feed_time: i64,
     /// The most recent feed of measured positions.

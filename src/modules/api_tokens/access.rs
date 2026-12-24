@@ -154,18 +154,18 @@ mod tests {
         };
         let token = |text: &str| Presented::Token(text.to_owned());
         assert_eq!(read(&[]), Presented::Other);
-        assert_eq!(read(&["Bearer eyJ0.nvb_.x"]), Presented::Other, "a session token");
-        assert_eq!(read(&["Bearer nvb_abc"]), token("nvb_abc"));
-        assert_eq!(read(&["bearer  nvb_abc"]), token("nvb_abc"));
+        assert_eq!(read(&["Bearer eyJ0.trj_.x"]), Presented::Other, "a session token");
+        assert_eq!(read(&["Bearer trj_abc"]), token("trj_abc"));
+        assert_eq!(read(&["bearer  trj_abc"]), token("trj_abc"));
         for wrong in [
-            &["nvb_abc"][..],
-            &["Basic nvb_abc"],
-            &["Bearer eyJ0", "Bearer nvb_abc"],
-            &["Bearer nvb_abc", "Bearer nvb_abc"],
-            &["token=\"nvb_abc\""],
+            &["trj_abc"][..],
+            &["Basic trj_abc"],
+            &["Bearer eyJ0", "Bearer trj_abc"],
+            &["Bearer trj_abc", "Bearer trj_abc"],
+            &["token=\"trj_abc\""],
         ] {
             assert_eq!(read(wrong), Presented::Malformed, "{wrong:?}");
         }
-        assert_eq!(read(&["Bearer eyJ0, nvb_abc"]), token("eyJ0, nvb_abc"), "refused later");
+        assert_eq!(read(&["Bearer eyJ0, trj_abc"]), token("eyJ0, trj_abc"), "refused later");
     }
 }

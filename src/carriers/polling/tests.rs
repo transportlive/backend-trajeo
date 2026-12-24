@@ -1,16 +1,11 @@
-use std::time::Duration;
-
 use super::archive::{REJECTED_SECONDS, check_replacement, rejected_etag};
 use super::upstream::backoff;
 use crate::testing::{DAY, line_timetable};
 
 #[test]
 fn backoff_grows_and_is_capped() {
-    let period = Duration::from_secs(15);
-    let max = Duration::from_secs(120);
-    assert!(backoff(period, 1, max) >= Duration::from_secs(30));
-    assert!(backoff(period, 2, max) >= Duration::from_secs(60));
-    assert!(backoff(period, 40, max) <= max.mul_f64(1.2));
+    assert!(backoff(15.0, 1) >= 30.0 && backoff(15.0, 2) >= 60.0);
+    assert!(backoff(15.0, 40) <= 144.0 && backoff(600.0, 3) >= 600.0);
 }
 
 #[test]

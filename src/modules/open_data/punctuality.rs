@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use super::model::{Punctuality, PunctualityKey};
 use crate::carriers::model::RawTripUpdate;
 use crate::core::database::Database;
-use crate::core::time::{Day, local_hour, local_minutes, local_month, service_origin};
+use crate::core::time::{Day, local_day, local_hour, local_minutes, local_month, service_origin};
 use crate::modules::statistics::model::{Measure, is_on_time};
 use crate::timetable::Timetable;
 
@@ -28,39 +28,21 @@ impl PunctualityBook {
     pub fn observe(
         &self,
         carrier: &'static str,
-        timetable: &Timetable,
-        updates: &[RawTripUpdate],
-        now: i64,
-    ) -> Vec<Measure> {
-        self.count(carrier, timetable, updates, now, false)
-    }
-
-    /// Also counts the first feed. For a replay, which only has one.
-    pub fn observe_all(
-        &self,
-        carrier: &'static str,
-        timetable: &Timetable,
-        updates: &[RawTripUpdate],
-        now: i64,
-    ) {
-        self.count(carrier, timetable, updates, now, true);
-    }
-
-    fn count(
-        &self,
-        carrier: &'static str,
         t: &Timetable,
         updates: &[RawTripUpdate],
         now: i64,
-        count_first: bool,
     ) -> Vec<Measure> {
         let mut measures = Vec::new();
         let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let known = inner.counted.remove(carrier);
-        let skip = known.is_none() && !count_first;
+        let skip = known.is_none();
         let known = known.unwrap_or_default();
         let mut counted = HashMap::with_capacity(updates.len());
-        for update in updates {
+        // Another date is a mistake: it would open a month that is over, or one that
+        // has not begun.
+        let today = local_day(now);
+        let near = updates.iter().filter(|u| (today - 1..=today + 1).contains(&u.day));
+        for update in near {
             let key = (update.trip_id.clone(), update.day);
             let before = known.get(&key).copied();
             let mut last = before;

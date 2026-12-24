@@ -267,7 +267,7 @@ fn generate(world: &World, data: &Path, end: i64, days: i64) -> Result<()> {
     std::fs::write(demo.join("SYNTHETIC"), MARKER)?;
     let end = end - end.rem_euclid(BLOCK_SECONDS);
     let from = end - days * 86_400;
-    let history = History::open(&demo.join("history"))?;
+    let history = History::open(&demo.join("history"), i64::MAX)?;
     let stats = Stats::open(&demo.join("stats"), from)?;
     let mut before: (Day, Vec<Run>) = (0, Vec::new());
     for day in local_day(from)..=local_day(end) {
@@ -317,7 +317,7 @@ fn generate(world: &World, data: &Path, end: i64, days: i64) -> Result<()> {
 /// exact positions, second by second.
 fn accuracy(world: &World, end: i64) -> Result<()> {
     let dir = std::env::temp_dir().join(format!("accuracy-{}", std::process::id()));
-    let history = History::open(&dir)?;
+    let history = History::open(&dir, i64::MAX)?;
     let day = local_day(end) - 1;
     let from = service_origin(day) + 7 * 3_600;
     let to = from + 2 * 3_600;

@@ -12,7 +12,7 @@ use super::response::{CreatedToken, Offer, TokenList};
 use super::service;
 use crate::app::App;
 use crate::core::http::ApiResult;
-use crate::core::http::extract::Json;
+use crate::core::http::extract::{Client, Json};
 use crate::modules::accounts::extract::Auth;
 
 pub fn routes() -> Router<Arc<App>> {
@@ -32,11 +32,12 @@ async fn list(State(app): State<Arc<App>>, Auth(user): Auth) -> ApiResult<Body<T
 
 async fn create(
     State(app): State<Arc<App>>,
+    client: Client,
     Auth(user): Auth,
     Json(body): Json<NewToken>,
 ) -> ApiResult<(StatusCode, Body<CreatedToken>)> {
     let wanted = body.check()?;
-    let created = service::create(&app, user, wanted, body.current_password).await?;
+    let created = service::create(&app, &client, user, wanted, body.current_password).await?;
     Ok((StatusCode::CREATED, Body(created)))
 }
 

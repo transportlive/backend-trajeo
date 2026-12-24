@@ -20,7 +20,16 @@ use crate::timetable::days::DayCache;
 use crate::timetable::model::NONE;
 
 /// Delays older than this do not place a vehicle on the map any more.
-const ESTIMATE_MAX_AGE: i64 = 600;
+const ESTIMATE_MAX_AGE: i64 = HIDE_AFTER;
+
+/// Most alerts and passages kept for a carrier; the largest feeds have 2,300 and
+/// 6,400.
+const MAX_ALERTS: usize = 10_000;
+const MAX_PASSAGES: usize = 60_000;
+/// Most passages announced for one line at one stop: the operators give a few.
+const MAX_ANNOUNCED: usize = 20;
+/// A vehicle dated later than this has a wrong clock.
+const AHEAD_SECONDS: i64 = 300;
 
 /// Keeps the last feeds of each carrier and turns them into a `LiveState`.
 pub struct Engine {
@@ -46,6 +55,7 @@ fn empty_state(timetable: Arc<Timetable>, days: Arc<DayCache>) -> Arc<LiveState>
         timetable,
         days,
         generation: 0,
+        time: 0,
         feed_time: 0,
         measured_time: 0,
         alerts_time: 0,
@@ -121,7 +131,9 @@ impl Engine {
         feeds.positions_time = time;
     }
 
-    pub fn set_alerts(&mut self, carrier: &str, time: i64, alerts: Vec<Alert>) {
+    pub fn set_alerts(&mut self, carrier: &str, time: i64, mut alerts: Vec<Alert>) {
+        alerts.truncate(MAX_ALERTS);
+        alerts.iter_mut().for_each(Alert::shorten);
         let feeds = self.feeds(carrier);
         feeds.alerts_time = time;
         let id = feeds.profile.id;
@@ -138,7 +150,8 @@ impl Engine {
         self.has_new_updates = true;
     }
 
-    pub fn set_passages(&mut self, carrier: &str, time: i64, passages: Vec<Passage>) {
+    pub fn set_passages(&mut self, carrier: &str, time: i64, mut passages: Vec<Passage>) {
+        passages.truncate(MAX_PASSAGES);
         let feeds = self.feeds(carrier);
         feeds.passages = passages;
         feeds.passages_time = time;
@@ -154,7 +167,13 @@ impl Engine {
                 found.entry(key).or_default().push((passage.time, passage.measured));
             }
         }
-        found.values_mut().for_each(|list| list.sort_unstable());
+        // Each question about departures compares all of them with the timetable.
+        found.values_mut().for_each(|list| {
+            list.sort_unstable();
+            list.dedup();
+            list.truncate(MAX_ANNOUNCED);
+            list.shrink_to_fit();
+        });
         self.passages = Arc::new(found);
     }
 
@@ -182,7 +201,7 @@ impl Engine {
     /// A vehicle whose position is published.
     fn measured(&mut self, raw: &RawVehicle, feeds: &Feeds, now: i64) -> LiveVehicle {
         let t = &self.timetable;
-        let handle = self.handles.get(&raw.trip_id, raw.day);
+        let handle = self.handles.get(&raw.trip_id, raw.day, now);
         let previous = self.last.vehicle(handle);
         let (trip, next, at_stop, delay) = match &raw.link {
             TripLink::Published => {
@@ -257,11 +276,13 @@ impl Engine {
             return;
         }
         let time = now - now.rem_euclid(estimate::STEP_SECONDS);
+        let today = local_day(now);
         let t = &self.timetable;
         // Some trips are repeated in the feeds.
         let mut shown = HashSet::new();
         for update in &feeds.updates {
-            if update.cancelled || update.observations.is_empty() {
+            let is_near = (today - 1..=today + 1).contains(&update.day);
+            if !is_near || update.cancelled || update.observations.is_empty() {
                 continue;
             }
             let Some(trip) = t.find_trip(&update.trip_id) else { continue };
@@ -277,7 +298,7 @@ impl Engine {
             }
             let key = (update.trip_id.clone(), update.day);
             out.push(LiveVehicle {
-                handle: self.handles.get(&key.0, key.1),
+                handle: self.handles.get(&key.0, key.1, now),
                 carrier: feeds.profile.id,
                 trip,
                 basis: Basis::Estimated,
@@ -308,12 +329,17 @@ impl Engine {
         if std::mem::take(&mut self.has_new_passages) {
             self.resolve_passages();
         }
+        // Another day is a mistake, and a handle that nothing would forget.
+        let today = local_day(now);
+        let is_near = |day: Day| (today - 1..=today + 1).contains(&day);
         let generation = self.last.generation + 1;
         let feeds = std::mem::take(&mut self.feeds);
         let mut vehicles = Vec::with_capacity(self.last.vehicles.len() + 64);
         for feeds in &feeds {
             if feeds.profile.capabilities.measured_positions {
-                let recent = feeds.vehicles.iter().filter(|v| now - v.time <= DROP_AFTER);
+                let recent = feeds.vehicles.iter().filter(|v| {
+                    (-AHEAD_SECONDS..=feeds.drop_after).contains(&(now - v.time)) && is_near(v.day)
+                });
                 for raw in recent {
                     vehicles.push(self.measured(raw, feeds, now));
                 }
@@ -372,12 +398,13 @@ impl Engine {
             .iter()
             .flat_map(Feeds::statuses)
             .any(|s| s.kind == FeedKind::WaitingTimes && s.is_fresh(now));
-        self.handles.forget_before(local_day(now) - 2);
+        self.handles.forget(now);
         self.last = Arc::new(LiveState {
             references: t.parts.iter().map(|p| reference(t.text(p.id))).collect(),
             timetable: t,
             days: self.days.clone(),
             generation,
+            time: now,
             feed_time,
             measured_time: self.feeds.iter().map(|f| f.positions_time).max().unwrap_or(0),
             alerts_time: self.feeds.iter().map(|f| f.alerts_time).max().unwrap_or(0),

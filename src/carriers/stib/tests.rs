@@ -50,7 +50,7 @@ fn timetable() -> Timetable {
         ("trips.txt", trips),
         ("stop_times.txt", times),
     ]);
-    merge(vec![build(&mut files, &Stib.import(), None).unwrap().0]).unwrap()
+    merge(vec![build(&mut files, &Stib.import(), None).unwrap().0], DAY).unwrap()
 }
 
 struct Bench {
@@ -199,4 +199,31 @@ fn broken_feeds_are_refused_and_broken_rows_left_out() {
     let body = serde_json::json!({"results": [{"lineid": "71", "vehiclepositions": deep}]});
     assert!(bench.read(FeedKind::Positions, &body.to_string(), at(0)).is_ok());
     assert!(bench.read(FeedKind::TripUpdates, "{}", at(0)).is_err(), "not published");
+}
+
+/// All the pairs of a group are compared: thousands of vehicles on a line would
+/// take minutes.
+#[test]
+fn a_line_with_too_many_vehicles_stays_cheap() {
+    let mut bench = bench();
+    let one = ("2", 350, "4");
+    let started = std::time::Instant::now();
+    for turn in 0..4 {
+        let found = bench.vehicles(at(150 + 20 * turn), &vec![one; 5_000]);
+        assert!(found.len() <= 400, "{}", found.len());
+    }
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}
+
+/// The same line many times is one line: each row could bring its own thousands.
+#[test]
+fn a_repeated_line_counts_once() {
+    let mut bench = bench();
+    let cell = r#"[{\"directionId\":\"4\",\"distanceFromPoint\":350,\"pointId\":\"2\"}]"#;
+    let row = format!(r#"{{"lineid":"71","vehiclepositions":"{cell}"}}"#);
+    let body = format!(r#"{{"results":[{}]}}"#, vec![row; 300].join(","));
+    match bench.read(FeedKind::Positions, &body, at(150)).unwrap() {
+        Realtime::Positions(feed) => assert_eq!(feed.items.len(), 1),
+        other => panic!("{other:?}"),
+    }
 }

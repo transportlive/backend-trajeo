@@ -20,6 +20,20 @@ impl FromRequestParts<Arc<App>> for Auth {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, ApiError> {
+        AuthSession::from_request_parts(parts, app).await.map(|asked| Self(asked.user))
+    }
+}
+
+/// The same, for what belongs to the session and leaves with it.
+pub struct AuthSession {
+    pub user: User,
+    pub session: String,
+}
+
+impl FromRequestParts<Arc<App>> for AuthSession {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, ApiError> {
         let claims = parts
             .headers
             .get(AUTHORIZATION)
@@ -27,10 +41,9 @@ impl FromRequestParts<Arc<App>> for Auth {
             .and_then(|token| app.tokens.verify(token))
             .ok_or_else(ApiError::unauthorized)?;
         let now = real_now();
-        app.store(move |s| s.session_user(&claims.sub, &claims.sid, now))
-            .await?
-            .map(Self)
-            .ok_or_else(ApiError::unauthorized)
+        let session = claims.sid.clone();
+        let user = app.store(move |s| s.session_user(&claims.sub, &claims.sid, now)).await?;
+        user.map(|user| Self { user, session }).ok_or_else(ApiError::unauthorized)
     }
 }
 

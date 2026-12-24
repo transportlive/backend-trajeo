@@ -48,7 +48,7 @@ async fn a_token_is_created_listed_used_and_revoked() {
     assert_eq!(answer.headers[header::CACHE_CONTROL], "no-store");
     let created = answer.expect(201);
     let token = created["token"].as_str().unwrap();
-    assert!(token.starts_with("nvb_") && token.len() == 47);
+    assert!(token.starts_with("trj_") && token.len() == 47);
     let life = created["expiresAt"].as_i64().unwrap() - created["createdAt"].as_i64().unwrap();
     assert_eq!((life, &created["name"]), (90 * 86_400, &json!("my script")));
 
@@ -109,12 +109,14 @@ async fn creating_needs_the_password_and_has_bounds() {
 }
 
 /// What a token may open, written here again on purpose.
-const OPEN: [(&str, &str); 28] = [
+const OPEN: [(&str, &str); 31] = [
     ("get", "/v1/alerts"),
     ("get", "/v1/carriers"),
     ("get", "/v1/carriers/{id}"),
     ("get", "/v1/carriers/{id}/tickets"),
     ("get", "/v1/config"),
+    ("get", "/v1/detours"),
+    ("get", "/v1/detours/{id}"),
     ("get", "/v1/developers"),
     ("get", "/v1/history/range"),
     ("get", "/v1/open/datasets"),
@@ -131,6 +133,7 @@ const OPEN: [(&str, &str); 28] = [
     ("get", "/v1/stops"),
     ("get", "/v1/stops/{id}"),
     ("get", "/v1/stops/{id}/departures"),
+    ("get", "/v1/traffic"),
     ("get", "/v1/vehicles"),
     ("get", "/v1/vehicles/{handle}"),
     ("post", "/v1/geocode"),
@@ -367,12 +370,12 @@ async fn guesses_are_refused_and_slowed_down() {
     let bench = Bench::populated_with(&[("RATE_FACTOR", "1")]);
     let mut statuses = Vec::new();
     for i in 0..200 {
-        let guess = format!("nvb_{i:043}");
+        let guess = format!("trj_{i:043}");
         statuses.push(bench.get_as(&guess, "/v1/config").await.status.as_u16());
     }
     assert!(statuses[..100].iter().all(|s| *s == 401));
     assert_eq!(statuses[199], 429);
-    for odd in ["nvb_", "nvb_short", &format!("nvb_{}", "é".repeat(22)), &"nvb_x".repeat(900)] {
+    for odd in ["trj_", "trj_short", &format!("trj_{}", "é".repeat(22)), &"trj_x".repeat(900)] {
         let bench = Bench::populated();
         let request = Request::get("/v1/config")
             .header(header::AUTHORIZATION, format!("Bearer {odd}").as_bytes());

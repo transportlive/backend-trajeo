@@ -1,5 +1,6 @@
 //! Runs the searches, a few at a time.
 
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
@@ -10,7 +11,7 @@ use super::response;
 use super::scratch::Scratch;
 use crate::app::App;
 use crate::core::http::extract::Client;
-use crate::core::http::{ApiError, ApiResult};
+use crate::core::http::{ApiError, ApiResult, PATIENCE};
 use crate::core::limits::rate::Rule;
 use crate::core::limits::slots::Slots;
 use crate::core::sync::lock;
@@ -68,11 +69,12 @@ pub async fn plan(app: &Arc<App>, client: &Client, body: PlanBody) -> ApiResult<
     }
     let (feed_time, arrive_by) = (state.feed_time, request.arrive_by);
     let shared = app.clone();
-    let work = move || {
+    let work = move |_: &AtomicBool| {
         let search = |scratch: &mut Scratch| itinerary::plan(&state, &request, scratch);
         shared.planners.with(&state.timetable, search)
     };
-    let itineraries = app.planners.slots.run(work).await?;
+    let itineraries = app.planners.slots.try_run(PATIENCE, work).await?;
+    let itineraries = itineraries.ok_or_else(ApiError::busy)?;
     Ok(response::plan(feed_time, arrive_by, &itineraries))
 }
 

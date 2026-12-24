@@ -1,7 +1,9 @@
 //! Answers that the client may keep and ask again with their tag.
 
+use std::collections::VecDeque;
 use std::io::Write;
-use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use axum::Json;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -11,63 +13,90 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use serde::Serialize;
 
-use super::error::ApiError;
+use super::PATIENCE;
+use super::error::{ApiError, ApiResult};
+use crate::core::limits::slots::Slots;
 
-/// The last compressed form of one large answer, the same for everyone. All the
-/// connections that receive it share its bytes.
-#[derive(Default)]
-pub struct Packed(Mutex<Option<(String, Bytes)>>);
+/// Forms kept: everything, and what people choose most.
+const KEPT: usize = 8;
+
+/// The last compressed forms of one large answer, the same for everyone. All the
+/// connections that receive one share its bytes.
+#[derive(Clone, Default)]
+pub struct Packed(Arc<Mutex<VecDeque<(String, Bytes)>>>);
 
 impl Packed {
+    fn known(&self, tag: &str) -> Option<Bytes> {
+        let mut known = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let at = known.iter().position(|(t, _)| t == tag)?;
+        let found = known.remove(at)?;
+        let bytes = found.1.clone();
+        known.push_front(found);
+        Some(bytes)
+    }
+
     fn get(&self, tag: &str, body: impl FnOnce() -> Vec<u8>) -> std::io::Result<Bytes> {
-        // The others wait: they want the same bytes.
-        let mut last = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, bytes)) = last.as_ref().filter(|(known, _)| known == tag) {
-            return Ok(bytes.clone());
+        if let Some(bytes) = self.known(tag) {
+            return Ok(bytes);
         }
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         encoder.write_all(&body())?;
         let bytes = Bytes::from(encoder.finish()?);
-        *last = Some((tag.to_owned(), bytes.clone()));
+        let mut known = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        known.retain(|(t, _)| t != tag);
+        known.push_front((tag.to_owned(), bytes.clone()));
+        known.truncate(KEPT);
         Ok(bytes)
     }
 }
 
-fn accepts_gzip(headers: &HeaderMap) -> bool {
+pub fn accepts_gzip(headers: &HeaderMap) -> bool {
     let accepted = headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok());
-    let names = accepted.unwrap_or_default().split(',');
-    // With parameters (`gzip;q=0`), the usual way decides.
-    names.map(str::trim).any(|name| name == "gzip")
+    let mut names = accepted.unwrap_or_default().split(',');
+    names.any(|name| {
+        let (name, weight) = name.split_once(';').unwrap_or((name, "q=1"));
+        let weight = weight.trim().strip_prefix("q=").and_then(|q| q.parse::<f32>().ok());
+        name.trim().eq_ignore_ascii_case("gzip") && weight.is_some_and(|weight| weight > 0.0)
+    })
 }
 
-/// Like `cached`, compressed once for all.
-pub fn cached_packed<T: Serialize>(
+/// Like `cached`, compressed once for all, away from the threads that serve
+/// everyone. `form` tells the forms of the answer apart; `body` writes its JSON.
+pub async fn cached_packed(
     headers: &HeaderMap,
-    tag: &str,
-    packed: &Packed,
-    body: impl FnOnce() -> T,
-) -> Response {
+    (tag, form): (&str, &str),
+    (packed, slots): (&Packed, &Slots),
+    body: impl FnOnce() -> Vec<u8> + Send + 'static,
+) -> ApiResult<Response> {
     let mut answer = cached(headers, tag, || ());
     if answer.status() == StatusCode::NOT_MODIFIED {
-        return answer;
+        return Ok(answer);
     }
-    if !accepts_gzip(headers) {
-        return cached(headers, tag, body);
-    }
-    match packed.get(tag, || serde_json::to_vec(&body()).unwrap_or_default()) {
-        Ok(bytes) => {
-            *answer.body_mut() = bytes.into();
-            let set = answer.headers_mut();
-            set.remove(header::CONTENT_LENGTH);
-            set.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
-            set.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
-            if let Ok(weak) = HeaderValue::from_str(&format!("W/\"{tag}\"")) {
-                set.insert(header::ETAG, weak);
-            }
-            answer
+    let is_packed = accepts_gzip(headers);
+    let key = format!("{tag} {form}");
+    let bytes = match packed.known(&key).filter(|_| is_packed) {
+        Some(bytes) => bytes,
+        None => {
+            let packed = packed.clone();
+            let work = move |_: &AtomicBool| match is_packed {
+                true => packed.get(&key, body),
+                false => Ok(Bytes::from(body())),
+            };
+            let done = slots.try_run(PATIENCE, work).await?;
+            done.ok_or_else(ApiError::busy)?.map_err(ApiError::internal)?
         }
-        Err(error) => ApiError::internal(error).into_response(),
+    };
+    *answer.body_mut() = bytes.into();
+    let set = answer.headers_mut();
+    set.remove(header::CONTENT_LENGTH);
+    set.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+    if is_packed {
+        set.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        if let Ok(weak) = HeaderValue::from_str(&format!("W/\"{tag}\"")) {
+            set.insert(header::ETAG, weak);
+        }
     }
+    Ok(answer)
 }
 
 /// The body, unless the client already has this version of it. `tag` is given
@@ -99,5 +128,20 @@ mod tests {
         let again = packed.get("1", || unreachable!()).unwrap();
         assert_eq!(first.as_ptr(), again.as_ptr());
         assert_ne!(packed.get("2", || b"two".to_vec()).unwrap(), first);
+        packed.get("1", || unreachable!()).unwrap();
+        for tag in 3..200 {
+            packed.get(&tag.to_string(), Vec::new).unwrap();
+        }
+        assert_eq!(packed.0.lock().unwrap().len(), KEPT);
+    }
+
+    #[test]
+    fn a_weight_does_not_change_who_compresses() {
+        let accepts = |value: &str| {
+            let value = HeaderValue::from_str(value).unwrap();
+            accepts_gzip(&HeaderMap::from_iter([(header::ACCEPT_ENCODING, value)]))
+        };
+        assert!(accepts("gzip") && accepts("br, gzip;q=0.1") && accepts("GZIP; q=1"));
+        assert!(!accepts("gzip;q=0") && !accepts("br") && !accepts(""));
     }
 }

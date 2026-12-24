@@ -1,40 +1,52 @@
 //! Registration, sessions and changes of an account.
 
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::credentials::{REFRESH_SECONDS, hash_password, token_hash, verify_password};
 use super::dto::{Credentials, Registration, UserPatch, check_password, clean_email, clean_name};
-use super::model::{Rotation, User};
+use super::model::{Changes, Rotation, User};
 use super::response::{Session, UpdatedUser, UserView};
 use crate::app::App;
 use crate::core::clock::real_now;
 use crate::core::config::MINIMUM_AGE;
 use crate::core::database::StoreError;
 use crate::core::http::extract::{Client, DeviceId};
-use crate::core::http::{ApiError, ApiResult};
+use crate::core::http::{ApiError, ApiResult, PATIENCE};
 use crate::core::limits::rate::Rule;
 use crate::core::random::{random_id, random_token};
 use crate::core::time::{age_on, local_day, parse_iso_date};
 
 async fn hash(app: &App, password: String) -> ApiResult<String> {
-    app.password_slots.run(move || hash_password(&password)).await?.map_err(ApiError::internal)
+    let work = move |_: &AtomicBool| hash_password(&password);
+    let done = app.password_slots.try_run(PATIENCE, work).await?;
+    done.ok_or_else(ApiError::busy)?.map_err(ApiError::internal)
 }
 
 async fn verify(app: &App, password: String, hash: Option<String>) -> ApiResult<bool> {
-    Ok(app.password_slots.run(move || verify_password(&password, hash.as_deref())).await?)
+    let work = move |_: &AtomicBool| verify_password(&password, hash.as_deref());
+    app.password_slots.try_run(PATIENCE, work).await?.ok_or_else(ApiError::busy)
 }
 
 /// Asks a signed-in user for the password again: a stolen access token must not
 /// be enough to take or erase the account.
-pub async fn confirm(app: &App, user: &User, password: Option<String>) -> ApiResult<()> {
+pub async fn confirm(
+    app: &App,
+    client: &Client,
+    user: &User,
+    password: Option<String>,
+) -> ApiResult<()> {
     // Not 401: the access token is fine, renewing it would not help.
     let refused = || ApiError::denied("invalid_credentials", "wrong current password");
     let password = password.filter(|p| !p.is_empty() && p.len() <= 512).ok_or_else(refused)?;
-    app.limiter.check(Rule::Password, &user.id).map_err(ApiError::rate_limited)?;
+    // Per site: someone else with a stolen token does not use up the attempts of the
+    // owner.
+    let key = format!("{}|{}", user.id, client.site);
+    app.limiter.check(Rule::Password, &key).map_err(ApiError::rate_limited)?;
     if !verify(app, password, Some(user.password.clone())).await? {
         return Err(refused());
     }
-    app.limiter.refund(Rule::Password, &user.id);
+    app.limiter.refund(Rule::Password, &key);
     Ok(())
 }
 
@@ -203,13 +215,10 @@ pub async fn logout(app: &App, client: &Client, token: &str) -> ApiResult<()> {
 pub async fn update(
     app: &App,
     client: &Client,
-    mut user: User,
+    user: User,
     body: UserPatch,
 ) -> ApiResult<UpdatedUser> {
-    if let Some(name) = &body.display_name {
-        user.display_name = clean_name(name)?;
-    }
-    user.gamification = body.gamification.unwrap_or(user.gamification);
+    let display_name = body.display_name.as_deref().map(clean_name).transpose()?;
     let email = match &body.email {
         Some(text) => {
             let email = clean_email(text).ok_or_else(|| ApiError::bad_request("invalid email"))?;
@@ -221,23 +230,24 @@ pub async fn update(
         check_password(password, email.as_deref().unwrap_or(&user.email))?;
     }
     if email.is_some() || body.new_password.is_some() {
-        confirm(app, &user, body.current_password).await?;
+        confirm(app, client, &user, body.current_password).await?;
     }
-    if let Some(email) = email {
+    if email.is_some() {
         check_email_probes(app, client)?;
-        user.email = email;
     }
     let password = match body.new_password {
         Some(password) => Some(hash(app, password).await?),
         None => None,
     };
     let is_new_password = password.is_some();
-    let row = user.clone();
-    match app.store(move |s| s.update_user(&row, password.as_deref())).await {
-        Ok(()) => {}
+    // Only what was asked for: another change can happen meanwhile.
+    let changes = Changes { email, display_name, gamification: body.gamification, password };
+    let id = user.id;
+    let user = match app.store(move |s| s.update_user(&id, &changes)).await {
+        Ok(user) => user.ok_or_else(ApiError::unauthorized)?,
         Err(StoreError::Conflict) => return Err(email_taken(app, client)),
         Err(error) => return Err(error.into()),
-    }
+    };
     // The one who knew the password stays signed in, with new tokens.
     let session = if is_new_password { Some(open_session(app, &user).await?) } else { None };
     Ok(UpdatedUser { user: UserView::from(&user), session })

@@ -16,6 +16,7 @@ use super::dto::Request;
 use super::frame::FrameKind;
 use super::subscription::Subscription;
 use crate::app::App;
+use crate::core::clock::real_now;
 use crate::core::http::extract::Client;
 use crate::core::http::{ApiError, ApiResult};
 use crate::core::limits::pressure::Connections;
@@ -166,6 +167,7 @@ async fn serve(mut socket: WebSocket, seat: Seat, open: Arc<Connections>) {
                 let new = Subscription::new(request, &state, &app.carriers);
                 wanted = None;
                 let Some(mut new) = new else { continue };
+                app.pulse.look(new.selection(), real_now());
                 let frame = new.frame(&state, FrameKind::Snapshot);
                 let bytes = frame.iter().map(Bytes::len).sum();
                 turn.charge(bytes);
@@ -187,6 +189,7 @@ async fn serve(mut socket: WebSocket, seat: Seat, open: Arc<Connections>) {
                 if state.generation == subscription.generation {
                     continue;
                 }
+                app.pulse.look(subscription.selection(), real_now());
                 let frame = subscription.frame(&state, FrameKind::Delta);
                 turn.charge(frame.iter().map(Bytes::len).sum());
                 frame.into_iter().map(Message::Binary).collect()
@@ -215,6 +218,9 @@ mod tests {
     use crate::modules::vehicles::model::LiveState;
     use crate::testing::{DAY, carriers, line_timetable};
 
+    /// Some hours into the service day.
+    const NOW: i64 = (DAY as i64) * 86_400 + 36_000;
+
     fn vehicle(trip: &str, lon: f64) -> RawVehicle {
         RawVehicle {
             trip_id: trip.into(),
@@ -225,7 +231,7 @@ mod tests {
             speed_kmh: Some(30),
             sequence: None,
             stopped: false,
-            time: 1_000,
+            time: NOW,
             ..RawVehicle::default()
         }
     }
@@ -242,33 +248,21 @@ mod tests {
     #[test]
     fn area_changes_and_missed_refreshes() {
         let mut engine = Engine::new(Arc::new(line_timetable()), Arc::default(), &carriers());
-        engine.set_vehicles(
-            "tec",
-            1_000,
-            vec![vehicle("tec:1-A", 4.005), vehicle("tec:2-A", 4.025)],
-        );
-        let state = engine.refresh(1_000);
+        engine.set_vehicles("tec", NOW, vec![vehicle("tec:1-A", 4.005), vehicle("tec:2-A", 4.025)]);
+        let state = engine.refresh(NOW);
         let mut west =
             subscribe(r#"{"type":"subscribe","bbox":[4.0,49.9,4.01,50.1]}"#, &state).unwrap();
         assert_eq!(counts(&west.frame(&state, FrameKind::Snapshot)), (0, 1, 0));
 
         // The second bus enters without the client seeing the refresh.
-        engine.set_vehicles(
-            "tec",
-            1_000,
-            vec![vehicle("tec:1-A", 4.005), vehicle("tec:2-A", 4.008)],
-        );
-        engine.refresh(1_000);
-        let state = engine.refresh(1_000);
+        engine.set_vehicles("tec", NOW, vec![vehicle("tec:1-A", 4.005), vehicle("tec:2-A", 4.008)]);
+        engine.refresh(NOW);
+        let state = engine.refresh(NOW);
         assert_eq!(counts(&west.frame(&state, FrameKind::Delta)), (1, 1, 0));
 
         // The first one leaves the area but not the network.
-        engine.set_vehicles(
-            "tec",
-            1_000,
-            vec![vehicle("tec:1-A", 4.02), vehicle("tec:2-A", 4.008)],
-        );
-        let state = engine.refresh(1_000);
+        engine.set_vehicles("tec", NOW, vec![vehicle("tec:1-A", 4.02), vehicle("tec:2-A", 4.008)]);
+        let state = engine.refresh(NOW);
         assert_eq!(counts(&west.frame(&state, FrameKind::Delta)), (1, 0, 1));
     }
 
@@ -283,26 +277,22 @@ mod tests {
     #[test]
     fn whole_network_shares_the_same_bytes() {
         let mut engine = Engine::new(Arc::new(line_timetable()), Arc::default(), &carriers());
-        engine.set_vehicles("tec", 1_000, vec![vehicle("tec:1-A", 4.005)]);
-        let state = engine.refresh(1_000);
+        engine.set_vehicles("tec", NOW, vec![vehicle("tec:1-A", 4.005)]);
+        let state = engine.refresh(NOW);
         let mut all = subscribe(r#"{"type":"subscribe","bbox":[0,40,10,60]}"#, &state).unwrap();
         assert_eq!(
             all.frame(&state, FrameKind::Snapshot)[0].as_ptr(),
             state.full_snapshot[0].as_ptr()
         );
-        let state = engine.refresh(1_000);
+        let state = engine.refresh(NOW);
         assert_eq!(all.frame(&state, FrameKind::Delta)[0].as_ptr(), state.full_delta[0].as_ptr());
     }
 
     #[test]
     fn route_filter_and_invalid_requests() {
         let mut engine = Engine::new(Arc::new(line_timetable()), Arc::default(), &carriers());
-        engine.set_vehicles(
-            "tec",
-            1_000,
-            vec![vehicle("tec:1-A", 4.005), vehicle("tec:3-A", 4.02)],
-        );
-        let state = engine.refresh(1_000);
+        engine.set_vehicles("tec", NOW, vec![vehicle("tec:1-A", 4.005), vehicle("tec:3-A", 4.02)]);
+        let state = engine.refresh(NOW);
         let mut one = subscribe(r#"{"type":"subscribe","routes":["tec:R2"]}"#, &state).unwrap();
         assert_eq!(counts(&one.frame(&state, FrameKind::Snapshot)), (0, 1, 0));
         let mut none = subscribe(r#"{"type":"subscribe","routes":["unknown"]}"#, &state).unwrap();

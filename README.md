@@ -1,4 +1,4 @@
-# Navibee : backend
+# Trajeo : backend
 
 Serveur de la carte en temps réel des bus, trams, métros et trains de Belgique (TEC, STIB, De Lijn, SNCB) : positions, passages, itinéraires, retour dans le passé, comptes, favoris, notifications, affluence, photos et données ouvertes. Un seul binaire Rust, un fichier SQLite, aucun autre service.
 
@@ -28,15 +28,19 @@ Le mode par défaut, `replay`, rejoue les échantillons en boucle et n'appelle j
 
 Copier `.env.example` vers `.env`, puis remplir :
 
-- `FEED_MODE=live` et `BMC_PARTNER_KEY` (clé Belgian Mobility ; sans clé, le quota de 100 requêtes par jour ne suffit pas). Un seul budget, `DAILY_REQUESTS`, est partagé entre tous les opérateurs ;
+- `FEED_MODE=live` ;
+- `BMC_PARTNER_KEY`, la clé gratuite de Belgian Mobility. **Sans clé, le serveur démarre aussi**, avec 95 requêtes par jour : les positions ne s'affichent que quelques minutes à la fois, quand quelqu'un regarde, et l'horaire théorique le reste du temps ;
+- `LIVE_REFRESH_SECONDS`, de 1 à 300, 5 par défaut : temps minimal entre deux demandes de positions. Le TEC publie toutes les 15 secondes environ et le serveur demande juste après : descendre à 1 ne gagne qu'une seconde au plus. `FEED_REFRESH_SECONDS` règle les autres flux un par un ;
+- `DAILY_REQUESTS`, plafond du jour pour tous les opérateurs, jamais dépassé (11 500 avec une clé) ;
 - `APP_ENV=production` et `JWT_SECRET` (au moins 32 caractères aléatoires).
 
-En production, le serveur refuse de démarrer sans ces deux secrets, avec un secret répétitif, avec une adresse amont en `http://`, ou si `TRUSTED_PROXIES` n'est pas indiqué.
+Contact : contact@trajeo.be. En production, le serveur refuse de démarrer sans `JWT_SECRET`, avec un secret répétitif, avec une adresse amont en `http://`, ou si `TRUSTED_PROXIES` n'est pas indiqué.
 
-Le dossier `deploy/` contient une installation prête à adapter : nginx (TLS, délais d'en-têtes, plafonds par adresse, journaux sans paramètres, envois en cours sur un volume) et un fichier compose où seul le proxy est publié. Les erreurs critiques de nginx, rares, gardent une adresse IP entière : effacer ces journaux après 7 jours au plus. Remplacer `bus.example.org`, placer le certificat dans un dossier lisible par l'utilisateur 101, puis :
+Le dossier `deploy/` contient une installation prête à adapter : nginx (TLS, délais d'en-têtes, plafonds par adresse, journaux sans paramètres, envois en cours sur un volume) et un fichier compose où seul le proxy est publié. Les erreurs critiques de nginx, rares, gardent une adresse IP entière : effacer ces journaux après 7 jours au plus. Le site et l'API ont une seule adresse, `https://trajeo.be` et `https://trajeo.be/api/v1` : changer ce nom dans `deploy/nginx.conf` pour un autre site. Les réglages de l'éditeur vont dans `web.env`, ignoré par git. Placer le certificat dans un dossier lisible par l'utilisateur 101, puis :
 
 ```sh
-TLS_DIR=/chemin/du/certificat docker compose -f deploy/docker-compose.production.yml up -d --build
+TLS_DIR=/chemin/du/certificat WEB_IMAGE=image-de-l-app SITE_URL=https://trajeo.be \
+  API_URL=https://trajeo.be/api docker compose -f deploy/docker-compose.production.yml up -d --build
 ```
 
 Sans archive GTFS fournie, le mode direct télécharge la première. Un seul serveur doit interroger la plateforme par déploiement.
@@ -90,7 +94,7 @@ L'identifiant est celui de `GET /v1/me`, communiqué par la personne elle-même 
 - Conservation : historique des positions 30 jours (`HISTORY_DAYS`), arrondies, sans vitesse ni identifiant stable, servies avec 15 minutes de retard en direct. Elles ne sont pas anonymes : voir « Time travel » dans le contrat. La purge est automatique. Le film du passé (replay du réseau et film d'un cercle) est coupé par défaut, `HISTORY_FILM=none`, par décision du propriétaire du 24 décembre 2026 ; les statistiques restent. `general` ne rallume que le replay du réseau, `all` rallume les deux : à ne faire qu'après l'analyse d'impact, voir `docs/legal/review.md`, section 3.
 - Tickets : pour le TEC, liens et tarifs vérifiés de `config/`, remplaçables par `<CARRIERS_DIR>/<id>/tickets.json`. Pour les autres, seulement le site officiel donné dans leurs données. Le service ne vend rien.
 - Port 8080 : publié sur cette machine seulement. Pour un téléphone du même réseau, démarrer avec `BIND_ADDRESS=0.0.0.0`.
-- Sauvegarde : le volume `bus-data` contient la base `bus.db`, l'historique et les photos.
+- Sauvegarde : le volume `bus-data` contient la base `bus.db`, l'historique et les photos. Avec eux, `detours/current.json`, `detours/habits.zst` et `traffic/references.bin` évitent de réapprendre les habitudes des lignes et les vitesses usuelles.
 
 ## Tests, fusion et publication (GitHub)
 
@@ -104,7 +108,7 @@ Noms publiés : `edge` et `sha-…` depuis `main`, `1.2.3` et `1.2` depuis une v
 
 À régler une fois dans GitHub :
 
-1. Settings > Environments : créer `docker-hub`, limité à la branche `main` et aux étiquettes `v*`. Y mettre les variables `DOCKERHUB_IMAGE` (par exemple `compte/navibee-backend`) et `DOCKERHUB_USERNAME`, et le secret `DOCKERHUB_TOKEN`, un jeton d'accès Docker Hub limité à la lecture et à l'écriture. Jamais dans un fichier.
+1. Settings > Environments : créer `docker-hub`, limité à la branche `main` et aux étiquettes `v*`. Y mettre les variables `DOCKERHUB_IMAGE` (par exemple `compte/trajeo-backend`) et `DOCKERHUB_USERNAME`, et le secret `DOCKERHUB_TOKEN`, un jeton d'accès Docker Hub limité à la lecture et à l'écriture. Jamais dans un fichier.
 2. Settings > Rules : protéger `main` (pull request obligatoire, contrôle `CI passed` exigé, pas de push direct) et interdire tout push sur `latest`.
 3. Dans Docker Hub : créer le dépôt en public.
 

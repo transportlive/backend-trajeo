@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard};
 use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior};
 
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 const READERS: usize = 3;
 pub const DAY_SECONDS: i64 = 86_400;
@@ -118,13 +118,15 @@ impl Database {
         const TO_4: &str = include_str!("migrate_4.sql");
         const TO_5: &str = include_str!("migrate_5.sql");
         const TO_6: &str = include_str!("migrate_6.sql");
+        const TO_7: &str = include_str!("migrate_7.sql");
         let scripts: &[&str] = match version {
             0 => &[include_str!("schema.sql")],
-            1 => &[TO_2, TO_3, TO_4, TO_5, TO_6],
-            2 => &[TO_3, TO_4, TO_5, TO_6],
-            3 => &[TO_4, TO_5, TO_6],
-            4 => &[TO_5, TO_6],
-            5 => &[TO_6],
+            1 => &[TO_2, TO_3, TO_4, TO_5, TO_6, TO_7],
+            2 => &[TO_3, TO_4, TO_5, TO_6, TO_7],
+            3 => &[TO_4, TO_5, TO_6, TO_7],
+            4 => &[TO_5, TO_6, TO_7],
+            5 => &[TO_6, TO_7],
+            6 => &[TO_7],
             SCHEMA_VERSION => &[],
             other => return Err(anyhow::anyhow!("unknown database version {other}").into()),
         };
@@ -173,11 +175,13 @@ impl Database {
         Ok(self.read().prepare_cached(sql)?.query_row(values, map).optional()?)
     }
 
-    /// Makes deletions final on the disk.
-    pub fn compact(&self) -> Result<()> {
+    /// Makes deletions final on the disk. `false` when a reader was in the way: to
+    /// be tried again. SQLite says it in a column, not as an error.
+    pub fn compact(&self) -> Result<bool> {
         // Until then, deleted rows can still be read in the write-ahead log.
-        self.write().query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
-        Ok(())
+        let busy: i64 =
+            self.write().query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        Ok(busy == 0)
     }
 }
 

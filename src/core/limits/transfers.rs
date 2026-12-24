@@ -92,9 +92,11 @@ impl Transfers {
     pub fn try_reserve(&self, client: &str, bytes: usize) -> Option<Place> {
         let mut used = self.0.lock();
         let own = used.clients.get(client).copied().unwrap_or(0);
-        // An answer larger than a share can still go, alone.
+        // An answer larger than a share can still go when its client has no other.
+        // One larger than the total never goes: it would keep all the others out
+        // until its reader has taken it.
         let limit = self.0.limit;
-        if used.total + bytes > limit.max(bytes) || own + bytes > (limit / SHARES).max(bytes) {
+        if used.total + bytes > limit || own + bytes > (limit / SHARES).max(bytes) {
             return None;
         }
         used.total += bytes;
@@ -107,6 +109,9 @@ impl Transfers {
     pub async fn reserve(&self, client: &str, bytes: usize, patience: Duration) -> Option<Place> {
         if let Some(place) = self.try_reserve(client, bytes) {
             return Some(place);
+        }
+        if bytes > self.0.limit {
+            return None;
         }
         let _waiting = self.0.waiting.try_acquire().ok()?;
         let wait = async {
@@ -212,7 +217,9 @@ mod tests {
         assert!(waiting.await.unwrap(), "a place that gets free wakes who waits");
         drop((own, others));
         assert_eq!(transfers.total(), 0);
-        let mut place = transfers.try_reserve("c", 2 * TOTAL).unwrap();
+        let too_large = transfers.reserve("c", TOTAL + 1, Duration::from_secs(60));
+        assert!(tokio::time::timeout(short, too_large).await.unwrap().is_none(), "at once");
+        let mut place = transfers.try_reserve("c", TOTAL).unwrap();
         place.shrink(10);
         assert_eq!(transfers.total(), 10);
     }

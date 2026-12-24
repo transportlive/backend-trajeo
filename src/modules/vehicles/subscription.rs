@@ -52,6 +52,10 @@ impl Subscription {
         })
     }
 
+    pub(super) fn selection(&self) -> &Selection {
+        &self.selection
+    }
+
     /// Next messages for this client, computed from what it already has.
     pub(super) fn frame(&mut self, state: &LiveState, kind: FrameKind) -> Vec<Bytes> {
         let everything =

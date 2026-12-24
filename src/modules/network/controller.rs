@@ -14,7 +14,7 @@ use super::response::{SearchResult, StopList};
 use super::service;
 use crate::app::App;
 use crate::core::http::ApiResult;
-use crate::core::http::cached::{cached, cached_packed};
+use crate::core::http::cached::cached_packed;
 use crate::core::http::extract::{Client, Query};
 
 pub fn routes() -> Router<Arc<App>> {
@@ -33,15 +33,14 @@ async fn all_routes(
 ) -> ApiResult<Response> {
     let wanted = choice.check(&app.carriers)?;
     let state = app.state();
-    let t = &state.timetable;
     // The number changes with the shape of the answer.
-    let tag = format!("{}-3", t.version);
-    let list = || service::routes(t, &app.carriers, &wanted);
-    Ok(if wanted.is_everything() {
-        cached_packed(&headers, &tag, &app.routes_answer, list)
-    } else {
-        cached(&headers, &tag, list)
-    })
+    let tag = format!("{}-3", state.timetable.version);
+    let (form, shared) = (wanted.key(), app.clone());
+    let list = move || {
+        let list = service::routes(&state.timetable, &shared.carriers, &wanted);
+        serde_json::to_vec(&list).unwrap_or_default()
+    };
+    cached_packed(&headers, (&tag, &form), (&app.routes_answer, &app.list_slots), list).await
 }
 
 async fn route(

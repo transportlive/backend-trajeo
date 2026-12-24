@@ -13,7 +13,7 @@ use super::dto::Deletion;
 use super::service;
 use crate::app::App;
 use crate::core::http::ApiResult;
-use crate::core::http::extract::Json;
+use crate::core::http::extract::{Client, Json};
 use crate::modules::accounts::extract::Auth;
 
 pub fn routes() -> Router<Arc<App>> {
@@ -26,9 +26,10 @@ async fn export(State(app): State<Arc<App>>, Auth(user): Auth) -> ApiResult<Body
 
 async fn erase(
     State(app): State<Arc<App>>,
+    client: Client,
     Auth(user): Auth,
     Json(body): Json<Deletion>,
 ) -> ApiResult<StatusCode> {
-    service::delete(&app, user, body.current_password).await?;
+    service::delete(&app, &client, user, body.current_password).await?;
     Ok(StatusCode::NO_CONTENT)
 }

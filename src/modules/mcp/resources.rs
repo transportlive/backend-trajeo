@@ -6,8 +6,8 @@ use super::model::Fault;
 use crate::app::App;
 use crate::modules::carriers::service::{credits, list};
 
-const CARRIERS: &str = "navibee://carriers";
-const LICENCE: &str = "navibee://licence";
+const CARRIERS: &str = "trajeo://carriers";
+const LICENCE: &str = "trajeo://licence";
 
 /// Address, name and description.
 pub const LIST: &[(&str, &str, &str)] = &[
@@ -37,7 +37,7 @@ pub fn read(app: &App, uri: &str) -> Result<Value, Fault> {
             })).collect::<Vec<_>>(),
             "howToCite": "Show the credit of each carrier whose data is used, with its date, \
                 and say that the data was modified: delays, estimated positions, journeys and \
-                statistics are computed by Navibee.",
+                statistics are computed by Trajeo.",
             "addresses": "Adresses : BeSt Address, SPF BOSA et Service public de Wallonie \
                 (ICAR), CC BY 4.0, données modifiées",
         })),

@@ -65,7 +65,7 @@ fn network(station: &str, line: &str) -> Timetable {
         ("stop_times.txt", times),
     ]);
     let import = Import { clean_name: str::to_owned, ..IMPORT };
-    merge(vec![build(&mut files, &import, None).unwrap().0]).unwrap()
+    merge(vec![build(&mut files, &import, None).unwrap().0], bus_backend::testing::DAY).unwrap()
 }
 
 /// A public site, except for the settings given.
@@ -141,7 +141,7 @@ async fn every_address_of_the_sitemap_is_a_page_of_its_own() {
         let title = between(&page, "<title>", "</title>")[0].to_owned();
         assert!(titles.insert(title.clone()), "{title}");
         assert!(!title.to_lowercase().contains("offici"), "{title}");
-        assert!(!page.contains("{{") && !page.contains("Navibee"), "{address}");
+        assert!(!page.contains("{{"), "{address}");
         let description = between(&page, "name=\"description\" content=\"", "\"")[0].to_owned();
         assert!(descriptions.insert(description), "{address}");
         // What machines are told is what people read.

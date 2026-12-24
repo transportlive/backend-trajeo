@@ -43,7 +43,7 @@ fn origin(name: &str, value: Option<String>) -> Result<Option<String>> {
     let is_port = !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit());
     ensure!(
         is_host && is_port,
-        "{name} must be like https://example.org: https, lower case, no path"
+        "{name} must be like https://trajeo.be: https, lower case, no path"
     );
     Ok(Some(value))
 }
@@ -52,7 +52,7 @@ fn api(value: Option<String>) -> Result<Option<String>> {
     let Some(bare) = value.as_deref().and_then(|v| v.strip_suffix("/api")) else {
         return origin("API_URL", value);
     };
-    ensure!(!bare.is_empty(), "API_URL must be like https://example.org/api");
+    ensure!(!bare.is_empty(), "API_URL must be like https://trajeo.be/api");
     Ok(origin("API_URL", Some(bare.to_owned()))?.and(value))
 }
 

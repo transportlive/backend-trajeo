@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use bus_backend::core::clock::Clock;
-use bus_backend::core::time::service_origin;
+use bus_backend::core::time::{format_day, local_day, service_origin};
 use bus_backend::testing::DAY;
 use common::{Bench, now};
 use serde_json::json;
@@ -22,7 +22,7 @@ async fn poller_reads_feeds_and_sends_the_key() {
     let time = bus_backend::core::clock::real_now();
     let stamp = json!({"low": time, "high": 0, "unsigned": true});
     let vehicles = json!({"header": {"timestamp": stamp}, "entity": [{"id": "1", "vehicle": {
-        "trip": {"tripId": "gt:tec:1-A", "routeId": "gr:tec:R1", "startDate": "20261223"},
+        "trip": {"tripId": "gt:tec:1-A", "routeId": "gr:tec:R1", "startDate": start_date(time)},
         "position": {"latitude": 50.0, "longitude": 4.014, "bearing": 90, "speed": 30},
         "timestamp": stamp, "vehicle": {"id": "physical-42"},
     }}]})
@@ -103,10 +103,14 @@ impl Operator {
     }
 }
 
+fn start_date(time: i64) -> String {
+    format_day(local_day(time)).replace('-', "")
+}
+
 fn one_bus(time: i64) -> Reply {
     Reply::Body(
         json!({"header": {"timestamp": time}, "entity": [{"id": "1", "vehicle": {
-            "trip": {"tripId": "gt:tec:1-A", "routeId": "gr:tec:R1", "startDate": "20261223"},
+            "trip": {"tripId": "gt:tec:1-A", "routeId": "gr:tec:R1", "startDate": start_date(time)},
             "position": {"latitude": 50.0, "longitude": 4.014}, "timestamp": time}}]})
         .to_string(),
     )
@@ -116,9 +120,15 @@ fn one_bus(time: i64) -> Reply {
 async fn fast_poller(
     operator: &Operator,
 ) -> (std::sync::Arc<bus_backend::app::App>, tempfile::TempDir) {
+    fast_poller_with(operator, &[("BMC_PARTNER_KEY", "local-test")]).await
+}
+
+async fn fast_poller_with(
+    operator: &Operator,
+    more: &[(&str, &str)],
+) -> (std::sync::Arc<bus_backend::app::App>, tempfile::TempDir) {
     let url = operator.listen().await;
-    let settings =
-        [("FEED_MODE", "live"), ("BMC_PARTNER_KEY", "local-test"), ("UPSTREAM_URL", url.as_str())];
+    let settings = [&[("FEED_MODE", "live"), ("UPSTREAM_URL", url.as_str())], more].concat();
     let Bench { app, engine, dir, .. } = Bench::with(&settings, Clock::Real);
     tokio::spawn(bus_backend::carriers::polling::run_at(
         app.clone(),
@@ -308,4 +318,88 @@ async fn a_damaged_timetable_is_downloaded_once() {
     poller.abort();
     assert_eq!(counts.0.load(Ordering::SeqCst), 1, "one download");
     assert_eq!(app.state().timetable.version, version, "the old timetable stays");
+}
+
+/// Counts the requests for each feed, with the key that came with them.
+async fn counting(status: u16) -> (String, std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>>) {
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>> = Default::default();
+    let log = seen.clone();
+    let answer = move |uri: axum::http::Uri, headers: axum::http::HeaderMap| async move {
+        let has_key = headers.contains_key("bmc-partner-key");
+        log.lock().unwrap().push((uri.path().to_owned(), has_key));
+        axum::http::StatusCode::from_u16(status).unwrap()
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let routes = axum::Router::new().fallback(answer);
+    tokio::spawn(async move { axum::serve(listener, routes).await });
+    (url, seen)
+}
+
+/// Ten minutes of the poller: the timetable is asked once, the feeds only when
+/// somebody looks.
+#[tokio::test]
+async fn without_a_key_nothing_is_asked_until_somebody_looks() {
+    let operator = Operator::default();
+    operator.set("vehicle-position", one_bus(bus_backend::core::clock::real_now()));
+    let (app, _dir) = fast_poller_with(&operator, &[]).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(app.state().vehicles.is_empty() && app.pulse.is_on_demand());
+    // The look itself wakes the poller.
+    app.pulse.look_at("tec", bus_backend::core::clock::real_now());
+    eventually("the bus of a visit", || app.state().vehicles.len() == 1).await;
+}
+
+#[tokio::test]
+async fn the_key_is_sent_only_when_there_is_one_and_a_refusal_is_not_a_loop() {
+    for (key, status) in [("", 200), ("", 401), ("local-test", 401), ("local-test", 403)] {
+        let (url, seen) = counting(status).await;
+        let more = [
+            ("FEED_MODE", "live"),
+            ("UPSTREAM_URL", url.as_str()),
+            ("BMC_PARTNER_KEY", key),
+            ("LIVE_REFRESH_SECONDS", "1"),
+            ("DAILY_REQUESTS", "100000"),
+        ];
+        let Bench { app, engine, dir, .. } = Bench::with(&more, Clock::Real);
+        app.pulse.look_at("tec", bus_backend::core::clock::real_now());
+        let work = bus_backend::carriers::polling::run_at(app, engine, Duration::from_millis(2));
+        // Five minutes.
+        assert!(timeout(Duration::from_millis(600), work).await.is_err());
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().all(|(_, has_key)| *has_key != key.is_empty()), "{key}");
+        let positions = seen.iter().filter(|(path, _)| path.contains("vehicle-position")).count();
+        if status == 200 {
+            assert!(positions >= 1);
+        } else {
+            assert_eq!(positions, 1, "{status}");
+        }
+        drop(dir);
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_feed_in_the_settings_stops_the_start() {
+    for wrong in ["tec:position=5", "tce:positions=5", "delijn:positions=5"] {
+        let settings = [("FEED_MODE", "live"), ("FEED_REFRESH_SECONDS", wrong)];
+        let Bench { app, engine, dir, .. } = Bench::with(&settings, Clock::Real);
+        let result = bus_backend::carriers::polling::run(app, engine).await;
+        assert!(result.unwrap_err().to_string().contains("no feed"), "{wrong}");
+        drop(dir);
+    }
+}
+
+/// The app opens its socket again after 100 seconds of silence.
+#[tokio::test]
+async fn the_sockets_wake_even_when_no_feed_answers() {
+    let (app, _dir) = fast_poller(&Operator::default()).await;
+    let mut refreshed = app.refreshed.subscribe();
+    let mut last = app.state().generation;
+    for _ in 0..5 {
+        // 25 seconds.
+        timeout(Duration::from_millis(500), refreshed.changed()).await.unwrap().unwrap();
+        let generation = app.state().generation;
+        assert!(generation > last);
+        last = generation;
+    }
 }

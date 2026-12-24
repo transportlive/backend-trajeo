@@ -32,6 +32,19 @@ reads the disk more often.
 | First start, everything to build | about 10 s | about 10 s |
 | Start with the timetables ready | 0.6 to 0.7 s | 0.4 s |
 
+The live mode against imitated operators (TEC every 15.4 s, STIB every 20 s, 1,338
+vehicles, 4,000 sockets, one in five on the whole country), by `LIVE_REFRESH_SECONDS`:
+
+| | 1 s | 5 s |
+|---|---|---|
+| Processor, per minute | 1.7 to 1.9 s | 2.4 s |
+| Memory of the process | 90 to 96 MB | 92 to 94 MB |
+| Sent to a client on a city | 0.7 MB an hour | 0.6 MB an hour |
+| Sent to a client on the whole country | 11 MB an hour | 9.4 MB an hour |
+
+The two cost the same within the spread of the runs, because the state changes when
+an operator publishes, not when it is asked. A day-time map has twice as many vehicles.
+
 At rest the gain is within the spread of the runs. The work of a refresh itself did
 not change much; section 4 gives its parts.
 

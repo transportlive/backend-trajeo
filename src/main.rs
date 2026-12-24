@@ -11,6 +11,7 @@ use bus_backend::core::clock::Clock;
 use bus_backend::core::config::{Config, FeedMode, PushMode};
 use bus_backend::core::database::Database;
 use bus_backend::core::server::{self, Limits};
+use bus_backend::core::time::{local_day, parse_iso_date};
 use bus_backend::modules::notifications::push::{ExpoSender, LogSender, PushSender};
 use bus_backend::modules::{addresses, api_tokens};
 use bus_backend::timetable::{build, snapshot};
@@ -24,7 +25,7 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 const USAGE: &str = "usage:
   bus-backend [serve]
   bus-backend build-timetable <carrier> <gtfs.zip> <timetable.bin>
-  bus-backend merge-timetables <network.bin> <timetable.bin>...
+  bus-backend merge-timetables <YYYY-MM-DD> <network.bin> <timetable.bin>...
   bus-backend build-addresses <openaddress-bewal.zip> <addresses.idx>
   bus-backend set-moderator <account-id> [--revoke] [--confirm]
   bus-backend healthcheck";
@@ -51,9 +52,9 @@ fn main() -> Result<()> {
         ["build-timetable", carrier, zip, output] => {
             build_timetable(carrier, Path::new(zip), Path::new(output))
         }
-        ["merge-timetables", output, ref parts @ ..] if !parts.is_empty() => {
+        ["merge-timetables", day, output, ref parts @ ..] if !parts.is_empty() => {
             let parts: Vec<&Path> = parts.iter().map(Path::new).collect();
-            merge_timetables(&parts, Path::new(output))
+            merge_timetables(day, &parts, Path::new(output))
         }
         ["build-addresses", zip, output] => build_addresses(Path::new(zip), Path::new(output)),
         ["set-moderator", id, ref options @ ..]
@@ -90,10 +91,12 @@ fn build_timetable(carrier: &str, zip: &Path, output: &Path) -> Result<()> {
     Ok(())
 }
 
-fn merge_timetables(parts: &[&Path], output: &Path) -> Result<()> {
+/// `day`: the network covers some months around it.
+fn merge_timetables(day: &str, parts: &[&Path], output: &Path) -> Result<()> {
     give_way();
     let started = Instant::now();
-    let network = merge::merge_files(parts, output)?;
+    let day = parse_iso_date(day).context("the day must be like 2027-01-31")?;
+    let network = merge::merge_files(parts, output, day)?;
     info!(
         ms = started.elapsed().as_millis() as u64,
         version = network.version,
@@ -140,8 +143,7 @@ fn set_moderator(id: &str, moderator: bool, confirmed: bool) -> Result<()> {
     let user = user.context("no account with this id")?;
     let (name, domain) = user.email.split_once('@').unwrap_or_default();
     let email = format!("{}***@{domain}", name.chars().take(2).collect::<String>());
-    let created =
-        bus_backend::core::time::format_day(bus_backend::core::time::local_day(user.created_at));
+    let created = bus_backend::core::time::format_day(local_day(user.created_at));
     println!("{} | {email} | created {created}", user.display_name);
     if !confirmed {
         println!("Nothing changed. Check with this person, then run again with --confirm.");
@@ -168,12 +170,12 @@ fn healthcheck() -> Result<()> {
 async fn serve(config: Config) -> Result<()> {
     std::fs::create_dir_all(&config.data_dir)?;
     let carriers = Registry::enabled(&config.carriers)?;
-    let timetable = polling::prepare(&config, &carriers).await?;
     let recording = match config.feed_mode {
         FeedMode::Replay => Some(replay::Recording::open(&config.carriers_dir, &carriers)?),
         FeedMode::Live => None,
     };
     let clock = recording.as_ref().map_or(Clock::Real, replay::Recording::clock);
+    let timetable = polling::prepare(&config, &carriers, clock.now()).await?;
     let push: Box<dyn PushSender> = match config.push_mode {
         PushMode::Log => Box::new(LogSender),
         PushMode::Expo => Box::new(ExpoSender::new(polling::client()?, &config)),

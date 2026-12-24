@@ -5,7 +5,8 @@ use std::borrow::Cow;
 
 use anyhow::Result;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
+
+use crate::core::json::{at_most, list};
 
 /// A line has some tens of vehicles, a stop two passages.
 const MAX_CELL_BYTES: usize = 200_000;
@@ -13,7 +14,9 @@ const MAX_ROWS: usize = 20_000;
 
 /// The key `results` is required: an error page has none.
 #[derive(Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Table<T> {
+    #[serde(deserialize_with = "at_most::<_, _, MAX_ROWS>")]
     pub results: Vec<T>,
 }
 
@@ -79,7 +82,7 @@ pub struct InformationRow<'a> {
 
 #[derive(Deserialize)]
 pub struct Content {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, 5>")]
     pub text: Vec<Words>,
 }
 
@@ -92,16 +95,14 @@ pub struct Reference {
 /// not hide the others.
 pub fn table<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<Vec<T>> {
     let table: Table<&serde_json::value::RawValue> = serde_json::from_slice(bytes)?;
-    let rows = table.results.into_iter().take(MAX_ROWS);
+    let rows = table.results.into_iter();
     Ok(rows.filter_map(|row| serde_json::from_str(row.get()).ok()).collect())
 }
 
 /// The list inside a cell; empty when it cannot be read.
-pub fn cell<T: DeserializeOwned>(text: &str, most: usize) -> Vec<T> {
+pub fn cell<'a, T: Deserialize<'a>>(text: &'a str, most: usize) -> Vec<T> {
     if text.len() > MAX_CELL_BYTES {
         return Vec::new();
     }
-    let mut items: Vec<T> = serde_json::from_str(text).unwrap_or_default();
-    items.truncate(most);
-    items
+    list(text, most).unwrap_or_default()
 }

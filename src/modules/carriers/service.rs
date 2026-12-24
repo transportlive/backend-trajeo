@@ -5,6 +5,7 @@ use super::response::{CarrierStatus, CarrierView, FeedView, ValidityView};
 use super::response::{attribution, carrier_view};
 use crate::app::App;
 use crate::carriers::Carrier;
+use crate::carriers::model::FeedKind;
 use crate::core::http::{ApiError, ApiResult};
 use crate::core::time::format_day;
 use crate::timetable::Timetable;
@@ -40,6 +41,12 @@ pub fn measured(app: &App) -> Vec<&'static str> {
     profiles.filter(|p| p.capabilities.measured_positions).map(|p| p.id).collect()
 }
 
+/// For each carrier with measured positions, the seconds between two readings.
+pub fn paces(app: &App) -> Vec<(&'static str, Option<u32>)> {
+    let pace = |id| app.pulse.of(id).and_then(|beat| beat.period(FeedKind::Positions));
+    measured(app).into_iter().map(|id| (id, pace(id))).collect()
+}
+
 pub fn status(app: &App, id: &str) -> ApiResult<CarrierStatus> {
     let carrier = app.carriers.get(id).ok_or_else(|| ApiError::not_found("unknown carrier"))?;
     let id = carrier.profile().id;
@@ -48,6 +55,7 @@ pub fn status(app: &App, id: &str) -> ApiResult<CarrierStatus> {
     let part = t.part(id);
     let published = |kind| carrier.feeds().iter().any(|f| f.kind == kind);
     let feeds = state.feeds.iter().filter(|f| f.carrier == id && published(f.kind));
+    let beat = app.pulse.of(id);
     Ok(CarrierStatus {
         id,
         available: part.is_some(),
@@ -61,6 +69,7 @@ pub fn status(app: &App, id: &str) -> ApiResult<CarrierStatus> {
                 kind: f.kind.name(),
                 feed_time: (f.time > 0).then_some(f.time),
                 fresh: f.is_fresh(now),
+                refresh_seconds: beat.and_then(|b| b.period(f.kind)),
             })
             .collect(),
         vehicles: state.vehicles.iter().filter(|v| v.carrier == id).count(),

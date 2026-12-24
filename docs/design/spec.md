@@ -1,11 +1,11 @@
 # Spécification design : carte vivante des bus de Wallonie
 
-Nom du produit : **Navibee**, choisi par le client le 23 décembre 2026. La mascotte, une abeille à casquette et écharpe bleu marine, sert aussi de logo.
+Nom du produit : **Trajeo**, choisi par le client le 24 décembre 2026. La mascotte, une abeille à casquette et écharpe bleu marine, sert aussi de logo.
 Cible : Expo / React Native, iOS et Android ; web en complément. Interface en français.
 
 Ce document se lit avec le code ouvert. Les noms de tokens, de composants et de clés sont en anglais. Les dimensions sont en pt (iOS) = dp (Android).
 
-**À vérifier avant toute publication** : disponibilité du nom « Navibee » (marques Benelux et UE, stores, domaine). Rien n’a encore été vérifié pour ce nom.
+**À vérifier avant toute publication** : disponibilité du nom « Trajeo » (marques Benelux et UE, stores, domaine). Rien n’a encore été vérifié pour ce nom.
 
 ---
 
@@ -28,7 +28,7 @@ Mesuré dans le GTFS `tec.zip` (version 20261222) :
 
 ## 1. Direction
 
-**La carte se tait, la girouette parle.** La girouette est le panneau lumineux à l'avant du bus : numéro clair sur fond noir. C'est aussi l'objet qui montre une direction. Navibee en fait son seul signe graphique fort : le marqueur sur la carte, le badge de ligne dans les listes et le numéro en tête de fiche sont le même objet à trois tailles. Autour, tout recule : fond de carte gris pierre sans commerces ni pictogrammes, surfaces planes, une seule famille de caractères née de la signalétique d'une ville, et un seul accent, le **bleu marine** de la mascotte (il remplace le bruyère prévu au départ, dont les valeurs ci-dessous ne valent plus), réservé à ce qui concerne l'utilisateur (sa position, sa sélection, ses suivis, ses actions). Un bus à l'heure ne porte aucune marque ; seul un écart en ajoute une. L'attention va donc d'elle-même aux bus en retard, sans légende à apprendre.
+**La carte se tait, la girouette parle.** La girouette est le panneau lumineux à l'avant du bus : numéro clair sur fond noir. C'est aussi l'objet qui montre une direction. Trajeo en fait son seul signe graphique fort : le marqueur sur la carte, le badge de ligne dans les listes et le numéro en tête de fiche sont le même objet à trois tailles. Autour, tout recule : fond de carte gris pierre sans commerces ni pictogrammes, surfaces planes, une seule famille de caractères née de la signalétique d'une ville, et un seul accent, le **bleu marine** de la mascotte (il remplace le bruyère prévu au départ, dont les valeurs ci-dessous ne valent plus), réservé à ce qui concerne l'utilisateur (sa position, sa sélection, ses suivis, ses actions). Un bus à l'heure ne porte aucune marque ; seul un écart en ajoute une. L'attention va donc d'elle-même aux bus en retard, sans légende à apprendre.
 
 - **Personnalité** : posée, précise, locale, franche. Elle exclut le spectaculaire, le ludique criard et le jargon.
 - **Différence avec les apps de radar** : pas de carte sombre saturée d'icônes ; la densité se règle par le zoom, et l'âge de chaque donnée se voit.
@@ -520,7 +520,7 @@ Chaque élément ouvre la même fiche que la carte. Distance et direction en mot
 ┌──────────────────────────────────────┐
 │ ‹  Titre de transport                │
 │                                      │
-│ Navibee ne vend pas de titres.       │
+│ Trajeo ne vend pas de titres.       │
 │ L'achat se fait chez le TEC, dans    │
 │ son app ou sur son site.             │
 │                                      │
@@ -528,7 +528,7 @@ Chaque élément ouvre la même fiche que la carte. Distance et direction en mot
 │ [ Ouvrir l'app TEC ]                 │
 │ Aller sur letec.be                   │
 │                                      │
-│ Navibee ne reçoit ni votre paiement  │
+│ Trajeo ne reçoit ni votre paiement  │
 │ ni votre titre.                      │
 └──────────────────────────────────────┘
 ```
@@ -612,7 +612,7 @@ Parcours : « Ajouter une photo » → appareil ou photothèque → contrôle �
 │ Comprendre                           │
 │ 1 Le bus envoie sa position          │
 │ 2 Le TEC la publie                   │
-│ 3 Navibee la compare à l'horaire     │
+│ 3 Trajeo la compare à l'horaire     │
 │ 4 Votre carte se met à jour          │
 ├──────────────────────────────────────┤
 │ Réutiliser les données               │
@@ -847,7 +847,7 @@ Vouvoiement. Phrases courtes, présent, sans point d'exclamation. « Bus » dans
   "trip.tightTransfer": "{min} min pour changer : c'est court",
   "trip.scope": "Itinéraires en bus, tram et métro du TEC. Les trains ne sont pas inclus.",
   "trip.none": "Pas de trajet TEC à cette heure. Premier possible à {time}.",
-  "ticket.honest": "Navibee ne vend pas de titres. L'achat se fait chez le TEC, dans son app ou sur son site.",
+  "ticket.honest": "Trajeo ne vend pas de titres. L'achat se fait chez le TEC, dans son app ou sur son site.",
   "ticket.openApp": "Ouvrir l'app TEC",
   "ticket.openSite": "Aller sur letec.be",
   "following.empty": "Suivez une ligne pour voir ici son état et être prévenu d'un retard.",
@@ -871,9 +871,9 @@ Vouvoiement. Phrases courtes, présent, sans point d'exclamation. « Bus » dans
   "status.feedStale": "Le TEC n'envoie plus de positions depuis {time}.",
   "error.generic": "Le chargement a échoué.",
   "error.retry": "Réessayer",
-  "about.independent": "Navibee est une app indépendante, sans lien avec le TEC. Données : TEC.",
-  "permission.location": "Navibee utilise votre position pour montrer les arrêts et les bus proches, et pour vérifier un signalement au moment où vous l'envoyez.",
-  "permission.camera": "Navibee utilise l'appareil photo pour ajouter une photo de bus."
+  "about.independent": "Trajeo est une app indépendante, sans lien avec le TEC. Données : TEC.",
+  "permission.location": "Trajeo utilise votre position pour montrer les arrêts et les bus proches, et pour vérifier un signalement au moment où vous l'envoyez.",
+  "permission.camera": "Trajeo utilise l'appareil photo pour ajouter une photo de bus."
 }
 ```
 
@@ -917,7 +917,7 @@ Cette section prime sur les précédentes là où elles diffèrent. Portée : «
 
 - **Transporteur.** Étiquette de texte : nom court sur la couleur du transporteur, contraste d'au moins 4,5:1, bord fin. Jamais de logo. Rien n'est écrit dans l'app : tout vient de `GET /v1/carriers`.
 - **Filtre (4.1).** Bouton entonnoir dans la colonne. Pastilles de 48 pt, transporteurs puis moyens de transport ; coche et bord épais quand elles sont choisies. Sans choix, tout est affiché. La carte d'état indique le nombre de filtres et propose « Tout afficher ». Choix gardé sur l'appareil, distinct de celui du trajet.
-- **Arrêt (4.6).** « Voie » pour un train, « Quai » sinon. Sous l'heure : « heure annoncée par X » ou « heure estimée par Navibee ».
+- **Arrêt (4.6).** « Voie » pour un train, « Quai » sinon. Sous l'heure : « heure annoncée par X » ou « heure estimée par Trajeo ».
 - **Trajet (4.9).** Ligne de résumé : marche, étiquette quand le transporteur change, dessin, numéro. Plusieurs transporteurs : « Un titre de transport par transporteur ».
 - **Titre (4.10).** Une section par transporteur, ceux du trajet d'abord, lien officiel, pas de prix sans relevé vérifié.
 - **Position estimée (5).** « ~ » devant le numéro, forme creuse, cercle en pointillé de près, dessin à 75 % ; la girouette reste opaque. Jamais de vitesse ni « à l'arrêt ». Vue du pays : points de 1,3 à 2,4 pt selon le zoom, losange pour un retard.

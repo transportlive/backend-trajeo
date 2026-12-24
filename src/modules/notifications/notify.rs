@@ -191,12 +191,26 @@ fn alerts(
                 key: format!("alert:{}", alert.id),
                 subject: format!("{}:{}", favorite.kind.as_str(), favorite.id),
                 delay: 0,
-                title: "Navibee : alerte sur vos suivis".into(),
-                body: alert.header.get("fr").chars().take(180).collect(),
+                title: "Trajeo : alerte sur vos suivis".into(),
+                body: plain_text(alert.header.get("fr"), 180),
                 data: json!({"type": "alert", "alertId": alert.id}),
             });
         }
     }
+}
+
+/// The words of an operator on a single line, without the marks that no eye sees:
+/// some turn the text around or hide a part of it.
+fn plain_text(text: &str, most: usize) -> String {
+    let is_hidden = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+    let seen: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .filter(|c| !is_hidden(*c))
+        .take(20 * most)
+        .collect();
+    let line = seen.split_whitespace().collect::<Vec<_>>().join(" ");
+    line.chars().take(most).collect()
 }
 
 /// One pass: evaluate, drop repeats, send, forget dead tokens. What could not
@@ -289,6 +303,15 @@ mod tests {
     use crate::core::time::service_origin;
     use crate::modules::vehicles::engine::Engine;
     use crate::testing::{DAY, carriers, line_timetable};
+
+    #[test]
+    fn the_words_of_an_operator_are_cleaned() {
+        assert_eq!(
+            plain_text(" Travaux\r\n\n\u{202e}rue\u{0} Haute\u{200b}", 180),
+            "Travaux rue Haute"
+        );
+        assert_eq!(plain_text(&"é".repeat(500), 180).chars().count(), 180);
+    }
 
     const EVERY_DAY: u8 = 0b111_1111;
 

@@ -21,6 +21,10 @@ const FORGET_SECONDS: i64 = 180;
 /// Cost of leaving one unmatched: more than any plausible match.
 const UNMATCHED: f64 = 1e6;
 
+/// Vehicles followed in a group, those out of sight included. The longest line has
+/// some tens; all the pairs are compared.
+const MOST: usize = 200;
+
 /// Line, and direction as the feed names it.
 type Group = (u32, String);
 
@@ -88,6 +92,8 @@ impl Tracker {
         places: Vec<Place>,
         (now, day): (i64, Day),
     ) -> &mut [Tracked] {
+        let mut places = places;
+        places.truncate(MOST);
         let tracks = self.groups.entry(group).or_default();
         tracks.retain(|track| now - track.seen <= FORGET_SECONDS && now >= track.seen);
         // All the distances on one variant, the longest here.
@@ -125,7 +131,7 @@ impl Tracker {
         }
         let count = current.len();
         // Those not seen this time wait for the next one.
-        current.extend(old.into_iter().flatten());
+        current.extend(old.into_iter().flatten().take(MOST - count));
         *tracks = current;
         &mut tracks[..count]
     }

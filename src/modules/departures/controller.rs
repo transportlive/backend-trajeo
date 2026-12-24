@@ -11,7 +11,7 @@ use super::response::DepartureList;
 use super::service;
 use crate::app::App;
 use crate::core::http::ApiResult;
-use crate::core::http::extract::Query;
+use crate::core::http::extract::{Client, Query};
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new().route("/v1/stops/{id}/departures", get(list))
@@ -19,8 +19,9 @@ pub fn routes() -> Router<Arc<App>> {
 
 async fn list(
     State(app): State<Arc<App>>,
+    client: Client,
     Path(id): Path<String>,
     Query(query): Query<Limit>,
 ) -> ApiResult<Json<DepartureList>> {
-    service::list(&app, &id, query.get()).map(Json)
+    service::list(&app, &client, &id, query.get()).await.map(Json)
 }

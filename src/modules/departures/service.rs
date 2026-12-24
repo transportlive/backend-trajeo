@@ -1,9 +1,14 @@
 //! Finds the next departures, with what is known of their delay.
 
+use std::sync::atomic::AtomicBool;
+
 use super::announced::pair;
 use super::response::{Departure, DepartureList};
 use crate::app::App;
-use crate::core::http::{ApiError, ApiResult};
+use crate::core::clock::real_now;
+use crate::core::http::extract::Client;
+use crate::core::http::{ApiError, ApiResult, PATIENCE};
+use crate::core::limits::rate::Rule;
 use crate::core::time::{Day, local_day};
 use crate::modules::vehicles::model::{LiveState, Outlook};
 use crate::timetable::model::NO_PICKUP;
@@ -173,10 +178,19 @@ fn view(state: &LiveState, row: &Row) -> Departure {
     }
 }
 
-pub fn list(app: &App, id: &str, limit: usize) -> ApiResult<DepartureList> {
+/// A large station has hundreds of variants, read for three days: away from the
+/// threads that serve everyone.
+pub async fn list(app: &App, client: &Client, id: &str, limit: usize) -> ApiResult<DepartureList> {
+    client.check(app, Rule::Departures)?;
     let state = app.state();
-    let t = &state.timetable;
-    let stop = t.find_stop(id).ok_or_else(|| ApiError::not_found("unknown stop"))?;
-    let items = next_departures(&state, &t.boarding(stop), app.clock.now(), limit);
-    Ok(DepartureList { feed_time: state.feed_time, items })
+    let stop = state.timetable.find_stop(id).ok_or_else(|| ApiError::not_found("unknown stop"))?;
+    if let Some(carrier) = app.carriers.owner(id) {
+        app.pulse.look_at(carrier.profile().id, real_now());
+    }
+    let now = app.clock.now();
+    let work = move |_: &AtomicBool| {
+        let items = next_departures(&state, &state.timetable.boarding(stop), now, limit);
+        DepartureList { feed_time: state.feed_time, items }
+    };
+    app.list_slots.try_run(PATIENCE, work).await?.ok_or_else(ApiError::busy)
 }

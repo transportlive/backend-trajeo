@@ -64,7 +64,9 @@ async fn a_flood_of_subscriptions_is_not_answered_one_by_one() {
     let bench = Bench::populated();
     let url = format!("ws://{}/v1/live", listen(&bench).await);
     let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
-    for i in 0..60 {
+    // Fewer messages than the socket accepts in a minute, the answers to the pings
+    // included: this is not about that limit.
+    for i in 0..40 {
         let west = 3.0 + f64::from(i) / 100.0;
         let area = format!(r#"{{"type":"subscribe","bbox":[{west},49.9,4.5,50.1]}}"#);
         if socket.send(Message::text(area)).await.is_err() {
@@ -277,6 +279,11 @@ async fn a_person_on_a_photo_is_seen_first() {
     let target = format!("{queue}/{}", notice["noticeId"].as_str().unwrap());
     bench.post_as(&judge, &target, decision).await.expect(200);
     assert_eq!(bench.get_as(&judge, queue).await.expect(200)["items"], json!([]));
+    // Their copy of their data holds what a moderator decided.
+    let copy = bench.get_as(&judge, "/v1/me/export").await.expect(200);
+    let decided = copy["moderationDecisions"].as_array().unwrap();
+    assert_eq!(decided[0]["subject"], format!("photo:{photo}"));
+    assert_eq!((decided.len(), &decided[0]["decision"]), (105, &json!("approved")));
 }
 
 #[tokio::test]
@@ -356,7 +363,7 @@ async fn the_month_in_progress_is_not_published() {
 async fn a_failing_step_does_not_stop_the_purges() {
     use bus_backend::core::clock::real_now;
     use bus_backend::core::time::{format_day, local_day};
-    let bench = Bench::populated();
+    let bench = Bench::populated_with(&[("FEED_MODE", "live")]);
     // Neither the open data nor the history can be written.
     std::fs::write(bench.app.open_dir(), "in the way").unwrap();
     let old = local_day(bench.app.clock.now()) - 400;

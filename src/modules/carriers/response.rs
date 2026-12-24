@@ -45,6 +45,8 @@ pub struct FeedView {
     pub kind: &'static str,
     pub feed_time: Option<i64>,
     pub fresh: bool,
+    /// Seconds between two readings at the present pace; `None` = not read now.
+    pub refresh_seconds: Option<u32>,
 }
 
 #[derive(Serialize)]

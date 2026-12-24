@@ -2,6 +2,7 @@
 
 use rusqlite::{OptionalExtension, params};
 
+use super::model::Decision;
 use crate::core::database::{DAY_SECONDS, Database, Result};
 use crate::modules::photos::model::PhotoStatus;
 
@@ -72,6 +73,22 @@ impl Database {
         }
         tx.commit()?;
         Ok(true)
+    }
+
+    pub fn decisions_of(&self, moderator: &str) -> Result<Vec<Decision>> {
+        self.list(
+            "SELECT at, subject, decision, reason FROM moderation_log WHERE moderator = ?1
+             ORDER BY at",
+            &[&moderator],
+            |r| {
+                Ok(Decision {
+                    at: r.get(0)?,
+                    subject: r.get(1)?,
+                    decision: r.get(2)?,
+                    reason: r.get(3)?,
+                })
+            },
+        )
     }
 
     pub fn purge_moderation_log(&self, now: i64) -> Result<()> {

@@ -47,7 +47,9 @@ fn block_start(time: i64) -> i64 {
 }
 
 impl History {
-    pub fn open(dir: &Path) -> Result<Self> {
+    /// What is dated after `now` is a mistake: it is left out, or nothing would be
+    /// recorded before that time.
+    pub fn open(dir: &Path, now: i64) -> Result<Self> {
         fs::create_dir_all(dir)?;
         let mut blocks = BTreeSet::new();
         for day in fs::read_dir(dir)?.flatten().filter(|e| e.path().is_dir()) {
@@ -55,7 +57,7 @@ impl History {
                 let name = file.file_name();
                 let start: Option<i64> =
                     name.to_str().and_then(|n| n.strip_suffix(".bhb")?.parse().ok());
-                blocks.extend(start);
+                blocks.extend(start.filter(|start| *start <= now));
             }
         }
         let history = Self {
@@ -69,7 +71,7 @@ impl History {
                 stored: None,
             }),
         };
-        history.recover()?;
+        history.recover(now)?;
         history.measure(&mut history.lock());
         Ok(history)
     }
@@ -82,19 +84,20 @@ impl History {
         self.dir.join((start.div_euclid(86_400)).to_string()).join(format!("{start}.bhb"))
     }
 
-    fn recover(&self) -> Result<()> {
+    fn recover(&self, now: i64) -> Result<()> {
         let Ok(bytes) = fs::read(self.journal_path()) else { return Ok(()) };
         let (mut frames, routes) = read_journal(&bytes);
-        // A journal of the first version holds exact points.
         let written = frames.clone();
+        frames.retain(|frame| i64::from(frame.time) <= now);
+        // A journal of the first version holds exact points.
         coarsen_all(&mut frames);
-        let exact = written != frames;
+        let is_changed = written != frames;
         let mut inner = self.lock();
         if let Some(first) = frames.first() {
             let start = block_start(i64::from(first.time));
             // Cut off a torn last entry: what follows it would be unreadable.
             let entries: Vec<u8> = frames.iter().flat_map(|f| journal_entry(f, &routes)).collect();
-            if exact {
+            if is_changed {
                 write_atomic(&self.journal_path(), &entries)?;
             }
             let journal = OpenOptions::new().append(true).open(self.journal_path())?;
@@ -124,7 +127,10 @@ impl History {
     /// Adds the state, made coarse, if a step has passed since the last recorded
     /// one. Blocking.
     pub fn record(&self, state: &LiveState) -> Result<()> {
-        let time = state.measured_time - state.measured_time.rem_euclid(STEP_SECONDS);
+        // The date of a feed comes from its operator. One ahead of the clock would stop
+        // the recording until that time.
+        let time = state.measured_time.min(state.time);
+        let time = time - time.rem_euclid(STEP_SECONDS);
         let mut inner = self.lock();
         let last = inner.current.frames.last().map_or(0, |f| i64::from(f.time));
         // A feed without any bus is recorded too: a quiet night is not a gap.

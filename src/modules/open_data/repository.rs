@@ -6,6 +6,7 @@ use rusqlite::{Row, params};
 
 use super::model::{Punctuality, PunctualityKey};
 use crate::core::database::{Database, Result};
+use crate::core::figures;
 
 impl Database {
     pub fn add_punctuality(&self, rows: &[(PunctualityKey, Punctuality)]) -> Result<()> {
@@ -34,6 +35,16 @@ impl Database {
 
     pub fn punctuality_months(&self) -> Result<Vec<String>> {
         self.list("SELECT DISTINCT month FROM punctuality ORDER BY month", &[], |r| r.get(0))
+    }
+
+    /// Forgets the counters of a month. An hour at a time: the others can write
+    /// meanwhile, and the log of the database stays small.
+    pub fn delete_punctuality(&self, month: &str) -> Result<()> {
+        for hour in 0..24 {
+            let sql = "DELETE FROM punctuality WHERE month = ?1 AND hour = ?2";
+            self.write().execute(sql, params![month, hour])?;
+        }
+        Ok(())
     }
 
     /// Writes a month as CSV, without the cells below `minimum` passages, by route,
@@ -68,9 +79,11 @@ impl Database {
                 return Ok(count);
             };
             let hour: usize = hour;
-            let share = *on_time as f64 / *passages as f64;
+            let share = figures::share(*on_time as f64 / *passages as f64, *passages as u64);
             let delay = delay / passages;
-            writeln!(out, "{month},{route},{stop},{hour},{passages},{delay},{share:.3}")?;
+            // One daily trip can be alone in its cell.
+            let rounded = figures::count(*passages as u64).unwrap_or(figures::MINIMUM);
+            writeln!(out, "{month},{route},{stop},{hour},{rounded},{delay},{share:.3}")?;
             count += 1;
             heads[hour] = hours[hour].next().transpose()?;
         }

@@ -2,11 +2,14 @@
 #   docker compose -f deploy/docker-compose.production.yml up -d --build
 # Secrets come from .env at the root of the repository (see .env.example),
 # which is never committed. The certificate is mounted from TLS_DIR.
-name: navibee
+name: trajeo
 
 services:
   proxy:
-    image: nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+    build:
+      context: .
+      dockerfile: proxy.Dockerfile
+    image: trajeo-proxy
     restart: unless-stopped
     depends_on: [backend, web]
     ports:
@@ -47,7 +50,7 @@ services:
     environment:
       # The same in both services; without it nothing enters a search engine.
       SITE_URL: ${SITE_URL:-}
-      API_URL: ${API_URL:?for example https://example.org/api}
+      API_URL: ${API_URL:?for example https://trajeo.be/api}
       PAGES_URL: http://backend:8080
     env_file:
       - path: ../web.env
@@ -82,6 +85,8 @@ services:
       APP_ENV: production
       FEED_MODE: live
       DATA_DIR: /data
+      # Learns the usual speeds from the first day, and shows nothing yet.
+      TRAFFIC_ENABLED: ${TRAFFIC_ENABLED:-learn}
       ADDRESS_INDEX: /input/addresses/addresses.idx
       # Exactly one proxy, and only that one is believed.
       TRUSTED_PROXIES: "1"

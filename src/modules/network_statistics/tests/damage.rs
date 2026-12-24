@@ -2,12 +2,13 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use super::super::container::Container;
+use super::super::container::{Container, assemble};
+use super::super::directory::MAX_LINES;
 use super::super::journal;
 use super::super::model::{Period, Scope};
 use super::super::report::Subject;
 use super::*;
-use crate::core::files::ReadError;
+use crate::core::files::{ReadError, compress};
 use crate::core::time::{format_day, local_day};
 
 /// Trips and coverage of a period, for the network and each line.
@@ -283,4 +284,54 @@ fn an_error_of_the_disk_loses_nothing() {
     let expected = state(&fill(direct.path(), &events), "2027-02");
     assert_eq!(state(&stats, "2027-02"), expected);
     assert!(matches!(Container::open(dir.path()), Err(ReadError::Io(_))));
+}
+
+/// The same file, with a list of names that cannot be read.
+fn spoil_names(path: &Path) {
+    let container = Container::open(path).unwrap();
+    let parts = (0..container.len()).map(|part| match part {
+        2 => compress(b"\xff\xff\xff", 3).unwrap(),
+        _ => container.read(part).map(|part| compress(&part, 3).unwrap()).unwrap_or_default(),
+    });
+    fs::write(path, assemble(&parts.collect::<Vec<_>>())).unwrap();
+}
+
+/// The service starts all the same, and the figures of a line never go to another.
+#[test]
+fn lost_names_do_not_stop_the_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let events = events(2, day("2027-01-30"), day("2027-02-05"));
+    fill(dir.path(), &events);
+    let end = events[events.len() - 1].0 + 900;
+    // The list, and every copy of it.
+    fs::write(dir.path().join("lines.nst"), "damaged").unwrap();
+    let months = files(dir.path()).into_iter();
+    months
+        .filter(|path| path.extension().is_some_and(|e| e != "nsj"))
+        .for_each(|p| spoil_names(&p));
+    let stats = NetworkStatistics::open(dir.path(), end).unwrap();
+    assert_eq!(stats.directory().find("blue:1"), None);
+    stats.learn_lines("new", lines);
+    let number = stats.directory().find("blue:1").unwrap();
+    assert!(number >= 4, "{number}");
+    let span = Period::parse("2027").unwrap().span();
+    let stop = AtomicBool::new(false);
+    let sums = stats.sums(Subject::Line(number), &Scope::default(), span, &[], &stop).unwrap();
+    assert_eq!(sums.total.cell.measured(), 0);
+}
+
+#[test]
+fn a_flood_of_lines_does_not_prevent_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = day("2027-02-05") as i64 * 86_400;
+    let stats = NetworkStatistics::open(dir.path(), now).unwrap();
+    let many = |from: usize| {
+        (from..from + MAX_LINES).map(|n| info(&format!("red:{n}"), "bus", "1", "")).collect()
+    };
+    stats.learn_lines("1", || many(0));
+    stats.learn_lines("2", || many(1_000));
+    assert_eq!(stats.directory().count(), MAX_LINES);
+    stats.save_lines().unwrap();
+    let again = NetworkStatistics::open(dir.path(), now).unwrap();
+    assert_eq!(again.directory().count(), MAX_LINES);
 }

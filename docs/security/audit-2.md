@@ -1,4 +1,4 @@
-# Audit de sécurité, second passage : backend Navibee
+# Audit de sécurité, second passage : backend Trajeo
 
 **Date : 23 décembre 2026.** Contre-vérification indépendante des corrections F1 à F17, audit du code ajouté depuis, essai de `deploy/`. Les essais portent sur une copie figée du code (branche `feature/live-bus-backend`, aucun commit), identique au dépôt à la fin de l'audit. Tout a tourné dans des conteneurs dédiés, sur `127.0.0.1`, avec les limites de production (512 Mo, 2 processeurs). Aucun appel à l'opérateur.
 
@@ -193,7 +193,7 @@ La même question anonyme (`/v1/history/zone`, 60 clients) reste à 211 Mo. Les 
 
 > **Section corrigée le 24 décembre 2026 par son auteur.** La première version affirmait plus que ce que les essais montraient. Chaque ligne a été reprise d'après les scripts et leurs sorties. Les points incomplets sont repris dans le troisième audit (`audit-3.md`, dans ce dossier dès qu'il y sera versé ; sa phase 1 est une lecture seule).
 
-**Dispositif.** Copie figée de la source, image locale `navibee-audit:r3`, conteneurs dédiés sur `127.0.0.1`, limites de production (512 Mo, 2 processeurs), mode `replay`, 30 jours d'historique de démonstration. Attaques lancées depuis l'hôte, donc **à travers le relais de ports de Docker Desktop**. Un seul essai a visé nginx (6.3).
+**Dispositif.** Copie figée de la source, image locale `trajeo-audit:r3`, conteneurs dédiés sur `127.0.0.1`, limites de production (512 Mo, 2 processeurs), mode `replay`, 30 jours d'historique de démonstration. Attaques lancées depuis l'hôte, donc **à travers le relais de ports de Docker Desktop**. Un seul essai a visé nginx (6.3).
 
 **Deux limites valent pour toute la section :**
 

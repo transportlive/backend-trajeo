@@ -47,7 +47,8 @@ fn deleting_a_user_deletes_everything() {
     store.create_user(&user("u"), 0).unwrap();
     assert!(matches!(store.create_user(&user("u"), 0), Err(StoreError::Conflict)));
     store.add_refresh_token(b"a", "u", "f", 100, 0).unwrap();
-    store.put_device("u", &Device { push_token: "t".into(), platform: "ios".into() }).unwrap();
+    let phone = Device { push_token: "t".into(), platform: "ios".into() };
+    assert!(store.put_device("u", "f", &phone).unwrap());
     store
         .put_report(&Report { user_id: "u".into(), trip_id: "1-A".into(), day: 1, level: 1, at: 5 })
         .unwrap();
@@ -106,7 +107,8 @@ fn a_database_of_the_first_version_is_migrated() {
 }
 
 /// What the versions after 5 added: gone from a database made older again.
-const LATER_TABLES: &str = "DROP TABLE api_tokens; DROP TABLE api_usage;";
+const LATER_TABLES: &str = "DROP TABLE api_tokens; DROP TABLE api_usage;
+     DROP TRIGGER devices_leave_with_session; ALTER TABLE devices DROP COLUMN session;";
 
 /// Before the version 4 there was one carrier, and its ids had no prefix.
 #[test]
@@ -191,9 +193,11 @@ fn counters_of_the_version_4_are_kept_by_hour() {
     old.execute_batch(LATER_TABLES).unwrap();
     old.pragma_update(None, "user_version", 4).unwrap();
     let lines = |db: &Connection, month: &str| -> Vec<String> {
-        let sql =
-            "SELECT printf('%s,%s,%s,%d,%d,%d,%.3f', month, route_id, stop_id, hour, passages,
-             delay_sum / passages, 1.0 * on_time / passages) FROM punctuality
+        let sql = "SELECT printf('%s,%s,%s,%d,%d,%d,%.3f', month, route_id, stop_id, hour,
+             (passages + 2) / 5 * 5, delay_sum / passages,
+             round(steps * on_time / passages) / steps) FROM
+             (SELECT *, CASE WHEN passages < 100 THEN 20.0 WHEN passages < 1000 THEN 100.0
+             ELSE 1000.0 END AS steps FROM punctuality)
              WHERE month = ? AND passages >= 5 ORDER BY month, route_id, stop_id, hour";
         let mut statement = db.prepare(sql).unwrap();
         statement.query_map([month], |r| r.get(0)).unwrap().map(|line| line.unwrap()).collect()
@@ -241,7 +245,7 @@ fn punctuality_adds_up_and_hides_small_cells() {
     store.add_punctuality(&[(key("A"), value)]).unwrap();
     let mut csv = Vec::new();
     assert_eq!(store.export_punctuality("2026-12", 5, &mut csv).unwrap(), 1);
-    assert_eq!(String::from_utf8(csv).unwrap(), "2026-12,R1,A,8,6,100,0.667\n");
+    assert_eq!(String::from_utf8(csv).unwrap(), "2026-12,R1,A,8,5,100,0.650\n");
 }
 
 #[test]
@@ -251,4 +255,42 @@ fn signing_in_counts_as_activity() {
     store.add_refresh_token(b"a", "u", "f", 900 * DAY_SECONDS, 700 * DAY_SECONDS).unwrap();
     assert!(store.inactive_users(690).unwrap().is_empty());
     assert_eq!(store.inactive_users(701).unwrap(), ["u"]);
+}
+
+/// SQLite tells in a column that a reader is in the way: the deleted rows stay
+/// readable in the journal until the next attempt.
+#[test]
+fn a_compaction_that_could_not_be_done_is_told() {
+    let (_dir, store) = store();
+    store.create_user(&user("u"), 0).unwrap();
+    {
+        store.write().pragma_update(None, "busy_timeout", 10).unwrap();
+        let reader = store.read();
+        reader.execute_batch("BEGIN").unwrap();
+        reader.query_row("SELECT COUNT(*) FROM users", [], |_| Ok(())).unwrap();
+        store.delete_user("u").unwrap();
+        assert!(!store.compact().unwrap());
+        reader.execute_batch("COMMIT").unwrap();
+    }
+    assert!(store.compact().unwrap());
+}
+
+/// A phone registered before the version 7 leaves with any session of its owner.
+#[test]
+fn phones_of_unknown_sessions_leave_first() {
+    let (_dir, store) = store();
+    store.create_user(&user("u"), 0).unwrap();
+    for (hash, family) in [(b"a", "f"), (b"b", "g")] {
+        store.add_refresh_token(hash, "u", family, 100, 0).unwrap();
+    }
+    let phone = |token: &str| Device { push_token: token.into(), platform: "ios".into() };
+    store.put_device("u", "g", &phone("new")).unwrap();
+    store.put_device("u", "g", &phone("old")).unwrap();
+    store
+        .write()
+        .execute("UPDATE devices SET session = NULL WHERE push_token = 'old'", [])
+        .unwrap();
+    store.revoke_session(b"a").unwrap();
+    let left = store.devices("u").unwrap();
+    assert_eq!(left.iter().map(|d| d.push_token.as_str()).collect::<Vec<_>>(), ["new"]);
 }

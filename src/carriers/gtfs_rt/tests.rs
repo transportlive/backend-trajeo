@@ -105,3 +105,21 @@ fn alerts_with_the_same_words_share_them() {
     assert!(std::sync::Arc::ptr_eq(&items[0].header.0, &items[2].header.0));
     assert!(std::sync::Arc::ptr_eq(&items[0].description.0, &items[1].description.0));
 }
+
+/// What is beyond a limit is read, and never built: an empty object of three bytes
+/// takes a hundred in memory.
+#[test]
+fn nothing_is_built_beyond_the_limits() {
+    let list = |one: &str, count: usize| format!("[{}5]", format!("{one},").repeat(count));
+    let feed = |entities: &str| format!(r#"{{"header":{{"timestamp":1000}},"entity":{entities}}}"#);
+    let entities = feed(&list("{}", MAX_ENTITIES));
+    assert!(vehicles(entities.as_bytes(), &IMPORT.naming).is_ok());
+    assert!(vehicles(feed(&list("{}", 3)).as_bytes(), &IMPORT.naming).is_err());
+    let stops = list(r#"{"stopSequence":1}"#, MAX_STOPS);
+    let trip = r#""trip":{"tripId":"gt:tec:1-A","startDate":"20261223"}"#;
+    let body = feed(&format!(r#"[{{"id":"1","tripUpdate":{{{trip},"stopTimeUpdate":{stops}}}}}]"#));
+    assert!(trip_updates(body.as_bytes(), &IMPORT.naming, false).is_ok());
+    let informed = list(r#"{"routeId":"gr:tec:R1"}"#, MAX_INFORMED);
+    let body = feed(&format!(r#"[{{"id":"1","alert":{{"informedEntity":{informed}}}}}]"#));
+    assert!(alerts(body.as_bytes(), &IMPORT.naming).is_ok());
+}

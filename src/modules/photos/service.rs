@@ -8,6 +8,7 @@ use super::model::{Area, MAX_PENDING_PHOTOS, Notice, Photo, PhotoFilter, PhotoSt
 use crate::app::App;
 use crate::core::clock::real_now;
 use crate::core::database::{self, Database};
+use crate::core::files::free_bytes;
 use crate::core::http::extract::Client;
 use crate::core::http::{ApiError, ApiResult};
 use crate::core::limits::rate::Rule;
@@ -72,9 +73,9 @@ pub async fn admit<'a>(
         return Err(too_many_pending());
     }
     let dir = app.config.data_dir.clone();
-    let free = tokio::task::spawn_blocking(move || rustix::fs::statvfs(&dir)).await?;
+    let free = tokio::task::spawn_blocking(move || free_bytes(&dir)).await?;
     let free = free.map_err(ApiError::internal)?;
-    if free.f_bavail * free.f_frsize < app.config.min_free_disk_mb * 1_048_576 {
+    if free < app.config.min_free_disk_mb * 1_048_576 {
         tracing::error!("photo refused: the data disk is almost full");
         return Err(ApiError::unavailable("no room for photos at the moment"));
     }

@@ -10,6 +10,7 @@ use tracing::{info, warn};
 
 use super::answers::Answers;
 use super::block::{Head, with_day};
+use super::cell::Cell;
 use super::day::{DayTotals, QUARTER, Quarter, STEP};
 use super::directory::Directory;
 use super::journal;
@@ -128,7 +129,11 @@ pub struct NetworkStatistics {
     /// Version and number of the lines on the disk.
     saved: Mutex<(String, usize)>,
     catalog: RwLock<Catalog>,
-    pub(super) answers: Answers,
+    /// Bodies, a few kilobytes each.
+    pub(super) answers: Answers<Vec<u8>>,
+    /// Sums of the lines behind the rankings, some hundred kilobytes each: another
+    /// order or another length does not read the files again.
+    pub(super) sums_of_lines: Answers<BTreeMap<u32, Cell>>,
     /// One writer at a time.
     writer: Mutex<()>,
 }
@@ -184,7 +189,8 @@ impl NetworkStatistics {
             directory: RwLock::new(directory),
             saved: Mutex::default(),
             catalog: RwLock::new(catalog),
-            answers: Answers::default(),
+            answers: Answers::new(32),
+            sums_of_lines: Answers::new(4),
             writer: Mutex::default(),
         })
     }
@@ -389,5 +395,6 @@ impl NetworkStatistics {
     fn know(&self, head: &Head) {
         self.catalog.write().unwrap_or_else(PoisonError::into_inner).add(head);
         self.answers.clear();
+        self.sums_of_lines.clear();
     }
 }

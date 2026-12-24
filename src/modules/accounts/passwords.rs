@@ -8,7 +8,7 @@ const COMMON: &str = "password passwort motdepasse mdp wachtwoord welkom welcome
     monamour amour bonjour hello soleil sunshine chocolat doudou loulou coucou football standard \
     anderlecht charleroi liege namur mons bruxelles belgique belgium belgie wallonie superman \
     batman pokemon princess princesse dragon monkey master shadow michael jordan nicolas camille \
-    marseille starwars naruto minecraft fortnite samsung iphone google facebook navibee letec tec";
+    marseille starwars naruto minecraft fortnite samsung iphone google facebook trajeo letec tec";
 
 /// Digits typed instead of a letter.
 fn unmask(c: char) -> char {
@@ -66,7 +66,7 @@ mod tests {
             "1234567890",
             "12-12-1990",
             "azertyazerty",
-            "navibee2026",
+            "trajeo2026",
         ] {
             assert!(is_common(bad), "{bad}");
         }

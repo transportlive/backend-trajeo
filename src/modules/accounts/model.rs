@@ -50,3 +50,13 @@ pub struct Activity {
 
 /// Devices remembered for one account.
 pub const MAX_KNOWN_DEVICES: u32 = 10;
+
+/// What a user changes in the account; `None` stays as it is.
+#[derive(Default)]
+pub struct Changes {
+    pub email: Option<String>,
+    pub display_name: Option<String>,
+    pub gamification: Option<bool>,
+    /// Its hash.
+    pub password: Option<String>,
+}

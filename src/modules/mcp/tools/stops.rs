@@ -72,7 +72,7 @@ pub async fn find_place(app: &Arc<App>, client: &Client, given: Value) -> ToolRe
     Ok(value)
 }
 
-pub fn next_departures(app: &App, given: Value) -> ToolResult {
+pub async fn next_departures(app: &Arc<App>, client: &Client, given: Value) -> ToolResult {
     let wanted: NextDepartures = arguments(given)?;
     let state = app.state();
     let t = &state.timetable;
@@ -84,7 +84,7 @@ pub fn next_departures(app: &App, given: Value) -> ToolResult {
     }
     let limit = wanted.limit.unwrap_or(8).clamp(1, 20);
     let read = if wanted.line_id.is_some() { ALL_DEPARTURES } else { limit };
-    let list = departures::service::list(app, &wanted.stop_id, read)?;
+    let list = departures::service::list(app, client, &wanted.stop_id, read).await?;
     let rows = list
         .items
         .iter()

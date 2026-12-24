@@ -1,6 +1,6 @@
 //! Turns the datasets of the operator into the common form.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use anyhow::{Result, bail};
 
@@ -57,8 +57,13 @@ impl StibFeeds {
         let trips = days.get(t, today);
         let mut groups: HashMap<(u32, String), Vec<Place>> = HashMap::new();
         let mut left = MAX_VEHICLES;
+        let mut seen = HashSet::new();
         for row in table::<LineRow>(bytes)? {
             let Some(route) = self.index.route(&row.lineid) else { continue };
+            // One row holds the whole line.
+            if !seen.insert(route) {
+                continue;
+            }
             let most = MAX_VEHICLES_PER_LINE.min(left);
             for item in cell::<VehicleItem>(&row.vehiclepositions, most) {
                 left -= 1;
@@ -97,8 +102,12 @@ impl StibFeeds {
 
     fn passages(&self, bytes: &[u8], t: &Timetable) -> Result<Vec<Passage>> {
         let mut passages = Vec::new();
+        let mut seen = HashSet::new();
         for row in table::<WaitingRow>(bytes)? {
             let Some(route) = self.index.route(&row.lineid) else { continue };
+            if !seen.insert((row.pointid.clone().into_owned(), route)) {
+                continue;
+            }
             let route_id = t.text(t.routes[route as usize].id);
             let served = |stop: &&u32| {
                 t.stop_uses(**stop).iter().any(|u| t.patterns[u.pattern as usize].route == route)

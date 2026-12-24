@@ -80,6 +80,15 @@ struct KnownDevice {
     last_sign_in_date: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DecisionCopy {
+    at: i64,
+    subject: String,
+    decision: String,
+    reason: String,
+}
+
 /// `F`, `Z`, `C` and `A` = a favourite, a zone, a commute and the access with
 /// tokens, described by their own modules.
 #[derive(Serialize)]
@@ -103,6 +112,8 @@ pub struct Export<F, Z, C, A> {
     notifications: Vec<NotificationCopy>,
     known_devices: Vec<KnownDevice>,
     recent_confirmations: Vec<String>,
+    /// Kept for a year, with the id of the moderator.
+    moderation_decisions: Vec<DecisionCopy>,
 }
 
 impl<F, Z, C, A> Export<F, Z, C, A> {
@@ -118,6 +129,7 @@ impl<F, Z, C, A> Export<F, Z, C, A> {
         let devices = held.devices.into_iter();
         let reports = held.reports.into_iter();
         let photos = held.photos.into_iter();
+        let decisions = held.decisions.into_iter();
         let notifications = held.notifications.into_iter();
         let days = |list: Vec<i32>| list.into_iter().map(format_day);
         Self {
@@ -187,6 +199,14 @@ impl<F, Z, C, A> Export<F, Z, C, A> {
                 .map(|last_sign_in_date| KnownDevice { last_sign_in_date })
                 .collect(),
             recent_confirmations: days(held.confirmations).collect(),
+            moderation_decisions: decisions
+                .map(|d| DecisionCopy {
+                    at: d.at,
+                    subject: d.subject,
+                    decision: d.decision,
+                    reason: d.reason,
+                })
+                .collect(),
         }
     }
 }

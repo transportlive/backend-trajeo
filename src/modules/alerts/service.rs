@@ -7,6 +7,7 @@ use super::response::{AlertList, AlertView, alert_view};
 use crate::app::App;
 use crate::carriers::model::Alert;
 use crate::carriers::selection::Selection;
+use crate::core::clock::real_now;
 use crate::core::http::{ApiError, ApiResult};
 use crate::modules::vehicles::model::LiveState;
 
@@ -38,6 +39,7 @@ pub fn list(app: &App, filter: &AlertFilter) -> ApiResult<AlertList> {
     let now = app.clock.now();
     let wanted = filter.period()?;
     let selection = filter.selection(&app.carriers)?;
+    app.pulse.look(&selection, real_now());
     // An alert names platforms: a station stands for all of its own.
     let stops: Option<Vec<String>> = match &filter.stop_id {
         Some(id) => {

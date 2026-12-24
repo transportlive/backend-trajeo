@@ -51,6 +51,15 @@ pub struct ServerConfig {
     pub attributions: Vec<Credit>,
     pub map: MapView,
     pub timetable: ValidityView,
+    pub refresh: Vec<RefreshView>,
+}
+
+/// Present pace of the measured positions of one carrier.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshView {
+    pub carrier_id: &'static str,
+    pub positions_seconds: Option<u32>,
 }
 
 /// Credit of one dataset.

@@ -54,6 +54,23 @@ fn stale_then_dropped() {
     assert!(engine.refresh(at(400)).vehicles.is_empty());
 }
 
+/// A carrier read slowly keeps its vehicles until the next reading, shown as old,
+/// and never past the age at which the apps hide them.
+#[test]
+fn a_slow_pace_does_not_empty_the_map_between_two_readings() {
+    for (period, stale_after, drop_after) in
+        [(1, 60, 300), (15, 60, 300), (60, 150, 300), (400, 180, 460), (i64::MAX, 180, 600)]
+    {
+        let mut engine = engine();
+        engine.feeds("tec").set_period(period);
+        engine.set_vehicles("tec", at(0), vec![raw("tec:1-A", 4.005, 0)]);
+        assert!(!engine.refresh(at(stale_after)).vehicles[0].stale, "{period}");
+        assert!(engine.refresh(at(stale_after + 1)).vehicles[0].stale, "{period}");
+        assert_eq!(engine.refresh(at(drop_after)).vehicles.len(), 1, "{period}");
+        assert!(engine.refresh(at(drop_after + 1)).vehicles.is_empty(), "{period}");
+    }
+}
+
 #[test]
 fn outlook_uses_position_then_known_delay() {
     let mut engine = engine();
@@ -159,4 +176,39 @@ fn a_trip_not_begun_is_never_predicted_early() {
     let state = engine.refresh(at(-600));
     let trip = state.timetable.find_trip("tec:1-A").unwrap();
     assert_eq!(state.outlook(trip, DAY, 1), Outlook::Delay(0));
+}
+
+/// A wrong clock or a wrong day must neither stay on the map nor in the memory.
+#[test]
+fn a_vehicle_of_another_day_is_left_out() {
+    let mut engine = engine();
+    let seen = |engine: &mut Engine, day, clock| {
+        engine.set_vehicles("tec", at(0), vec![RawVehicle { day, ..raw("tec:1-A", 4.01, clock) }]);
+        engine.refresh(at(0)).vehicles.len()
+    };
+    assert_eq!(seen(&mut engine, DAY, 0), 1);
+    assert_eq!(seen(&mut engine, DAY, 200), 1, "the clock of the operator may be ahead");
+    assert_eq!(seen(&mut engine, DAY, 400), 0);
+    assert_eq!(seen(&mut engine, DAY + 400, 0), 0);
+    assert_eq!(seen(&mut engine, DAY - 2, 0), 0);
+}
+
+#[test]
+fn an_operator_cannot_fill_the_memory_with_words() {
+    use crate::carriers::model::{Alert, Localized, Passage};
+    let mut engine = engine();
+    let passage =
+        |time| Passage { stop_id: "tec:B".into(), route_id: "tec:R1".into(), time, measured: true };
+    engine.set_passages("tec", at(0), (0..5_000).map(passage).collect());
+    let alert = Alert {
+        header: Localized([("fr".to_owned(), "x".repeat(100_000))].into()),
+        routes: vec!["tec:R1".into(); 10_000],
+        ..Alert::default()
+    };
+    engine.set_alerts("tec", at(0), vec![alert]);
+    let state = engine.refresh(at(0));
+    let announced: Vec<usize> = state.passages.values().map(|list| list.len()).collect();
+    assert_eq!(announced, [MAX_ANNOUNCED]);
+    assert_eq!(state.alerts[0].header.0[0].1.len(), 4_000);
+    assert!(state.alerts[0].routes.len() <= 2_000);
 }

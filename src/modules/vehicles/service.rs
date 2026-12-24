@@ -7,6 +7,7 @@ use super::model::{LiveState, LiveVehicle, Outlook};
 use super::response::{NextStop, VehicleDetail, VehicleList, VehicleView};
 use crate::app::App;
 use crate::carriers::selection::{Selection, vehicle_kind};
+use crate::core::clock::real_now;
 use crate::core::geo::encode_polyline;
 use crate::core::http::extract::{parse_bbox, parse_ids};
 use crate::core::http::{ApiError, ApiResult};
@@ -44,6 +45,7 @@ pub fn list(app: &App, filter: &Filter) -> ApiResult<VehicleList> {
     let (carriers, kinds) =
         (parse_ids(filter.carriers.as_deref())?, parse_ids(filter.kinds.as_deref())?);
     let selection = Selection::new(&app.carriers, &carriers, &kinds)?;
+    app.pulse.look(&selection, real_now());
     let state = app.state();
     let routes = state.timetable.route_set(&parse_ids(filter.routes.as_deref())?);
     let items = state

@@ -1,11 +1,13 @@
 //! The last feeds of one carrier.
 
-use super::model::{FeedStatus, STALE_AFTER};
+use super::model::{DROP_AFTER, FeedStatus, HIDE_AFTER, STALE_AFTER};
 use crate::carriers::model::{FeedKind, Passage, Profile, RawTripUpdate, RawVehicle};
 
 /// Trip updates and waiting times are read less often than positions.
 const FRESH_UPDATES: i64 = 300;
 const FRESH_ALERTS: i64 = 1_800;
+/// Later than this, a measured position is said to be old at any pace.
+const MOST_STALE_AFTER: i64 = 180;
 
 pub struct Feeds {
     pub profile: &'static Profile,
@@ -19,6 +21,9 @@ pub struct Feeds {
     /// Age from which a vehicle is shown as stale. Longer than usual when the
     /// poller slows down.
     pub(super) stale_after: i64,
+    /// Age from which a measured position leaves the map. Always later than the next
+    /// reading, up to the age at which the apps hide it.
+    pub(super) drop_after: i64,
 }
 
 impl Feeds {
@@ -34,6 +39,7 @@ impl Feeds {
             passages_time: 0,
             alerts_time: 0,
             stale_after: if measured { STALE_AFTER } else { FRESH_UPDATES },
+            drop_after: DROP_AFTER,
         }
     }
 
@@ -49,8 +55,11 @@ impl Feeds {
     /// The feed that puts vehicles on the map is read every `period` seconds:
     /// one missing answer must not turn them all stale.
     pub fn set_period(&mut self, period: i64) {
-        let usual = Self::new(self.profile).stale_after;
-        self.stale_after = usual.max(period * 5 / 2);
+        let measured = self.profile.capabilities.measured_positions;
+        let (usual, most) =
+            if measured { (STALE_AFTER, MOST_STALE_AFTER) } else { (FRESH_UPDATES, HIDE_AFTER) };
+        self.stale_after = (period.min(HIDE_AFTER) * 5 / 2).clamp(usual, most);
+        self.drop_after = (period.min(HIDE_AFTER) + 60).clamp(DROP_AFTER, HIDE_AFTER);
     }
 
     /// A feed without a date was received again, unchanged: it still holds.

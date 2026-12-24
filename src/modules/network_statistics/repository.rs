@@ -12,7 +12,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use tracing::error;
+use tracing::{error, warn};
 
 use super::block::Block;
 use super::container::assemble;
@@ -153,7 +153,8 @@ impl Files {
         replace(&self.lines(), &assemble(&[compress(&directory.write(), 9)?]), None)
     }
 
-    /// The list of lines; when it is damaged, the copy in the newest month.
+    /// The list of lines; when it is damaged, the copy in the newest month that has
+    /// a good one. Without any, the lines start again: the server must start.
     pub fn read_lines(&self) -> ReadResult<Directory> {
         let path = self.lines();
         let read =
@@ -165,18 +166,42 @@ impl Files {
             Err(error) => return Err(error),
         }
         for month in self.open_months()?.into_iter().rev() {
-            if let Some(block) = self.read_open(month)? {
-                return block.directory();
+            match self.read_open(month)?.map(|block| block.directory()) {
+                Some(Ok(directory)) => return Ok(directory),
+                None | Some(Err(ReadError::Damaged(_))) => {}
+                Some(Err(error)) => return Err(error),
             }
         }
         for month in self.closed_months()?.into_iter().rev() {
-            match self.read_closed(month) {
-                Ok(Some(block)) => return block.directory(),
+            match self.read_closed(month).and_then(|b| b.map(|b| b.directory()).transpose()) {
+                Ok(Some(directory)) => return Ok(directory),
                 Ok(None) | Err(ReadError::Damaged(_)) => {}
                 Err(error) => return Err(error),
             }
         }
-        Ok(Directory::default())
+        let used = self.numbers_used()?;
+        if used > 0 {
+            warn!(used, "the names of the lines are lost: they start a new history");
+        }
+        Ok(Directory::after(used))
+    }
+
+    /// One more than the greatest number of a line in any month.
+    fn numbers_used(&self) -> ReadResult<usize> {
+        let open = self.open_months()?.into_iter().map(|month| self.read_open(month));
+        let closed = self.closed_months()?.into_iter().map(|month| self.read_closed(month));
+        let mut used = 0;
+        for block in open.chain(closed) {
+            let block = match block {
+                Ok(Some(block)) => block,
+                Ok(None) | Err(ReadError::Damaged(_)) => continue,
+                Err(error) => return Err(error),
+            };
+            let lines = (0..block.groups()).filter_map(|group| block.lines(group).ok());
+            let last = lines.filter_map(|lines| lines.numbers.last().copied()).max();
+            used = used.max(last.map_or(0, |last| last as usize + 1));
+        }
+        Ok(used)
     }
 }
 

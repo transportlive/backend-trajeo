@@ -1,11 +1,13 @@
 //! The copy of a user's data, and their deletion.
 
 use serde::Serialize;
+use tracing::warn;
 
 use super::model::Holdings;
 use super::response::Export;
 use crate::app::App;
 use crate::core::clock::real_now;
+use crate::core::http::extract::Client;
 use crate::core::http::{ApiError, ApiResult};
 use crate::modules::accounts::model::User;
 use crate::modules::accounts::service::confirm;
@@ -26,6 +28,7 @@ pub async fn export(app: &App, user: User) -> ApiResult<impl Serialize + use<>> 
                 confirmations: s.confirmation_days(&id)?,
                 photos: all_of(s, &id)?,
                 dashboard: s.dashboard(&id)?,
+                decisions: s.decisions_of(&id)?,
                 user,
             };
             let favorites = favorites::service::exported(s, &id)?;
@@ -38,12 +41,22 @@ pub async fn export(app: &App, user: User) -> ApiResult<impl Serialize + use<>> 
     Ok(export)
 }
 
-pub async fn delete(app: &App, user: User, password: Option<String>) -> ApiResult<()> {
-    confirm(app, &user, password).await?;
+pub async fn delete(
+    app: &App,
+    client: &Client,
+    user: User,
+    password: Option<String>,
+) -> ApiResult<()> {
+    confirm(app, client, &user, password).await?;
     let photos = app
         .store(move |s| {
             let photos = s.delete_user(&user.id)?;
-            s.compact()?;
+            // The account is gone all the same; the hourly pass tries again.
+            match s.compact() {
+                Ok(true) => {}
+                Ok(false) => warn!("deleted rows stay in the journal of the database for now"),
+                Err(error) => warn!(%error, "database not compacted"),
+            }
             Ok(photos)
         })
         .await?;

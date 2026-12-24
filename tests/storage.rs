@@ -47,7 +47,9 @@ async fn refused_punctuality_counters_are_kept_for_the_next_time() {
         ..RawTripUpdate::default()
     };
     let book = &bench.app.punctuality;
-    book.observe_all("tec", &line_timetable(), &[update], now());
+    // The first feed after a start is not counted.
+    book.observe("tec", &line_timetable(), &[], now());
+    book.observe("tec", &line_timetable(), &[update], now());
     let store = Database::open(&bench.dir.path().join("bus.db")).unwrap();
     change_schema(&bench, "ALTER TABLE punctuality RENAME TO away");
     assert!(book.flush(&store).is_err());
@@ -59,7 +61,7 @@ async fn refused_punctuality_counters_are_kept_for_the_next_time() {
     let mut csv = Vec::new();
     assert_eq!(store.export_punctuality(&month, 1, &mut csv).unwrap(), 1);
     let csv = String::from_utf8(csv).unwrap();
-    assert!(csv.contains(",1,60"), "counted once: {csv}");
+    assert!(csv.contains(",8,5,60,"), "counted once: {csv}");
 }
 
 /// The name, the address and the password change together or not at all.

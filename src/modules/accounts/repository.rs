@@ -2,7 +2,7 @@
 
 use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
 
-use super::model::{Activity, MAX_KNOWN_DEVICES, Rotation, User};
+use super::model::{Activity, Changes, MAX_KNOWN_DEVICES, Rotation, User};
 use crate::core::database::{Database, Result, unique};
 use crate::core::time::{Day, local_day};
 
@@ -65,22 +65,26 @@ impl Database {
         self.one(&sql, &[&id, &session, &now], user_row)
     }
 
-    /// Changes everything or nothing. A new password also ends every session
-    /// and every API token. `Conflict` when another account has the new address.
-    pub fn update_user(&self, user: &User, password: Option<&str>) -> Result<()> {
+    /// Changes everything or nothing. A new password also ends every session,
+    /// with their phones, and every API token. `Conflict` when another account has the new address.
+    /// Returns the account as it is then, `None` when it is gone.
+    pub fn update_user(&self, id: &str, changes: &Changes) -> Result<Option<User>> {
         let mut db = self.write();
         let tx = db.transaction()?;
         unique(tx.execute(
-            "UPDATE users SET email = ?2, display_name = ?3, gamification = ?4 WHERE id = ?1",
-            params![user.id, user.email, user.display_name, user.gamification],
+            "UPDATE users SET email = ifnull(?2, email), display_name = ifnull(?3, display_name),
+             gamification = ifnull(?4, gamification) WHERE id = ?1",
+            params![id, changes.email, changes.display_name, changes.gamification],
         ))?;
-        if let Some(password) = password {
-            tx.execute("UPDATE users SET password = ?2 WHERE id = ?1", params![user.id, password])?;
-            tx.execute("DELETE FROM refresh_tokens WHERE user_id = ?1", [&user.id])?;
+        if let Some(password) = &changes.password {
+            tx.execute("UPDATE users SET password = ?2 WHERE id = ?1", params![id, password])?;
+            tx.execute("DELETE FROM refresh_tokens WHERE user_id = ?1", [id])?;
             // Whoever knew the old password may have made some.
-            tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [&user.id])?;
+            tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [id])?;
         }
-        Ok(tx.commit()?)
+        let user = tx.query_row(&format!("{USER} WHERE id = ?1"), [id], user_row).optional()?;
+        tx.commit()?;
+        Ok(user)
     }
 
     pub fn is_known_device(&self, user_id: &str, hash: &[u8]) -> Result<bool> {

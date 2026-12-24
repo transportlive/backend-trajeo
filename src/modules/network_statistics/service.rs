@@ -109,6 +109,12 @@ impl Plan {
         std::iter::once(self.counted).chain(others)
     }
 
+    /// What reading them costs, in requests: one for each year of months.
+    fn cost(&self) -> f64 {
+        let months = self.spans().map(|span| (span.to - span.from).max(0) / 31 + 1);
+        f64::from(months.sum::<Day>()) / 12.0
+    }
+
     /// Identifies the answer: the question, and the state of every month behind it.
     fn tag(&self, stats: &NetworkStatistics, question: &Question, demo: bool) -> (String, bool) {
         let mut text = format!("{REVISION}{demo}{question:?}{:?}", self.navigation.next);
@@ -204,10 +210,25 @@ fn ranking(
         Unit::Day | Unit::Week => RANKED_SHORT,
         Unit::Month | Unit::Year => RANKED_LONG,
     };
-    let all = stats.lines(scope, plan.counted, stop)?;
+    // The same sums serve every order and every length.
+    let whole = Question::Ranking {
+        scope: scope.clone(),
+        period: plan.period,
+        order: Order::Late,
+        limit: 0,
+    };
+    let (key, _) = plan.tag(stats, &whole, demo);
+    let all = match stats.sums_of_lines.get(&key) {
+        Some(all) => all,
+        None => {
+            let all = Arc::new(stats.lines(scope, plan.counted, stop)?);
+            stats.sums_of_lines.put(key, all.clone());
+            all
+        }
+    };
     let known = all.values().filter(|cell| !cell.is_empty()).count();
-    let mut ranked: Vec<(f64, u64, u32, Cell)> = all
-        .into_iter()
+    let mut ranked: Vec<(f64, u64, u32, &Cell)> = all
+        .iter()
         .filter(|(_, cell)| cell.measured() >= minimum_trips)
         .map(|(number, cell)| {
             let key = match order {
@@ -215,7 +236,7 @@ fn ranking(
                 Order::Punctual => -cell.on_time_share().unwrap_or(0.0),
                 Order::Cancelled => -cell.cancelled_share().unwrap_or(0.0),
             };
-            (key, cell.measured(), number, cell)
+            (key, cell.measured(), *number, cell)
         })
         .collect();
     // At equal shares, the line with more trips first.
@@ -223,7 +244,7 @@ fn ranking(
     let count = ranked.len();
     let directory = stats.directory();
     let items = ranked.iter().take(limit).filter_map(|(_, _, number, cell)| {
-        Some(RankedView { line: directory.line(*number)?.into(), cell: cell.into() })
+        Some(RankedView { line: directory.line(*number)?.into(), cell: (*cell).into() })
     });
     Ok(RankingView {
         demo,
@@ -281,16 +302,19 @@ pub async fn answer(
     let (Question::Report { scope, .. } | Question::Ranking { scope, .. }) = &question;
     check_carrier(app, scope)?;
     let (stats, demo) = (&app.network_statistics, app.config.is_demo());
-    let (tag, is_final) = Plan::new(stats, &question).tag(stats, &question, demo);
+    let plan = Plan::new(stats, &question);
+    let (tag, is_final) = plan.tag(stats, &question, demo);
     if is_known(&tag) {
         return Ok(Answer { tag, is_final, body: None });
     }
     if let Some(body) = stats.answers.get(&tag) {
         return Ok(Answer { tag, is_final, body: Some(body) });
     }
+    // Nobody had asked for it: who changes the question each time pays more.
+    client.charge(app, Rule::Statistics, plan.cost());
     let shared = app.clone();
     let work = move |stop: &AtomicBool| compute(&shared.network_statistics, &question, demo, stop);
-    let body = app.reading_slots.try_run(PATIENCE, work).await?.ok_or_else(ApiError::busy)??;
+    let body = app.statistics_slots.try_run(PATIENCE, work).await?.ok_or_else(ApiError::busy)??;
     stats.answers.put(tag.clone(), body.clone());
     Ok(Answer { tag, is_final, body: Some(body) })
 }

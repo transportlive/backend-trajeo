@@ -94,7 +94,7 @@ async fn a_session_of_the_current_version() {
     assert_eq!((&found["id"], &found["jsonrpc"]), (&json!(7), &json!("2.0")));
     let result = &found["result"];
     assert_eq!(result["supportedVersions"][0], MODERN);
-    assert_eq!(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "navibee");
+    assert_eq!(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "trajeo");
     let list = agent.ask("tools/list", json!({})).await.expect(200);
     let tools = list["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
@@ -110,7 +110,7 @@ async fn a_session_of_the_current_version() {
         let list = agent.ask(method, json!({})).await.expect(200);
         assert!(list["result"][field].is_array() && list["result"]["ttlMs"].is_u64());
     }
-    for uri in ["navibee://carriers", "navibee://licence"] {
+    for uri in ["trajeo://carriers", "trajeo://licence"] {
         let read = agent.ask("resources/read", json!({"uri": uri})).await.expect(200);
         let text = read["result"]["contents"][0]["text"].as_str().unwrap();
         assert!(serde_json::from_str::<Value>(text).unwrap().is_object());
@@ -133,7 +133,7 @@ async fn older_clients_begin_with_a_handshake() {
         assert!(!answer.headers.contains_key("mcp-session-id"));
         let result = answer.expect(200)["result"].clone();
         assert_eq!(result["protocolVersion"], given);
-        assert_eq!(result["serverInfo"]["name"], "navibee");
+        assert_eq!(result["serverInfo"]["name"], "trajeo");
         assert!(result.get("resultType").is_none(), "a word of the later version");
     }
     let version = [("mcp-protocol-version", "2025-06-18")];

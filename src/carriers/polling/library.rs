@@ -10,6 +10,7 @@ use tracing::{info, warn};
 use super::archive::first_archive;
 use crate::carriers::Registry;
 use crate::core::config::{Config, FeedMode};
+use crate::core::time::{Day, format_day, local_day};
 use crate::timetable::{Timetable, snapshot};
 
 /// Longest conversion of one archive.
@@ -48,6 +49,11 @@ impl Library {
         [downloaded, provided].into_iter().find(|p| p.is_file())
     }
 
+    /// The timetable of a carrier, before it is accepted.
+    pub fn candidate(&self, carrier: &str) -> PathBuf {
+        self.updates(carrier).join("candidate.bin")
+    }
+
     fn parts(&self, carriers: &Registry) -> Vec<PathBuf> {
         let parts = carriers.iter().map(|c| self.part(c.profile().id));
         parts.filter(|p| p.is_file()).collect()
@@ -55,18 +61,49 @@ impl Library {
 
     /// Joins the timetables of all the carriers. The result takes its place only
     /// once it is complete.
-    pub async fn merge(&self, carriers: &Registry) -> Result<Timetable> {
-        let parts = self.parts(carriers);
+    pub async fn merge(&self, carriers: &Registry, today: Day) -> Result<Timetable> {
+        self.merge_parts(self.parts(carriers), self.network(), today).await
+    }
+
+    /// Joins the candidate of one carrier with the timetables of the others, to see
+    /// whether it may take its place. Gives the ids of the carriers in the result.
+    pub async fn try_merge(
+        &self,
+        carriers: &Registry,
+        candidate: &str,
+        today: Day,
+    ) -> Result<Vec<String>> {
+        let parts = carriers.iter().map(|carrier| match carrier.profile().id {
+            id if id == candidate => self.candidate(id),
+            id => self.part(id),
+        });
+        let parts = parts.filter(|part| part.is_file()).collect();
+        let trial = self.updates(candidate).join("trial.bin");
+        let network = self.merge_parts(parts, trial.clone(), today).await;
+        let _ = std::fs::remove_file(trial);
+        let network = network?;
+        Ok(network.parts.iter().map(|part| network.text(part.id).to_owned()).collect())
+    }
+
+    async fn merge_parts(
+        &self,
+        parts: Vec<PathBuf>,
+        output: PathBuf,
+        today: Day,
+    ) -> Result<Timetable> {
         ensure!(
             !parts.is_empty(),
             "no timetable: put a GTFS archive in {}/<carrier>/gtfs.zip",
             self.provided.display()
         );
-        let network = self.network();
-        let mut arguments = vec!["merge-timetables".into(), network.clone().into_os_string()];
+        let mut arguments = vec![
+            "merge-timetables".into(),
+            format_day(today).into(),
+            output.clone().into_os_string(),
+        ];
         arguments.extend(parts.into_iter().map(PathBuf::into_os_string));
         run_child(&arguments).await?;
-        load(network).await
+        load(output).await
     }
 }
 
@@ -97,12 +134,12 @@ fn modified(path: &Path) -> Option<SystemTime> {
 }
 
 /// The timetable of a carrier, built when it is missing or older than its
-/// archive. Tells whether it is new.
+/// archive. Tells whether it is new. `url` = where to find a first archive.
 async fn prepare_part(
     library: &Library,
     config: &Config,
     carrier: &str,
-    url: &str,
+    url: Option<&str>,
 ) -> Result<bool> {
     let output = library.part(carrier);
     let archive = library.archive(carrier);
@@ -112,11 +149,11 @@ async fn prepare_part(
     }
     let zip = match archive {
         Some(zip) => zip,
-        None if config.feed_mode == FeedMode::Live => {
+        None => {
+            let url = url.context("no archive yet")?;
             info!(carrier, "no archive provided: downloading the first one");
             first_archive(config, &library.updates(carrier), url).await?
         }
-        None => anyhow::bail!("no archive"),
     };
     info!(carrier, "building the timetable");
     build(carrier, &zip, &output).await?;
@@ -124,16 +161,31 @@ async fn prepare_part(
 }
 
 /// The network to start with. A carrier without a usable archive is left out:
-/// the others go on.
-pub async fn prepare(config: &Config, carriers: &Registry) -> Result<Timetable> {
+/// the others go on. `now` is the time of the service.
+pub async fn prepare(config: &Config, carriers: &Registry, now: i64) -> Result<Timetable> {
     let library = Library::new(config);
     std::fs::create_dir_all(library.data.join("timetables"))?;
     let mut is_new = false;
+    let mut missing = Vec::new();
     for carrier in carriers.iter() {
         let profile = carrier.profile();
-        match prepare_part(&library, config, profile.id, profile.archive_path).await {
+        match prepare_part(&library, config, profile.id, None).await {
             Ok(built) => is_new |= built,
-            Err(error) => warn!(carrier = profile.id, %error, "no new timetable for this carrier"),
+            Err(error) => {
+                warn!(carrier = profile.id, %error, "no new timetable for this carrier");
+                missing.push(profile);
+            }
+        }
+    }
+    // One timetable is enough to start. The poller soon asks for the others: a slow
+    // operator must not keep everybody waiting.
+    if config.feed_mode == FeedMode::Live && library.parts(carriers).is_empty() {
+        for profile in missing {
+            let url = Some(profile.archive_path);
+            match prepare_part(&library, config, profile.id, url).await {
+                Ok(_) => break,
+                Err(error) => warn!(carrier = profile.id, %error, "no first timetable"),
+            }
         }
     }
     let parts = library.parts(carriers);
@@ -149,5 +201,11 @@ pub async fn prepare(config: &Config, carriers: &Registry) -> Result<Timetable> 
             return Ok(known);
         }
     }
-    library.merge(carriers).await
+    let error = match library.merge(carriers, local_day(now)).await {
+        Ok(network) => return Ok(network),
+        Err(error) => error,
+    };
+    // The merge writes nothing when it fails: the last good network is still there.
+    warn!(%error, "timetables not joined, the last network is used");
+    load(library.network()).await.map_err(|_| error)
 }

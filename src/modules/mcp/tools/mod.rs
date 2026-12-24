@@ -22,7 +22,7 @@ pub async fn run(app: &Arc<App>, client: &Client, name: &str, arguments: Value) 
     match name {
         "find_stop" => stops::find_stop(app, client, arguments).await,
         "find_place" => stops::find_place(app, client, arguments).await,
-        "next_departures" => stops::next_departures(app, arguments),
+        "next_departures" => stops::next_departures(app, client, arguments).await,
         "plan_trip" => plan::plan_trip(app, client, arguments).await,
         "live_vehicles" => vehicles::live_vehicles(app, arguments),
         "line_info" => lines::line_info(app, client, arguments).await,
