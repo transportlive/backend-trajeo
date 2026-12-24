@@ -1,0 +1,28 @@
+{
+  "purchase": {
+    "website": "https://www.letec.be/",
+    "ios": "https://apps.apple.com/be/app/tec/id1438618535",
+    "android": null
+  },
+  "notice": "La vente est assurée par LETEC, dans son application ou sur son site. Cette application indépendante ne vend aucun titre et ne reçoit aucun paiement. Prix indicatifs : seul le prix affiché par LETEC fait foi.",
+  "source": "https://www.wallonie.be/sites/default/files/2026-12/tarifs-2027-tec_18-12-26.pdf",
+  "sourceDate": "2026-12-18",
+  "products": [
+    { "name": "1 voyage", "network": "Classic", "priceCents": 280, "validFrom": "2026-02-01", "validTo": null },
+    { "name": "1 voyage", "network": "Express", "priceCents": 550, "validFrom": "2026-02-01", "validTo": null },
+    { "name": "6 voyages", "network": "Classic", "priceCents": 1340, "validFrom": "2027-02-01", "validTo": null },
+    { "name": "6 voyages", "network": "Express", "priceCents": 2640, "validFrom": "2027-02-01", "validTo": null },
+    { "name": "1 jour", "network": "Classic", "priceCents": 600, "validFrom": "2027-02-01", "validTo": null },
+    { "name": "1 jour", "network": "Express", "priceCents": 1100, "validFrom": "2027-02-01", "validTo": null },
+    { "name": "Abonnement 12-25 ans, 1 mois", "network": "Classic", "priceCents": 1500, "validFrom": "2027-02-01", "validTo": null },
+    { "name": "Abonnement 12-25 ans, 1 mois", "network": "Express", "priceCents": 1500, "validFrom": "2027-02-01", "validTo": null },
+    { "name": "Abonnement 12-25 ans, 1 an", "network": "Classic", "priceCents": 18000, "validFrom": "2027-02-01", "validTo": null },
+    { "name": "Abonnement 12-25 ans, 1 an", "network": "Express", "priceCents": 18000, "validFrom": "2027-02-01", "validTo": null },
+    { "name": "Abonnement 26-64 ans, 1 mois", "network": "Classic", "priceCents": 5250, "validFrom": "2027-02-01", "validTo": null },
+    { "name": "Abonnement 26-64 ans, 1 mois", "network": "Express", "priceCents": 8900, "validFrom": "2027-02-01", "validTo": null },
+    { "name": "Abonnement 26-64 ans, 1 an", "network": "Classic", "priceCents": 52500, "validFrom": "2027-02-01", "validTo": null },
+    { "name": "Abonnement 26-64 ans, 1 an", "network": "Express", "priceCents": 89000, "validFrom": "2027-02-01", "validTo": null },
+    { "name": "Abonnement 65 ans et plus, 1 an", "network": "Express", "priceCents": 12000, "validFrom": "2027-02-01", "validTo": null },
+    { "name": "Abonnement BIM, 1 an", "network": "Express", "priceCents": 6000, "validFrom": "2027-02-01", "validTo": null }
+  ]
+}

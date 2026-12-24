@@ -1,0 +1,277 @@
+# API contract v1.1
+
+Shared by `backend-bus` (Rust) and `frontend-bus` (Expo). Change this file first, then the code.
+
+## Conventions
+
+- Base path `/v1`. JSON, UTF-8, camelCase keys. Times are Unix seconds (UTC) unless the name ends in `Date` (`YYYY-MM-DD`, Europe/Brussels service date).
+- Ids are the GTFS ids without the feed prefix: `gr:tec:H2133-24291` -> `H2133-24291`. A live vehicle is identified by `(tripId, startDate)`: the upstream `vehicle.id` changes with each trip and does not identify a physical bus. It is never exposed.
+- Errors: `{"error":{"code":"not_found","message":"..."}}` with the matching HTTP status. `code` is stable, `message` is for developers; the app owns user-facing text.
+- Lists that can grow use `?cursor=&limit=` and return `{"items":[],"nextCursor":null}`.
+- Auth: `Authorization: Bearer <access token>`. Browsing never requires an account.
+- Expected times are computed by this backend from the bus position and its last known delay. The upstream feed publishes almost no predictions. `expected` is null when there is no basis for an estimate.
+- Every response derived from a feed carries `feedTime`, so the app can show stale data as stale. Lists derived from a feed are therefore `{"feedTime":...,"items":[...]}`.
+- The service clock is not always the device clock: in replay mode (development) the service lives at the time of the recording and loops. Compute "in 3 min" from the `X-Service-Time` response header (Unix seconds, on every response) or from `serverTime` in `GET /v1/config`, never from the device clock.
+- Station ids lose their prefix too: `tec:s-poulseureglise` -> `s-poulseureglise`.
+
+The section "Exact response shapes" at the end is part of the contract.
+
+### Limits
+
+A request over a limit gets 429 `rate_limited` with `Retry-After`. "30, then 40 per minute" means 30 at once, then 40 per minute.
+
+| What | Per address (IPv4, or IPv6 /64) | Per account or device |
+|---|---|---|
+| All requests | 120, then 300 per minute | |
+| `search`, `geocode` | 30, then 120 per minute each | |
+| `plan` | 10, then 30 per minute | |
+| `history`, `history/zone/frames` | 20, then 60 per minute | |
+| `history/zone` | 30, then 40 per minute | |
+| `me/dashboard/data` | 60, then 120 per minute | 10, then 20 per minute |
+| Sign-in and sign-up | 20, then 10 per minute | see "Accounts" |
+| Reports | 60, then 60 per minute | 6, then 1 per minute |
+| Photos | 20, then 5 per minute | 5, then 1 every 2 minutes |
+| Notices about photos | 5, then 1 every 2 minutes | |
+| Open data files | 10, then 5 per minute | |
+
+- An IPv6 /48 has four times the allowance of an address on every line except the first, where it has 3,000, then 9,000 per minute: a provider gives a /48 to one client, who would otherwise have 65,536 allowances. IPv4 has no such second level, because one IPv4 address is often a whole school or mobile operator already. The figures are chosen for that: a class of 30 can open a zone or a dashboard at the same moment.
+- A `zoneActivity` widget counts as one `history/zone` request, but only when its answer is not already known: the same zone is computed once and kept 10 minutes. When the allowance is used up, `me/dashboard/data` answers 429 as a whole.
+- **503 `unavailable`** with `Retry-After`: the server has no room for one more large answer. Try again after the delay, with an increasing wait. The bytes of the answers on their way are limited to 32 MB in total and to a quarter of that per address or /48.
+- **A reader must take at least 16 KB per second** on average, over 30 seconds, while an answer is waiting for it; otherwise the connection is reset. The app only meets this on a network where the answer would not have arrived in time anyway.
+- When the server is short of memory, which only an attack should cause, it resets the connections and sockets that leave data unread for 2 seconds, then refuses new ones for a moment. The app reconnects as after any network loss, with an increasing and random wait.
+
+## Live vehicles
+
+### `GET /v1/live` (WebSocket)
+
+Client to server, JSON text frames:
+
+```json
+{"type":"subscribe","bbox":[4.3,50.4,4.6,50.6],"routes":["H2133-24291"]}
+```
+
+`bbox` is west,south,east,north. `routes` is optional and narrows the result. A new `subscribe` replaces the previous one. The server answers with a snapshot, then one delta per upstream refresh. When the operator's feed stops, deltas still come about every 18 s, with an unchanged feed time, so that buses turn stale and then disappear. Until a trip's scheduled start, its bus is shown with delay 0 unless it has really left.
+
+Limits per socket: 10 snapshots at once, then 2 per second. Faster subscriptions are not refused: only the last one is answered, as soon as possible. 60 messages of any kind (pings included) at once, then 10 per second; beyond that the socket is closed with code 1008. The snapshots sent to one address are also limited in volume, wide enough for many riders behind one mobile operator. A client that stops reading for 10 s is disconnected. At most 200 sockets per address (`MAX_SOCKETS_PER_IP`). The app must debounce map moves and wait a little before it reconnects.
+
+Server to client, binary frames, little endian:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u8 | format version = 1 |
+| 1 | u8 | 0 = snapshot (replace all), 1 = delta (upsert) |
+| 2 | u16 | number of vehicle records |
+| 4 | u16 | number of removed handles |
+| 6 | u16 | reserved = 0 |
+| 8 | u32 | feed time, Unix seconds |
+
+Vehicle record, 24 bytes:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u32 | vehicle handle: random, one per `(tripId, startDate)`, never reused for another trip or service day |
+| 4 | i32 | latitude x 1e5 |
+| 8 | i32 | longitude x 1e5 |
+| 12 | u16 | route index (see `GET /v1/routes`) |
+| 14 | i16 | delay in seconds, `-32768` = unknown |
+| 16 | u32 | position time, Unix seconds |
+| 20 | u8 | bearing / 2 (0-179), 255 = unknown |
+| 21 | u8 | speed in km/h, 255 = unknown |
+| 22 | u8 | crowding: 0 unknown, 1 seats, 2 standing, 3 full (rider reports) |
+| 23 | u8 | flags: bit 0 = at stop, bit 1 = position is stale, bits 2-3 = body (0 unknown, 1 standard, 2 articulated, 3 midi; rider reports) |
+
+Removed handles follow as u32 each. A vehicle that leaves the subscribed area is sent as removed.
+
+### `GET /v1/vehicles?bbox=&routes=`
+Same data as JSON, for the list alternative to the map and for open data users.
+
+### `GET /v1/vehicles/{handle}`
+`{handle, routeId, tripId, headsign, lat, lon, bearing, speedKmh, delay, kind, body:{value,reports}, crowding:{level,reports,updatedAt,mixed,fullToConfirm}, nextStops:[{stopId,name,sequence,scheduled,expected,skipped}], feedTime}`
+
+## Network
+
+- `GET /v1/config` -> what the app needs at start-up (see the shapes below).
+- `GET /v1/routes` -> `{version, items:[{index,id,shortName,longName,color,textColor,type,kind}]}`. Strong ETag; the app caches it by the ETag, which also changes when the shape of the answer does. `index` is valid for that `version` only.
+- `GET /v1/routes/{id}` -> route, directions `[{directionId,headsign,shape,stops:[...]}]` (`shape` is an encoded polyline, precision 5), active alerts, live vehicle count.
+- `GET /v1/stops?bbox=` (at most 500; `truncated:true` when cut) and `GET /v1/stops/{id}`.
+- `GET /v1/stops/{id}/departures?limit=` -> `{feedTime,items:[{routeId,tripId,headsign,scheduled,expected,cancelled,live,vehicleHandle,stopId}]}`. For a station, departures of all its platforms are merged. `cancelled` is also true when only this stop is skipped; such an entry is sorted by its scheduled time and `expected` is null. A trip without a bus on the map leaves the list one minute after its expected time.
+- `GET /v1/search?q=` -> routes and stops, accent-insensitive. When no stop matches every word as typed, words of 4 letters and more may hold one typing mistake, and those of 8 and more two; numbers never.
+- `GET /v1/alerts?routeId=&stopId=&state=active|upcoming|all&lang=&cursor=&limit=`, active alerts by default
+
+## Address search
+
+- `POST /v1/geocode` `{query,near?:{lat,lon},limit?}` -> `{items:[Place]}`, best first. `limit` is 8 by default, 20 at most. A query under 2 letters or digits gives an empty list, over 200 characters 400.
+- `POST /v1/geocode/reverse` `{lat,lon}` -> `{item:Place|null}`: the nearest known address within 250 m.
+- It runs on our own index, built offline from the BeSt Address register. No query is ever sent to a third party or logged: an address someone types is personal data. POST keeps it out of URLs.
+- Accent- and typo-tolerant; understands "rue de fer 12 namur", "12 rue de fer", and French or German street names. The last word may be unfinished. `near` ranks half-typed streets by distance.
+- Stops are part of the results (`kind:"stop"`, with `stopId`). When there are enough of both, half of the list is kept for addresses and a quarter for stops, so neither kind crowds out the other.
+- Without an index on the server: 503 `unavailable`. Limit: 30 requests at once, then 120 per minute per address.
+- The licences to show are in `attributions` of `GET /v1/config`: ids `network` and `addresses`.
+
+## Time travel
+
+- `GET /v1/history/range` -> `{from,to,stepSeconds,demo,film}` that is actually available: `from` is the first recorded frame. Both are null before the first one. Outside this range `GET /v1/history` answers 200 with an empty body. `film` says who can be watched moving: `all`; `general` = `GET /v1/history` only, `zone/frames` gives 404; `none` (the default) = neither, both give 404. Only `none` prevents following one bus: with `general`, the caller can still filter the whole map. The app hides the player accordingly. The statistics do not depend on it.
+- `GET /v1/history?from=&to=&bbox=&routes=` -> binary: a sequence of `u32 byteLength` + snapshot frame (same layout as live). At most 30 minutes per request. Optional `step=` (seconds) thins the frames for fast playback. Route indexes are those of the current `GET /v1/routes` version; 65535 = the route no longer exists. Handles are renumbered for each request. Retention is configurable, 30 days by default.
+- History is coarser than the live map, already when it is written: one frame every 30 s at most (`stepSeconds`), positions rounded to 0.001 degree (about 110 m by 70 m), delay to the minute, bearing to 30 degrees, position time = frame time, "at stop" never set, speed always 255. Smooth the movement between frames and do not draw a bus as if it were exactly on its street.
+- In live mode the history starts 15 minutes in the past (`history.delayMinutes` in `GET /v1/config`; 0 in replay).
+
+### Inside a circle
+
+- `POST /v1/history/zone` `{center:{lat,lon},radiusMeters,from,to,routes?}` -> `ZoneHistory` (shapes below). `radiusMeters` 100 to 5000; `from` <= `to`; at most the retention period plus one hour; at most 50 `routes`, empty = all. Otherwise 400. Works without an account. The circle is not logged, and not stored beyond the 10 minutes its answer is kept in memory.
+- **The question is rounded, and the answer says to what.** `zone` holds the circle and the period that were really counted: **draw this circle and show these hours, not those of the user.** The centre goes to a grid of 0.00225 by 0.00353 degree (about 250 m; it moves by 177 m at most), the radius to the nearest 250 m (250 at least, 5000 at most), `from` down and `to` up to the whole hour. `to` never passes the last hour that is over, and the period has one hour at least.
+- `POST /v1/history/zone/frames`, same body, at most 30 minutes -> same binary stream as `GET /v1/history`, limited to the circle. Handles are renumbered for each request. 404 before the first recording, or when `film` is not `all`. This one is not rounded: it shows positions that were public.
+- **A passage** is one trip that is inside the circle at some time of the period, counted once, when it first is; its delay is the one at that moment. A trip that comes back is not counted again, unless 15 minutes or more of recording are missing in between.
+- **Coverage.** `coverage.observedShare` is the recorded part of the period, 0 to 1. `to` is cut at the end of what can be shown. An hour or a day that is absent was not recorded; one with zero was recorded without a bus. `observedShare` of a day only counts the part of that day inside the requested period: a request that starts at 18:00 with full recording since then gives 1 for that day.
+- **Hours** are hours of the day in Brussels, 0 to 23, summed over the period.
+- **Counts are published by steps of five.** `passages` and `count`, for the zone, each hour, each day and each line, are the nearest multiple of 5, and **null when there were fewer than 5, zero included**: show "fewer than 5", never 0. A line with fewer than 5 passages is not listed. Because of the rounding, hours, days and lines do not add up exactly to the total.
+- **Small samples.** Under 5 known delays, `medianDelay` and `onTimeShare` are null; under 10, `p90Delay` is null, because it would be the delay of one single bus. In zones `onTimeShare` goes by steps of 0.05. A quantile is the smallest value that enough passages do not exceed (nearest rank).
+- **Accuracy.** Positions are rounded (at most about 66 m off) and joined by straight lines between frames 30 s apart, so a trip can be wrongly counted or missed at the edge. On synthetic trips in four cities, compared with exact positions: about 6 % missed and 6 % added at 100 m, 2 to 3 % either way from 250 m to 1 km, under 0.5 % at 2 km and more. Delays are whole minutes, so "on time" is here a rounded delay of 0 to 2 minutes.
+- Vehicles without a known trip count in `passages`, not in `routes`.
+- 503 `unavailable`, with `Retry-After`, when the server is busy; also, rarely, while the recent history is being indexed.
+- No trip id, handle or list of passages is returned: only counts and quantiles.
+
+Why these steps. Without them, two questions that differ by a few metres or minutes give two exact counts, and the difference describes one bus, hence one driver. On the grid, close questions are the same question; two different ones differ by a ring of 250 m or a whole hour, and counts by steps of five hide what one passage changes. This protects the **statistics** only: while the film is on, it shows each bus.
+
+What this protects, and what it does not. A recorded bus cannot be looked up in the live map by its position and time, two answers cannot be linked by handles, and no speed can be computed for a stretch of road. It is **not anonymous**: route, place, time and delay are enough, with the public timetable, to tell which scheduled trip a recorded bus was serving, and whoever recorded the live map at that moment can match most buses in spite of the rounding (502 of 522 in our test). Neither gives a driver's name, but an employer or a colleague who knows the duty roster could make the link. The retention period and the information given to drivers must take this into account.
+
+## Itinerary
+
+- `POST /v1/plan` `{from:{lat,lon},to:{lat,lon},time,arriveBy,maxWalkMeters}` -> `{itineraries:[{departure,arrival,transfers,walkMeters,legs:[{mode:"walk"|"bus",from,to,departure,arrival,routeId,tripId,headsign,stops,shape,delay}]}]}`
+
+It is a POST so that coordinates never end up in URLs or access logs. They are not stored. With `arriveBy`, results that arrive more than 12 hours before the deadline are left out: an empty list means that no reasonable journey exists. Buses of the following day are proposed only when there is nothing sooner. The answer also carries `feedTime`, `walkingApproximate:true` (walking is straight-line distance x 1.3) and `ranking`, the public sort criterion.
+
+## Accounts
+
+- `POST /v1/auth/register` `{email,password,displayName,birthDate,termsVersion}` (`birthDate` is checked against the minimum age of 13, then discarded; the accepted terms version and date are stored), `POST /v1/auth/login`, `POST /v1/auth/refresh`, `POST /v1/auth/logout`
+- `X-Device-Id` (random UUID made by the app, kept in its secure storage) should be sent with `register` and `login`: a device that already signed in is not slowed down while someone else guesses the password.
+- `PATCH /v1/me` with `email` or `newPassword` needs `currentPassword`. A password change ends every session at once, access tokens included; the answer then holds a new `session` (same shape as `login`), which the app must store. `DELETE /v1/me` needs the body `{currentPassword}`. A wrong or missing current password gives **403** `invalid_credentials`, not 401: the access token is still good and must not be renewed.
+- An access token belongs to its session: after `logout`, a password change or the reuse of a refresh token, it gives 401 at once.
+- Wrong passwords are counted per account and address or /48 (5, then 1 per minute) and apart for each known device (10, then 2 per minute). Good ones are not counted. Past 100 failures for one account, all addresses together, a **new** device is not refused but waits 3 seconds for its answer: keep the button in its loading state.
+- `weak_password` also covers common passwords (`password123`, `azertyuiop`, dates).
+- `GET|PATCH|DELETE /v1/me`, `GET /v1/me/export` (data portability; also holds `lastActiveDate`, `knownDevices:[{lastSignInDate}]`, `sessions:[{expiresAt}]`, `notifications:[{key,subject,date,delayMinutes}]`, `recentConfirmations:[date]`, `zones:[Zone]`, `commutes:[Commute]`, `dashboard:[Widget]` or null)
+- `GET|PUT|DELETE /v1/me/favorites/{kind}/{id}` with `kind` = `route` or `stop`; `PUT` body `{notify:{alerts,delayMinutes,days,from,to}}`. When `from` equals `to`, the window lasts 24 hours from that time. With `alerts`, a favourite stop also announces a departure that will not serve it, within the hour (push data `{type:"skipped",routeId}`).
+- `POST|DELETE /v1/me/devices` `{pushToken,platform}`
+
+## Zones, commutes and dashboard
+
+Account required; only the owner can read them (404 `not_found` for anyone else). They are typed in by the user, included in the export and deleted with the account. The server never records which trips a user takes.
+
+- `GET|POST /v1/me/zones`, `PATCH|DELETE /v1/me/zones/{id}`: `Zone`, at most 10.
+- `GET|POST /v1/me/commutes`, `PATCH|DELETE /v1/me/commutes/{id}`: `Commute`, at most 5. Unknown stops or routes, the same stop twice, or `between` not in order: 400.
+- Lists are `{items:[...]}`. `POST` answers 201 with the item, `PATCH` takes any subset of the fields and answers the item, `DELETE` answers 204. `name` has 1 to 60 characters. A reached quota gives 409 `conflict`.
+- `GET|PUT /v1/me/dashboard` `{widgets:[{id,type,params}]}`. At most 12, otherwise 409 `conflict`. `id` is chosen by the app: 1 to 100 bytes, different for each widget. `params` holds exactly the parameter of its type. Before the first `PUT`, the answer is built from the favourites: the first route gives `routePunctuality` and `routeByHour`, the first stop `stopReliability`, then always `disruptions` and `contributions`. An empty list is kept as it is.
+- `GET /v1/me/dashboard/data?period=7d|30d|12m` -> `{feedTime,demo,widgets:[{id,type,coverage?,sample,data?}]}`, in the order of the dashboard. The period counts whole days in Brussels, today included; `12m` starts on the first day of a month. 503 `unavailable` when the server is busy.
+- `data` is null when `sample` is under 5. A widget about a zone or a commute that does not exist (any more) has `sample` 0, `data` and `coverage` null.
+- `demo:true`: the feeds are recorded samples and the figures are not real. Demonstration and real data are stored apart and never mix.
+
+| Type | `params` | `sample` counts | `data` |
+|---|---|---|---|
+| `routePunctuality` | `routeId` | trips | `{onTimeShare,networkOnTimeShare?,days:[{date,passages,onTimeShare?,networkOnTimeShare?,observedShare}]}` |
+| `routeByHour` | `routeId` | trips | `{hours:[{hour,passages,medianDelay?,p90Delay?}]}` |
+| `stopReliability` | `stopId` | passages at the stop, all its platforms | `{medianDelay,p90Delay,onTimeShare,routes:[RouteDelay]}` |
+| `commute` | `commuteId` | measured and cancelled arrivals of its departures | see below |
+| `zoneActivity` | `zoneId` | passages | `{passages?,medianDelay?,hours:[HourCount],days:[DayCount],zone}`, at most the retention period; rounded and counted as in "Inside a circle" |
+| `crowdingByHour` | `routeId` | rider reports with a checked position, one per rider and trip | `{hours:[{hour,reports,seats,standing,full}]}` |
+| `disruptions` | none | trips of the favourite routes, cancelled ones included | `{cancelled,alerts,routes:[{routeId,cancelled,alerts}]}`: cancellations of the period, alerts in force now. An alert in force gives `data` whatever the sample |
+| `contributions` | none | own reports | `{reports,confirmed,confirmations,points}`, always present; `coverage` null. Reports settled before version 1.1 are only counted when someone agreed |
+
+- **What is measured.** Delays given by the operator at each stop, in seconds, rounded to 30 s. A trip counts once for its route: at its first measure from the middle of its way on. "On time" is less than 3 minutes late and less than 1 minute early, on the exact delay. Same threshold and quantiles as for zones.
+- **`commute`** `{usualDelay?,cancelledShare?,departureFor90?,arriveBy,departureRouteId?,departureSample?,departureOnTimeShare?,departureDate?}`. `departureFor90` ("HH:MM") is the last direct departure inside `between` that reached the arrival stop by `arriveBy` (the end of `between`) at least 9 times out of 10, cancellations counting as failures. It is judged on the last 30 days whatever the period, on the chosen weekdays, from the arrivals of the same line at the same scheduled minute; `departureSample` is their number, at least 10, otherwise the departure is not proposed. Null = no departure is proven that reliable. `departureDate` is the day whose timetable was read: the next day of the commute, today only while one of its departures can still be taken. `usualDelay` is the median at arrival over all the departures of the window.
+- **How long.** The counters of each day, and the detail by scheduled time that `commute` needs, are kept as long as the positions (30 days). After that a month is one block, kept 25 months: by line, by stop and by hour, without the cells of fewer than 5 passages, plus the daily total of each line and of the network. So no counter that describes one single passage is older than the positions, except in a month that is not over yet for all its days: at most 61 days. In `12m`, small lines can therefore show fewer passages than they had. No trip or vehicle id is kept, but a line, a stop and a scheduled minute are enough to tell which trip it was: the detail is never published.
+
+## Contributions
+
+- `POST /v1/reports/crowding` `{vehicleHandle,level,lat,lon}`. The position is checked against the vehicle, then discarded. `lat`/`lon` may be omitted when the user refuses location: the report then weighs less. Works without an account if the app sends `X-Device-Id` (random UUID made by the app); such reports earn no points.
+- `POST /v1/reports/body` `{vehicleHandle,body,lat,lon}` with `body` = `standard`, `articulated` or `midi`: same trust, proximity and limits as crowding, and the same allowance of reports. Votes last 4 hours; when riders disagree, or while no report has a checked position, the body is `unknown`. Buses only (400 otherwise). Earns no points. The upstream feeds carry no composition: the app draws `unknown` as a neutral bus and never guesses.
+- **Who is believed.** The position of a bus is public, so a report proves nothing by itself: the app speaks of reports, not of facts. One vote per rider and trip; the last one counts. A vote weighs 1 x the trust of the account (0.3 to 1), 0.6 for an account younger than 7 days or without an account, and 0.4 times that without a checked position. Riders without an established account who share an address count together as one source, and weigh 1.8 at most in total for one level: one person behind one address cannot make a bus full, whatever the number of devices. Someone who controls three separate networks still can, until an established account contradicts them. Votes keep their weight for 3 minutes, then fade until 10 minutes.
+- **"Full" (level 3)** is shown only with a weight of 1.5 or more from at least two independent sources and without strong contradiction. Until then the level is 2 and `fullToConfirm` is true: the app can say "reported full, to be confirmed" and ask the other riders. `reports` is the number of independent sources, not of people.
+- Points and trust are settled the next morning. Accounts younger than 7 days earn nothing between themselves and cannot lower the trust of others; a rider loses 0.2 a day at most, never below 0.3.
+- `POST /v1/photos` (multipart: `image`, `routeId`, optional `vehicleModel`, `licenseVersion`, `openDataConsent`) -> `{id,status:"pending"}`. Metadata (EXIF, GPS) is stripped. The licence version and acceptance date are stored. At most 16 megapixels and 64 MB once decoded (16-bit images are therefore refused, 415). At most 20 photos waiting for review per account, then 409 `too_many_pending`. 503 `unavailable` when too many photos arrive together or the disk is nearly full: try again later.
+- `GET /v1/photos?routeId=&vehicleModel=` returns approved photos only, with the month taken and never the exact time. Photos are never linked to a live or past vehicle: the feed has no physical vehicle id, and such a link would identify drivers.
+- `POST /v1/photos/{id}/flag` `{reason,explanation,contactName,contactEmail,goodFaith}` -> `{noticeId}`, without an account (DSA article 16). `GET /v1/notices/{noticeId}` returns its status and the reasoned decision. The reasons `me`, `person` and `plate` are handled first. One network can have 3 open notices per photo, then 429. Moderators see one notice of each network before the second of any.
+- Photos ship behind the `PHOTOS_ENABLED` flag, off by default until a moderator is appointed.
+- `GET /v1/moderation/photos`, `POST /v1/moderation/photos/{id}` `{decision:"approve"|"reject",reason,blur:[{x,y,width,height}]}` (moderator role; `blur` rectangles are fractions of the image, 0 to 1)
+- `GET /v1/moderation/notices`, `POST /v1/moderation/notices/{noticeId}` `{decision:"remove"|"keep",reason,wholePhoto?}` (moderator role). `remove` closes every open notice about the photo; `keep` does so with `wholePhoto:true`.
+- `GET /v1/me/photos` (own photos with status and reason), `DELETE /v1/photos/{id}` (author), images at `GET /v1/photos/{id}/1280.webp` and `/320.webp`
+- `GET /v1/me/progress` -> `{points,level,badges}`. Discovered routes stay on the device; the server never receives them.
+
+## Tickets
+
+- `GET /v1/tickets/options` -> official products and the official purchase link. The app hands the purchase over to the operator; no payment passes through this service.
+
+## Open data
+
+- `GET /v1/open/stats` -> live network figures (vehicles, punctuality, cancelled trips).
+- `GET /v1/open/datasets` -> downloadable aggregates (per route, stop and hour) with licence, attribution and period. A month is published once, from the second day of the next month: successive versions of a month in progress would reveal single passages. Raw position history is not published.
+- `GET /v1/openapi.json`
+
+## Operations
+
+- `GET /healthz` (process up), `GET /readyz` (GTFS loaded and feeds fresh).
+
+## Upstream feeds
+
+- Host `https://api.belgianmobility.io/api/`, header `bmc-partner-key`, read from the `BMC_PARTNER_KEY` environment variable. The key is never committed, logged or sent to the app.
+- Without a key the quota is 100 requests per day, so development and tests run on recorded samples.
+- One poller per deployment. With a key: positions 15 s, trip updates 30 s, alerts 120 s, static hourly, always with `If-None-Match`.
+- `scheduleRelationship`: trip 3 = cancelled; stop 1 = skipped, 2 = no data. `startTime` of cancelled trips is unreliable and is ignored.
+- Attribution shown in the app and in every dataset: `Source: LETEC – Open Data – <dataset date>` (CC BY 4.0).
+
+## Exact response shapes
+
+`?` marks a field that can be null. `level` is always the number used in the binary frame (0 unknown, 1 seats, 2 standing, 3 full). Colours have no `#`. `type` is the GTFS `route_type` (0 tram, 1 metro, 3 bus).
+
+```
+Route      {index,id,shortName,longName,color,textColor,type,kind:"bus"|"tram"|"metro"}
+Stop       {id,name,lat,lon,kind:"stop"|"station",parentId?,wheelchair:0|1|2,platform?}
+Alert      {id,header,description,url?,cause,effect,active,periods:[{start?,end?}],routeIds,stopIds,tripIds}
+            cause/effect are GTFS-realtime numbers; end null = no known end
+Vehicle    {handle,routeId?,tripId,headsign?,lat,lon,bearing?,speedKmh?,delay?,crowding,atStop,stale,positionTime}
+            in GET /v1/vehicles, crowding is the level number
+User       {id,email,displayName,role:"user"|"moderator",createdAt,termsVersion,gamification}
+Notify     {alerts:bool,delayMinutes:int|null,days:[1..7],from:"HH:MM"|null,to:"HH:MM"|null}
+            days: 1 = Monday; from/to in Europe/Brussels, may cross midnight
+Place      {kind:"address"|"street"|"place"|"stop",label,municipality?,postalCode?,lat,lon,stopId?}
+            stopId only for a stop; municipality and postalCode only for the others
+Coverage   {from,to,observedShare}
+ZoneHistory {demo,zone:ZoneArea,coverage:Coverage,passages?,medianDelay?,vehiclesPerHour:[HourCount],routes:[RouteDelay],days:[DayCount]}
+            routes: the most passages first
+ZoneArea   {center:{lat,lon},radiusMeters,from,to}     what was really counted, after rounding
+HourCount  {hour:0..23,count?,medianDelay?}            count null = fewer than 5, zero included
+DayCount   {date,passages?,medianDelay?,observedShare} idem
+RouteDelay {routeId,passages,medianDelay?,p90Delay?,onTimeShare?}
+Zone       {id,name,center:{lat,lon},radiusMeters}     stored to 5 decimals and to the metre
+Commute    {id,name,fromStopId,toStopId,routeIds:[id],days:[1..7],between:["HH:MM","HH:MM"]}
+            routeIds empty = every line; a station stands for all its platforms
+Photo      {id,routeId,vehicleModel?,month:"YYYY-MM",credit,url,thumbUrl}
+```
+
+| Endpoint | Response |
+|---|---|
+| `GET /v1/config` | `{serverTime,feedMode:"live"\|"replay",photosEnabled,history:{retentionDays,stepSeconds,delayMinutes},termsVersion,photoLicenseVersion,minimumAge,mapStyleUrl?,attribution:{text,url,license,datasetDate},attributions:[{id,text,url,license,datasetDate?}],timetable:{version,from,to}}` |
+| `GET /v1/vehicles` | `{feedTime,items:[Vehicle]}` |
+| `GET /v1/vehicles/{handle}` | the fields of the section above, plus `directionId`, `startDate`, `positionTime`, `stale`, `atStop`, `shape?`; `nextStops[].{lat,lon}` |
+| `GET /v1/routes/{id}` | `{feedTime,route:Route,directions:[{directionId,headsign,shape,stops:[Stop + sequence]}],alerts:[Alert],liveVehicles}`. One entry per direction: the variant with the most trips. |
+| `GET /v1/stops` | `{items:[Stop],truncated}`; `kinds=stop,station` filters, both by default |
+| `GET /v1/stops/{id}` | `{feedTime,stop:Stop,platforms:[Stop],routes:[Route],alerts:[Alert]}` |
+| `GET /v1/search` | `{routes:[Route],stops:[Stop]}`; stops are stations |
+| `GET /v1/alerts` | `{feedTime,items:[Alert],nextCursor}` |
+| `POST /v1/plan` leg `from`/`to` | `{name?,stopId?,lat,lon}`; `stops`: `[{stopId,name,lat,lon,scheduled,expected?}]`, empty for a walk; `shape` encoded polyline; `delay?`; `scheduledDeparture`/`scheduledArrival` for a bus leg. `maxWalkMeters` defaults to 1000, at most 3000; `time` defaults to now |
+| `POST /v1/auth/register` (201), `login`, `refresh` | `{accessToken,refreshToken,expiresIn,user:User}`; `refresh` and `logout` take `{refreshToken}` |
+| `PATCH /v1/me` | `{displayName,gamification,email,currentPassword,newPassword}`, all optional -> `User`, plus `session` after a password change |
+| `DELETE /v1/me` | body `{currentPassword}` -> 204 |
+| `GET /v1/me/favorites` | `{items:[{kind,id,notify:Notify,createdAt}]}`; `PUT` returns one item |
+| `POST /v1/reports/crowding` | `{vehicleHandle,crowding:{level,reports,updatedAt?,mixed,fullToConfirm},positionChecked}`; `mixed` = riders disagree |
+| `POST /v1/reports/body` | `{vehicleHandle,body:{value:"unknown"\|"standard"\|"articulated"\|"midi",reports},positionChecked}` |
+| `GET /v1/photos`, `GET /v1/me/photos` | `{items:[Photo],nextCursor}`; own photos add `status:"pending"\|"approved"\|"rejected"\|"removed"` and `reason?` |
+| `GET /v1/moderation/photos` | `{items:[Photo + createdAt],nextCursor}`; `url` and `thumbUrl` point to `/v1/moderation/photos/{id}/...` and need the moderator token |
+| `GET /v1/moderation/notices` | `{items:[{noticeId,photoId,reason,explanation,contactName?,contactEmail?,receivedAt,urgent,openForPhoto}],nextCursor}`, urgent ones first, then the oldest. At most 3 per photo; `openForPhoto` is the real number |
+| `GET /v1/notices/{id}` | `{noticeId,photoId,status:"open"\|"decided",receivedAt,decision?,reason?,decidedAt?}` |
+| `GET /v1/me/progress` | `{points,level,nextLevelAt?,badges:[key]}`; `level` is `passenger`, `regular`, `landmark`, `connector` or `lookout` |
+| `GET /v1/tickets/options` | `{officialOnly:true,notice,purchase:{website,ios,android?},products:[{name,network,priceCents,validFrom,validTo?}],source,sourceDate}` |
+| `GET /v1/open/stats` | `{feedTime,vehicles,measured,onTime,late,early,onTimeDefinitionSeconds,cancelledTrips,activeRoutes}` |
+| `GET /v1/open/datasets` | `{items:[{id,kind,title,period,format,bytes,updatedAt,url,license,attribution,method}]}`; `title` and `method` are French texts, `kind` is a stable key (`punctuality`) for an app that has its own |
+
+Refresh tokens rotate: each one works once. Using one twice revokes the whole session, so the app must run one refresh at a time.
+
+Error codes: `bad_request`, `unauthorized`, `invalid_credentials`, `forbidden`, `not_found`, `conflict`, `too_many_pending`, `email_taken`, `underage`, `weak_password`, `terms_required`, `too_far`, `no_vehicle`, `feature_disabled`, `payload_too_large`, `unsupported_media`, `rate_limited` (with `Retry-After`), `unavailable`, `internal`.

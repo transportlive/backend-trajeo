@@ -1,0 +1,48 @@
+services:
+  backend:
+    build: .
+    image: bus-backend
+    container_name: bus-backend
+    restart: unless-stopped
+    ports:
+      # This machine only. For a phone on the same network, set BIND_ADDRESS to
+      # 0.0.0.0: Docker then opens the port even if the firewall closes it.
+      # In production, see deploy/: only the proxy is published.
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:8080"
+    # Copy .env.example to .env and fill it in. It is never committed.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATA_DIR: /data
+      REPLAY_DIR: /input/replay
+      STATIC_GTFS: /input/gtfs/static.zip
+      ADDRESS_INDEX: /input/addresses/addresses.idx
+      # The web version of the app, as served by Expo during development.
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8081,http://127.0.0.1:8081}
+    volumes:
+      - bus-data:/data
+      # Development only: recorded feeds and the GTFS archive, read only.
+      - ./data/replay:/input/replay:ro
+      - ./data/gtfs/static.zip:/input/gtfs/static.zip:ro
+      # The folder, not the file: a new index replaces the old one by its name.
+      - ./data/addresses:/input/addresses:ro
+    # The build of the timetable needs about 200 MB for a few seconds.
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 2
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  bus-data:
