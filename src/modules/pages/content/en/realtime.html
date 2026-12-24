@@ -1,0 +1,24 @@
+title: Real time: which Belgian operators publish the position of their vehicles?
+short: Real time
+description: In Belgium, {{measured}} publish the position of their vehicles. For {{estimated}} it is estimated. The details, operator by operator.
+updated: 2026-12-24
+app: / See the vehicles on the map
+---
+<p class="lead">{{measured}} publish the position of their vehicles. {{estimated}} do not publish it as open data: {{app}} estimates it from the timetable and the announced delay. Situation on {{updated}}.</p>
+{{button}}
+<p class="note">The app is in French only for now.</p>
+<h2>Operator by operator</h2>
+{{carrier_table}}
+<h2>What does “measured” mean?</h2>
+<p>The operator says where the vehicle is. The precision differs from one network to another: a GPS point, or a distance from the last stop, which we then place on the route of the line.</p>
+<h2>What does “estimated” mean?</h2>
+<p>The operator only says that a trip is running, and its delay. We compute where the vehicle should be. It may be elsewhere. The app writes “position estimée” and draws it differently.</p>
+<h2>How do you see the trams of Brussels live?</h2>
+<p>Open the map, zoom in on Brussels and touch a tram: you see its line, its direction and its next stops. Nothing to install, in a browser.</p>
+<h2>Why is a delay sometimes missing?</h2>
+<p>Because the operator does not publish it. {{without_delays}}</p>
+<h2>Why is my bus not on the map?</h2>
+<p>Its device may be broken or out of reach, or the data of the operator may be interrupted. A position that is too old is shown as old, then removed after five minutes.</p>
+<h2>Where does the data come from?</h2>
+<p>From the open platform of the Belgian operators, <a href="https://data.belgianmobility.io/" rel="noopener">data.belgianmobility.io</a>, under the CC BY 4.0 licence.</p>
+{{sources}}

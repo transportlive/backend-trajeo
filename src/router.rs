@@ -53,6 +53,7 @@ pub fn router(app: Arc<App>) -> Router {
         network_statistics::controller::routes(),
         notifications::controller::routes(),
         open_data::controller::routes(),
+        pages::controller::routes(),
         personal_data::controller::routes(),
         photos::controller::routes(),
         planner::controller::routes(),

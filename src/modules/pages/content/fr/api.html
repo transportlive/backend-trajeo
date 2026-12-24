@@ -1,0 +1,17 @@
+title: API des transports en commun en Belgique : arrêts, départs et positions
+short: API
+description: Une API JSON pour les arrêts, lignes, prochains départs, positions et itinéraires de {{carriers}}. Sans compte, avec une limite de requêtes.
+updated: 2026-12-24
+---
+<p class="lead">L’API qui alimente l’application répond aussi à vos programmes : arrêts, lignes, prochains départs, positions, perturbations et itinéraires de {{carriers}}, dans un même format JSON.</p>
+{{api}}
+<h2>Combien de requêtes ?</h2>
+<p>300 par minute et par adresse, et moins pour les recherches lourdes : 30 itinéraires par minute, par exemple. Au-delà, le serveur répond 429 avec le délai à attendre.</p>
+<h2>Y a-t-il une garantie ?</h2>
+<p>Non. Le service est fourni tel quel. Pour un usage important, prenez les flux d’origine sur <a href="https://data.belgianmobility.io/" rel="noopener">data.belgianmobility.io</a>.</p>
+<h2>Et les assistants (MCP) ?</h2>
+{{mcp}}
+<h2>Quelles obligations ?</h2>
+<p>Citez le transporteur d’origine et la date des données, et dites qu’une position est estimée quand elle l’est (champ <code>estimated</code>).</p>
+{{project}}
+{{sources}}

@@ -7,6 +7,8 @@ use std::str::FromStr;
 use anyhow::{Context, Result, bail, ensure};
 use axum::http::HeaderValue;
 
+use super::site::Site;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FeedMode {
     Live,
@@ -95,6 +97,8 @@ pub struct Config {
     pub partner_key: Secret,
     pub jwt_secret: Secret,
     pub cors_origins: Vec<HeaderValue>,
+    /// Public addresses, and the robots that may read the pages.
+    pub site: Site,
     /// Number of reverse proxies in front of the server that append to
     /// `X-Forwarded-For`. Zero = the header is ignored.
     pub trusted_proxies: usize,
@@ -242,6 +246,7 @@ impl Config {
             partner_key: Secret(text("BMC_PARTNER_KEY", "")),
             jwt_secret: Secret(text("JWT_SECRET", "")),
             cors_origins: origins(&text("CORS_ORIGINS", ""))?,
+            site: Site::from_lookup(get, production && feed_mode == FeedMode::Live)?,
             trusted_proxies: parsed(get, "TRUSTED_PROXIES", 0)?,
             proxy_networks: list(&text("TRUSTED_PROXY_NETWORKS", ""))
                 .iter()

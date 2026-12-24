@@ -1,0 +1,23 @@
+title: Temps réel : quels transporteurs belges publient la position de leurs véhicules ?
+short: Temps réel
+description: En Belgique, {{measured}} publient la position de leurs véhicules. Pour {{estimated}}, elle est estimée. Le détail, transporteur par transporteur.
+updated: 2026-12-24
+app: / Voir les véhicules sur la carte
+---
+<p class="lead">{{measured}} publient la position de leurs véhicules. {{estimated}} ne la publient pas en données ouvertes : {{app}} l’estime d’après l’horaire et le retard annoncé. Situation au {{updated}}.</p>
+{{button}}
+<h2>Transporteur par transporteur</h2>
+{{carrier_table}}
+<h2>Que veut dire « mesurée » ?</h2>
+<p>Le transporteur dit où se trouve le véhicule. La précision change d’un réseau à l’autre : un point GPS, ou une distance depuis le dernier arrêt, que nous plaçons alors sur le tracé de la ligne.</p>
+<h2>Que veut dire « estimée » ?</h2>
+<p>Le transporteur annonce seulement qu’un trajet roule et son retard. Nous calculons où le véhicule devrait être. Il peut être ailleurs. L’application écrit « position estimée » et le dessine autrement.</p>
+<h2>Comment voir les trams de Bruxelles en direct ?</h2>
+<p>Ouvrez la carte, approchez-vous de Bruxelles et touchez un tram : vous voyez sa ligne, sa direction et ses prochains arrêts. Sans installation, dans un navigateur.</p>
+<h2>Pourquoi un retard manque-t-il parfois ?</h2>
+<p>Parce que le transporteur ne le publie pas. {{without_delays}}</p>
+<h2>Pourquoi mon bus n’est-il pas sur la carte ?</h2>
+<p>Son appareil peut être en panne ou hors réseau, ou les données du transporteur peuvent être interrompues. Une position trop ancienne est montrée comme telle, puis retirée après cinq minutes.</p>
+<h2>D’où viennent les données ?</h2>
+<p>De la plateforme ouverte des transporteurs belges, <a href="https://data.belgianmobility.io/" rel="noopener">data.belgianmobility.io</a>, sous licence CC BY 4.0.</p>
+{{sources}}

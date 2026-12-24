@@ -1,0 +1,24 @@
+title: Realtime: welke Belgische vervoerders publiceren de positie van hun voertuigen?
+short: Realtime
+description: In België publiceren {{measured}} de positie van hun voertuigen. Voor {{estimated}} is ze geschat. De details per vervoerder.
+updated: 2026-12-24
+app: / Bekijk de voertuigen op de kaart
+---
+<p class="lead">{{measured}} publiceren de positie van hun voertuigen. {{estimated}} doen dat niet als open data: {{app}} schat ze op basis van de dienstregeling en de gemelde vertraging. Toestand op {{updated}}.</p>
+{{button}}
+<p class="note">De app bestaat voorlopig alleen in het Frans.</p>
+<h2>Per vervoerder</h2>
+{{carrier_table}}
+<h2>Wat betekent “gemeten”?</h2>
+<p>De vervoerder zegt waar het voertuig is. De nauwkeurigheid verschilt per netwerk: een gps-punt, of een afstand vanaf de laatste halte, die wij dan op het traject van de lijn plaatsen.</p>
+<h2>Wat betekent “geschat”?</h2>
+<p>De vervoerder meldt alleen dat een rit rijdt en hoeveel vertraging ze heeft. Wij berekenen waar het voertuig zou moeten zijn. Het kan ergens anders zijn. De app schrijft “position estimée” en tekent het anders.</p>
+<h2>Hoe ziet u bussen en treinen live?</h2>
+<p>Open de kaart, zoom in op uw buurt en raak een voertuig aan: u ziet de lijn, de richting en de volgende haltes. Zonder installatie, in een browser.</p>
+<h2>Waarom ontbreekt soms een vertraging?</h2>
+<p>Omdat de vervoerder ze niet publiceert. {{without_delays}}</p>
+<h2>Waarom staat mijn bus niet op de kaart?</h2>
+<p>Het toestel aan boord kan defect of buiten bereik zijn, of de gegevens van de vervoerder kunnen onderbroken zijn. Een te oude positie wordt als oud getoond en na vijf minuten verwijderd.</p>
+<h2>Waar komen de gegevens vandaan?</h2>
+<p>Van het open platform van de Belgische vervoerders, <a href="https://data.belgianmobility.io/" rel="noopener">data.belgianmobility.io</a>, onder licentie CC BY 4.0.</p>
+{{sources}}

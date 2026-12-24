@@ -206,6 +206,8 @@ async fn every_route_of_the_code_is_documented() {
             }
         }
     }
+    // HTML for search engines, read by the web server of the site.
+    found.retain(|path| !path.starts_with("/pages/") && path != "/robots.txt");
     assert_eq!(found, documented);
 }
 

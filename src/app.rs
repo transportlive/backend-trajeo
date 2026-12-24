@@ -28,6 +28,7 @@ use crate::modules::network::search::SearchIndex;
 use crate::modules::network_statistics::NetworkStatistics;
 use crate::modules::notifications::push::PushSender;
 use crate::modules::open_data::PunctualityBook;
+use crate::modules::pages::book::PageBook;
 use crate::modules::planner::service::Planners;
 use crate::modules::reports::crowding::Board;
 use crate::modules::statistics::Stats;
@@ -75,6 +76,8 @@ pub struct App {
     pub zone_cache: ZoneCache,
     /// Every app asks for all the lines when it starts.
     pub routes_answer: Packed,
+    /// Pages for search engines.
+    pub pages: PageBook,
 }
 
 /// `app.config`, `app.clock`, `app.limiter`, `app.store(..)` and the other shared
@@ -144,6 +147,7 @@ impl App {
             search_index: SearchIndex::default(),
             zone_cache: ZoneCache::default(),
             routes_answer: Packed::default(),
+            pages: PageBook::default(),
             core: Arc::new(Core::new(config, clock, database)),
         };
         Ok((Arc::new(app), engine))

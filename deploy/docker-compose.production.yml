@@ -8,7 +8,7 @@ services:
   proxy:
     image: nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
     restart: unless-stopped
-    depends_on: [backend]
+    depends_on: [backend, web]
     ports:
       - "80:8080"
       - "443:8443"
@@ -34,6 +34,38 @@ services:
       nofile: 65536
     # The rare critical errors of nginx hold a whole address. Rotation is by size:
     # delete these files after 7 days where the logs are collected.
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  # The web app, from the frontend repository. Its settings (SITE_URL, API_URL,
+  # PUBLISHER_*) are described in the README there.
+  web:
+    image: ${WEB_IMAGE:?image of the web app}
+    restart: unless-stopped
+    environment:
+      # The same in both services; without it nothing enters a search engine.
+      SITE_URL: ${SITE_URL:-}
+      API_URL: ${API_URL:?for example https://example.org/api}
+      PAGES_URL: http://backend:8080
+    env_file:
+      - path: ../web.env
+        required: false
+    networks:
+      front:
+        # Fixed, like the two others: a free one could be that of the proxy.
+        ipv4_address: 172.30.0.4
+    mem_limit: 96m
+    memswap_limit: 96m
+    cpus: 1
+    pids_limit: 64
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,uid=101,gid=101,mode=0700
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     logging:
       options:
         max-size: 10m
