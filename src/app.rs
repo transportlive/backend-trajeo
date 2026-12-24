@@ -21,6 +21,7 @@ use crate::core::limits::rate::SocketCount;
 use crate::core::limits::slots::Slots;
 use crate::modules::accounts::credentials::Tokens;
 use crate::modules::addresses::AddressBook;
+use crate::modules::api_tokens::usage::Meter;
 use crate::modules::history::recorder::History;
 use crate::modules::network::search::SearchIndex;
 use crate::modules::network_statistics::NetworkStatistics;
@@ -46,6 +47,8 @@ pub struct App {
     pub stats: Stats,
     pub network_statistics: NetworkStatistics,
     pub tokens: Tokens,
+    /// What the holders of API tokens use.
+    pub api_meter: Meter,
     pub push: Box<dyn PushSender>,
     pub sockets: AtomicUsize,
     pub sockets_per_ip: SocketCount,
@@ -116,6 +119,7 @@ impl App {
             )?,
             punctuality: PunctualityBook::default(),
             tokens: Tokens::new(&config.jwt_secret.0)?,
+            api_meter: Meter::default(),
             push,
             sockets: AtomicUsize::new(0),
             sockets_per_ip: SocketCount::default(),

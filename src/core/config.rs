@@ -114,6 +114,11 @@ pub struct Config {
     pub terms_version: String,
     pub photo_license_version: String,
     pub history_film: Film,
+    /// What all the tokens of one account may spend, and all the accounts
+    /// together. Zero a day = no access with tokens.
+    pub api_units_per_minute: u32,
+    pub api_units_per_day: u32,
+    pub api_global_units_per_minute: u32,
     /// Multiplies every rate limit. For load tests only.
     pub rate_factor: f64,
 }
@@ -250,6 +255,9 @@ impl Config {
             terms_version: text("TERMS_VERSION", "2026-12"),
             photo_license_version: text("PHOTO_LICENSE_VERSION", "2026-12"),
             history_film,
+            api_units_per_minute: parsed(get, "API_UNITS_PER_MINUTE", 60)?,
+            api_units_per_day: parsed(get, "API_UNITS_PER_DAY", 5_000)?,
+            api_global_units_per_minute: parsed(get, "API_GLOBAL_UNITS_PER_MINUTE", 600)?,
             rate_factor: parsed(get, "RATE_FACTOR", 1.0)?,
             data_dir,
         };
@@ -309,6 +317,12 @@ impl Config {
         ensure!(
             (0..=1_440).contains(&self.history_delay_minutes),
             "HISTORY_DELAY_MINUTES must be between 0 and 1440"
+        );
+        // The dearest request costs ten units: with less, it could never be made.
+        ensure!(
+            (10..=100_000).contains(&self.api_units_per_minute)
+                && (10..=1_000_000).contains(&self.api_global_units_per_minute),
+            "API_UNITS_PER_MINUTE and API_GLOBAL_UNITS_PER_MINUTE must be at least 10"
         );
         ensure!(self.photo_delay_hours >= 0, "PHOTO_DELAY_HOURS cannot be negative");
         Ok(())

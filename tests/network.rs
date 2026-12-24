@@ -11,7 +11,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, header};
 use common::{Bench, now};
 use futures_util::{SinkExt, StreamExt};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -239,7 +239,8 @@ async fn documented_operations_exist() {
             let answer = bench.call(method.clone(), &concrete, None, None).await;
             let text = String::from_utf8_lossy(&answer.body);
             assert!(answer.status != 405 && !text.contains("no such endpoint"), "{method} {path}");
-            if operation["security"].is_array() {
+            let is_optional = |s: &Value| s.as_array().unwrap().contains(&json!({}));
+            if operation.get("security").is_some_and(|s| !is_optional(s)) {
                 assert_eq!(answer.status, 401, "{method} {path}");
             }
             count += 1;

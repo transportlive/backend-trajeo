@@ -11,8 +11,8 @@ use bus_backend::core::clock::Clock;
 use bus_backend::core::config::{Config, FeedMode, PushMode};
 use bus_backend::core::database::Database;
 use bus_backend::core::server::{self, Limits};
-use bus_backend::modules::addresses;
 use bus_backend::modules::notifications::push::{ExpoSender, LogSender, PushSender};
+use bus_backend::modules::{addresses, api_tokens};
 use bus_backend::timetable::{build, snapshot};
 use bus_backend::{jobs, router};
 use tracing::{error, info, warn};
@@ -235,8 +235,9 @@ async fn save_all(app: &Arc<App>) {
     let shared = app.clone();
     let saved = app.store(move |store| {
         let counted = if shared.config.is_demo() { Ok(()) } else { shared.stats.flush() };
-        // Each is saved, whatever happens to the other.
-        shared.punctuality.flush(store).and(Ok(counted?))
+        // Each is saved, whatever happens to the others.
+        let used = api_tokens::service::settle(&shared, store, true);
+        shared.punctuality.flush(store).and(used).and(Ok(counted?))
     });
     if let Err(error) = saved.await {
         error!(error = %format_args!("{error:#}"), "statistics not saved");

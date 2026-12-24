@@ -95,6 +95,21 @@ impl ApiError {
         }
     }
 
+    /// The same refusal, with its own explanation.
+    pub fn saying(self, message: impl Into<String>) -> Self {
+        Self { message: message.into(), ..self }
+    }
+
+    /// With the seconds to wait before another try.
+    pub fn after(self, seconds: u64) -> Self {
+        Self { retry_after: Some(seconds), ..self }
+    }
+
+    /// Code, message and seconds to wait, for an answer in another format.
+    pub fn parts(&self) -> (&'static str, &str, Option<u64>) {
+        (self.code, &self.message, self.retry_after)
+    }
+
     /// Logs the cause, tells the client nothing about it.
     pub fn internal(cause: impl std::fmt::Display) -> Self {
         // With the chain of causes, for the errors that have one.

@@ -65,8 +65,8 @@ impl Database {
         self.one(&sql, &[&id, &session, &now], user_row)
     }
 
-    /// Changes everything or nothing. A new password also ends every session.
-    /// `Conflict` when another account has the new address.
+    /// Changes everything or nothing. A new password also ends every session
+    /// and every API token. `Conflict` when another account has the new address.
     pub fn update_user(&self, user: &User, password: Option<&str>) -> Result<()> {
         let mut db = self.write();
         let tx = db.transaction()?;
@@ -77,6 +77,8 @@ impl Database {
         if let Some(password) = password {
             tx.execute("UPDATE users SET password = ?2 WHERE id = ?1", params![user.id, password])?;
             tx.execute("DELETE FROM refresh_tokens WHERE user_id = ?1", [&user.id])?;
+            // Whoever knew the old password may have made some.
+            tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [&user.id])?;
         }
         Ok(tx.commit()?)
     }

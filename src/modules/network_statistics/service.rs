@@ -9,7 +9,8 @@ use sha2::{Digest, Sha256};
 use super::cell::Cell;
 use super::model::{Order, Period, Scope, Span, Unit};
 use super::recorder::NetworkStatistics;
-use super::report::{ReportError, Subject, Sums, caveats};
+pub use super::report::Subject;
+use super::report::{ReportError, Sums, caveats};
 use super::response::{
     CarrierRange, Comparison, LineView, Navigation, PartView, PeriodView, RangeView, RankedView,
     RankingView, Related, ReportView, hours, line_hours,

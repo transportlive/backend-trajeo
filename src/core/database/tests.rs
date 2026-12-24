@@ -105,6 +105,9 @@ fn a_database_of_the_first_version_is_migrated() {
     }
 }
 
+/// What the versions after 5 added: gone from a database made older again.
+const LATER_TABLES: &str = "DROP TABLE api_tokens; DROP TABLE api_usage;";
+
 /// Before the version 4 there was one carrier, and its ids had no prefix.
 #[test]
 fn old_ids_get_the_prefix_of_their_carrier() {
@@ -137,6 +140,7 @@ fn old_ids_get_the_prefix_of_their_carrier() {
            ('u', 'delay:1-A:20810', 'route:R1', 1, 1), ('u', 'alert:a1', 'stop:s-b', 1, 1);"#,
     )
     .unwrap();
+    old.execute_batch(LATER_TABLES).unwrap();
     old.pragma_update(None, "user_version", 3).unwrap();
     drop(old);
     // Twice: a second start changes nothing.
@@ -184,6 +188,7 @@ fn counters_of_the_version_4_are_kept_by_hour() {
            GROUP BY 1, 2, 3, 4;",
     )
     .unwrap();
+    old.execute_batch(LATER_TABLES).unwrap();
     old.pragma_update(None, "user_version", 4).unwrap();
     let lines = |db: &Connection, month: &str| -> Vec<String> {
         let sql =

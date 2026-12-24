@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard};
 use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior};
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 const READERS: usize = 3;
 pub const DAY_SECONDS: i64 = 86_400;
@@ -117,12 +117,14 @@ impl Database {
         const TO_3: &str = include_str!("migrate_3.sql");
         const TO_4: &str = include_str!("migrate_4.sql");
         const TO_5: &str = include_str!("migrate_5.sql");
+        const TO_6: &str = include_str!("migrate_6.sql");
         let scripts: &[&str] = match version {
             0 => &[include_str!("schema.sql")],
-            1 => &[TO_2, TO_3, TO_4, TO_5],
-            2 => &[TO_3, TO_4, TO_5],
-            3 => &[TO_4, TO_5],
-            4 => &[TO_5],
+            1 => &[TO_2, TO_3, TO_4, TO_5, TO_6],
+            2 => &[TO_3, TO_4, TO_5, TO_6],
+            3 => &[TO_4, TO_5, TO_6],
+            4 => &[TO_5, TO_6],
+            5 => &[TO_6],
             SCHEMA_VERSION => &[],
             other => return Err(anyhow::anyhow!("unknown database version {other}").into()),
         };

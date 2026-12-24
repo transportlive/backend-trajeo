@@ -36,7 +36,8 @@ src/
   carriers/   one module per operator, see 3
   modules/    vehicles, network (routes, stops, search), carriers, departures, alerts, planner,
               addresses, history, zones, statistics, dashboard, accounts, favorites, commutes,
-              personal_data, notifications, reports, photos, moderation, tickets, open_data, status
+              personal_data, notifications, reports, photos, moderation, tickets, open_data, status,
+              api_tokens (tokens for the public data, their limits), mcp (tools for AI agents)
 ```
 
 The list of modules may change where the code shows a better cut; the six rules may not. `tests/structure.rs` checks the size of the files, the five files of each module, where SQL, JSON and `axum` may appear, who may use whom, and that there is no circle.

@@ -7,13 +7,17 @@ use axum::http::header::CONTENT_TYPE;
 use axum::response::IntoResponse;
 use serde_json::{Value, json};
 
+use crate::modules::api_tokens::model::units;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Access {
     Public,
     User,
     Moderator,
+    /// An API token, and nothing else.
+    Token,
 }
-use Access::{Moderator, Public, User};
+use Access::{Moderator, Public, Token, User};
 
 struct Operation {
     method: &'static str,
@@ -204,6 +208,25 @@ const OPERATIONS: &[Operation] = &[
         "",
         "!decision !reason wholePhoto",
     ),
+    op("get", "/v1/developers", Public, "What API tokens open, and their limits", "", ""),
+    op("get", "/v1/me/api-tokens", User, "Own API tokens, and what they used today", "", ""),
+    op(
+        "post",
+        "/v1/me/api-tokens",
+        User,
+        "Create an API token; the answer is the only one that holds it",
+        "",
+        "!name !days !currentPassword",
+    ),
+    op("delete", "/v1/me/api-tokens/{id}", User, "Revoke an API token", "", ""),
+    op(
+        "post",
+        "/v1/mcp",
+        Token,
+        "Model Context Protocol: one JSON-RPC message, see docs/developers.md",
+        "",
+        "!jsonrpc id !method params",
+    ),
     op("get", "/v1/statistics/range", Public, "What the network statistics cover", "", ""),
     op(
         "get",
@@ -261,8 +284,16 @@ fn describe(operation: &Operation) -> Value {
             },
         },
     });
-    if operation.access != Public {
-        value["security"] = json!([{"bearer": []}]);
+    let units = units(&operation.method.to_uppercase(), operation.path);
+    if let Some(units) = units {
+        value["x-units"] = json!(units);
+    }
+    match operation.access {
+        // The empty choice: an API token may come with the request, or nothing.
+        Public if units.is_some() => value["security"] = json!([{}, {"apiToken": []}]),
+        Public => {}
+        User | Moderator => value["security"] = json!([{"bearer": []}]),
+        Token => value["security"] = json!([{"apiToken": []}]),
     }
     if operation.access == Moderator {
         value["description"] = json!("Moderators only.");
@@ -293,11 +324,16 @@ static DOCUMENT: LazyLock<String> = LazyLock::new(|| {
         "info": {
             "title": "Navibee API",
             "version": env!("CARGO_PKG_VERSION"),
-            "description": "Live map of the buses, trams, metros and trains of Belgium. Response shapes and binary frames are described in docs/api-contract.md.",
+            "description": "Live map of the buses, trams, metros and trains of Belgium. Response shapes and binary frames are described in docs/api-contract.md. Operations with `x-units` accept an API token, created in an account, and take that many units from its allowance; the others refuse it. Data under CC BY 4.0: see /v1/carriers for the credits.",
         },
         "paths": paths,
         "components": {
-            "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}},
+            "securitySchemes": {
+                "bearer": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT",
+                    "description": "Session of the app"},
+                "apiToken": {"type": "http", "scheme": "bearer", "bearerFormat": "nvb_...",
+                    "description": "API token: read-only, public data"},
+            },
             "schemas": {"Error": {
                 "type": "object",
                 "required": ["error"],

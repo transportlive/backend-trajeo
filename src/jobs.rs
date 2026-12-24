@@ -14,6 +14,7 @@ use crate::app::App;
 use crate::core::clock::real_now;
 use crate::core::database::{Database, Result as StoreResult};
 use crate::core::time::local_day;
+use crate::modules::api_tokens;
 use crate::modules::notifications::notify;
 use crate::modules::open_data;
 use crate::modules::photos::images;
@@ -127,8 +128,9 @@ async fn purge(steps: &mut Steps) {
 
     let now = real_now();
     let today = local_day(now);
-    let purges: [(&'static str, Purge); 4] = [
+    let purges: [(&'static str, Purge); 5] = [
         ("purge of the sessions", |s, now, today| s.purge_accounts(now, today)),
+        ("purge of the API tokens", |s, now, today| s.purge_api_access(now, today)),
         ("purge of the notifications", |s, _, today| s.purge_notifications(today)),
         ("purge of the confirmations", |s, _, today| s.purge_confirmations(today)),
         ("purge of the moderation log", |s, now, _| s.purge_moderation_log(now)),
@@ -164,6 +166,7 @@ async fn save(steps: &mut Steps) {
     steps
         .run("statistics", |app, _| if app.config.is_demo() { Ok(()) } else { app.stats.flush() })
         .await;
+    steps.run("use of the API", |app, s| Ok(api_tokens::service::settle(app, s, false)?)).await;
     steps.run("punctuality", |app, store| Ok(app.punctuality.flush(store)?)).await;
     // A replay stays in its month, whatever the date of the computer.
     let day = local_day(now);

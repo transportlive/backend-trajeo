@@ -39,12 +39,14 @@ pub fn router(app: Arc<App>) -> Router {
         accounts::controller::routes(),
         addresses::controller::routes(),
         alerts::controller::routes(),
+        api_tokens::controller::routes(),
         carriers::controller::routes(),
         commutes::controller::routes(),
         dashboard::controller::routes(),
         departures::controller::routes(),
         favorites::controller::routes(),
         history::controller::routes(),
+        mcp::controller::routes(),
         moderation::controller::routes(),
         network::controller::routes(),
         network_statistics::controller::routes(),
@@ -80,6 +82,8 @@ pub fn router(app: Arc<App>) -> Router {
             ApiError::new(StatusCode::METHOD_NOT_ALLOWED, "bad_request", "method not allowed")
         })
         .layer(CatchPanicLayer::custom(error::on_panic))
+        // Before every route: an API token opens those of its list only.
+        .layer(axum::middleware::from_fn_with_state(app.clone(), api_tokens::access::gate))
         .layer(axum::middleware::from_fn_with_state(app.core(), guard::guard))
         .layer(cors(&app))
         // Probes skip limits and logs.

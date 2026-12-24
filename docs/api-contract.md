@@ -312,6 +312,20 @@ Account required; only the owner can read them (404 `not_found` for anyone else)
 - `GET /v1/open/datasets` -> downloadable aggregates (per route, stop and hour) with licence, attribution and period. A month is published once, from the second day of the next month: successive versions of a month in progress would reveal single passages. Raw position history is not published.
 - `GET /v1/openapi.json`
 
+## Access for developers and AI agents (v1.4)
+
+Guide for users, with the units, limits and measures: `developers.md`.
+
+- **API tokens** (`nvb_` + 43 characters) read public data only, on the routes that `GET /v1/developers` lists. Every other route answers 403 `forbidden`. They are not session tokens: neither kind works in the place of the other. Unknown, expired, revoked or malformed: 401 with `WWW-Authenticate: Bearer`.
+- `GET /v1/developers` (public) -> `{enabled,unitsPerMinute,unitsPerDay,tokensPerAccount,tokenDays:[int],endpoints:[{method,path,units}]}`. `enabled:false`: the server offers no tokens, and the routes below give 404 `feature_disabled`.
+- `GET /v1/me/api-tokens` (session) -> `{items:[ApiToken],usage:{today,perDay,perMinute,resetsAt}}`, in units.
+- `POST /v1/me/api-tokens` `{name,days,currentPassword}` -> 201 `ApiToken` + `token`, the only time that the secret is given. `name` 1 to 60 characters, `days` one of `tokenDays`. Wrong password: 403 `invalid_credentials`. Already `tokensPerAccount` active: 409 `conflict`.
+- `DELETE /v1/me/api-tokens/{id}` -> 204, at once.
+- `ApiToken` = `{id,name,prefix,createdAt,expiresAt,expired,lastUsedDate?}`. An expired token stays in the list for 30 days.
+- A change of password and the deletion of the account remove every token. `GET /v1/me/export` holds `apiAccess:{tokens:[ApiToken],usage:{date,units}?}`, never a secret.
+- Limits are per account, in units: 60 per minute and 5,000 per day by default, plus 600 per minute for all the accounts (503 `unavailable`). They come on top of the limits per address, which a token does not raise. Headers on every answer to a token: `X-RateLimit-Limit|Remaining|Reset`, `X-RateLimit-Day-Limit|Remaining|Reset`, `X-Data-License`, `X-Data-Attribution`.
+- `POST /v1/mcp`: Model Context Protocol, "Streamable HTTP" without stream or session, API token required. Revisions 2026-07-28, 2025-11-25 and 2025-06-18. An `Origin` header must be one of `CORS_ORIGINS`, else 403. `GET` and `DELETE`: 405.
+
 ## Operations
 
 - `GET /healthz` (process up), `GET /readyz` (timetable loaded and at least one carrier fresh).

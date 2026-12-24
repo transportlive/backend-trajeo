@@ -80,11 +80,11 @@ struct KnownDevice {
     last_sign_in_date: String,
 }
 
-/// `F`, `Z` and `C` = a favourite, a zone and a commute, described by their own
-/// modules.
+/// `F`, `Z`, `C` and `A` = a favourite, a zone, a commute and the access with
+/// tokens, described by their own modules.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Export<F, Z, C> {
+pub struct Export<F, Z, C, A> {
     exported_at: i64,
     user: Account,
     terms_accepted_at: i64,
@@ -92,6 +92,7 @@ pub struct Export<F, Z, C> {
     favorites: Vec<F>,
     zones: Vec<Z>,
     commutes: Vec<C>,
+    api_access: A,
     dashboard: Option<Value>,
     devices: Vec<DeviceCopy>,
     progress: ProgressCopy,
@@ -104,13 +105,14 @@ pub struct Export<F, Z, C> {
     recent_confirmations: Vec<String>,
 }
 
-impl<F, Z, C> Export<F, Z, C> {
+impl<F, Z, C, A> Export<F, Z, C, A> {
     pub fn new(
         now: i64,
         held: Holdings,
         favorites: Vec<F>,
         zones: Vec<Z>,
         commutes: Vec<C>,
+        api_access: A,
     ) -> Self {
         let Holdings { user, activity, progress, .. } = held;
         let devices = held.devices.into_iter();
@@ -134,6 +136,7 @@ impl<F, Z, C> Export<F, Z, C> {
             favorites,
             zones,
             commutes,
+            api_access,
             dashboard: held.dashboard.and_then(|text| serde_json::from_str(&text).ok()),
             devices: devices
                 .map(|d| DeviceCopy { push_token: d.push_token, platform: d.platform })
