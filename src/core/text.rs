@@ -8,6 +8,9 @@ use std::borrow::Cow;
 pub fn is_deceptive(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{feff}')
+        // Letters and signs drawn as nothing: joiner, Hangul fillers, empty Braille.
+        || matches!(c, '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{2800}')
+        || matches!(c, '\u{3164}' | '\u{ffa0}')
         || ('\u{2028}'..='\u{202e}').contains(&c)
         || ('\u{2060}'..='\u{206f}').contains(&c)
         || ('\u{e0000}'..='\u{e007f}').contains(&c)
@@ -128,6 +131,9 @@ mod tests {
         assert_eq!(shown("a\r\nb\u{202e}c\u{1b}[31m\0\td\u{2028}e"), "a\nbc[31m d\ne");
         assert_eq!(masked_email("someone@town.example"), "so***@town.example");
         assert_eq!(masked_email("a@town.example"), "***@town.example");
+        for c in "\u{34f}\u{115f}\u{1160}\u{2800}\u{3164}\u{ffa0}".chars() {
+            assert!(is_deceptive(c), "{c:?}");
+        }
         assert_eq!(shown_line("Gare\ndu \u{2066}Midi\u{200b}\n"), "Gare du Midi");
     }
 

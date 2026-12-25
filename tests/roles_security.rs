@@ -211,9 +211,11 @@ async fn an_admin_neither_hides_nor_removes_another() {
 #[tokio::test]
 async fn a_name_is_what_its_reader_sees() {
     let bench = Bench::new();
-    for (field, value) in
-        [("displayName", "Jean\u{202e}einomel\u{202c}"), ("email", "a\u{202e}b@example.org")]
-    {
+    for (field, value) in [
+        ("displayName", "Jean\u{202e}einomel\u{202c}"),
+        ("displayName", "\u{3164}\u{2800}\u{115f}\u{1160}"),
+        ("email", "a\u{202e}b@example.org"),
+    ] {
         let mut body = registration("eve");
         body[field] = json!(value);
         bench.post("/v1/auth/register", body).await.expect(400);
