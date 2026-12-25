@@ -1,11 +1,12 @@
 //! Boards for their owner, and what a screen receives.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Serialize, Serializer};
 use serde_json::value::RawValue;
 
-use super::model::{Board, Content, Theme};
+use super::model::{Board, Content, Language, Theme};
 use crate::core::time::format_day;
 
 /// The JSON as it was written once for all.
@@ -66,6 +67,7 @@ pub struct NewLink {
 pub struct Shown {
     pub name: String,
     pub theme: Theme,
+    pub language: Language,
     #[serde(serialize_with = "written")]
     pub data: Arc<RawValue>,
 }
@@ -206,6 +208,10 @@ pub struct AlertItem {
     pub id: String,
     pub carrier_id: &'static str,
     pub header: String,
+    pub language: Option<String>,
+    /// By language, for a screen that shows them in turn.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<&'static str, String>,
     /// Those of the board, some of them.
     pub route_ids: Vec<String>,
 }

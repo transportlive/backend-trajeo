@@ -35,6 +35,8 @@ pub enum Content {
         kinds: Vec<String>,
         #[serde(default)]
         theme: Theme,
+        #[serde(default)]
+        language: Language,
     },
     /// The state of a network, of some lines or of a depot.
     Watch {
@@ -50,6 +52,8 @@ pub enum Content {
         widgets: Vec<Widget>,
         #[serde(default)]
         theme: Theme,
+        #[serde(default)]
+        language: Language,
     },
 }
 
@@ -82,6 +86,29 @@ pub enum Theme {
     Dark,
 }
 
+/// Of the screen, whatever that of its owner. `Turns`: one after the other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Language {
+    #[default]
+    Fr,
+    Nl,
+    En,
+    Turns,
+}
+
+impl Language {
+    /// The languages that the screen shows.
+    pub fn shown(self) -> &'static [&'static str] {
+        match self {
+            Self::Fr => &["fr"],
+            Self::Nl => &["nl"],
+            Self::En => &["en"],
+            Self::Turns => &["fr", "nl", "en"],
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Widget {
@@ -112,7 +139,16 @@ impl Content {
     pub fn question(&self) -> Self {
         let mut question = self.clone();
         match &mut question {
-            Self::Departures { theme, .. } | Self::Watch { theme, .. } => *theme = Theme::Auto,
+            Self::Departures { theme, language, .. } => {
+                (*theme, *language) = (Theme::Auto, Language::Fr);
+            }
+            Self::Watch { theme, language, widgets, .. } => {
+                *theme = Theme::Auto;
+                // Only the operators write in several languages.
+                if !widgets.contains(&Widget::Alerts) {
+                    *language = Language::Fr;
+                }
+            }
         }
         question
     }

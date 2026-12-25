@@ -182,8 +182,9 @@ pub async fn display(app: &Arc<App>, client: &Client, secret: Option<&str>) -> A
     app.limiter.check(Rule::DisplayTotal, &board.id).map_err(ApiError::rate_limited)?;
     app.displays.note(&board.id, now);
     let data = figures(app, &board.content).await?;
-    let (Content::Departures { theme, .. } | Content::Watch { theme, .. }) = board.content;
-    Ok(Shown { name: board.name, theme, data })
+    let (Content::Departures { theme, language, .. } | Content::Watch { theme, language, .. }) =
+        board.content;
+    Ok(Shown { name: board.name, theme, language, data })
 }
 
 pub fn exported(store: &Database, user_id: &str) -> StoreResult<Vec<BoardView>> {

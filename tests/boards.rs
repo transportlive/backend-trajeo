@@ -167,6 +167,7 @@ async fn a_screen_only_has_the_secret_of_its_link() {
     let other = owner(&bench, "other", Kind::Merchant).await;
     let mut content = stops(&["tec:B"]);
     content["theme"] = json!("dark");
+    content["language"] = json!("nl");
     let body = json!({"name": " Vitrine ", "content": content});
     let made = bench.post_as(&shop, "/v1/me/boards", body).await.expect(201);
     assert_eq!((&made["name"], &made["link"]), (&json!("Vitrine"), &Value::Null));
@@ -191,6 +192,7 @@ async fn a_screen_only_has_the_secret_of_its_link() {
     assert_eq!(answer.headers[header::CACHE_CONTROL], "no-store");
     let shown = answer.expect(200);
     assert_eq!((&shown["name"], &shown["theme"]), (&json!("Vitrine"), &json!("dark")));
+    assert_eq!(shown["language"], "nl");
     assert!(!shown["data"]["departures"].as_array().unwrap().is_empty());
     let mine = bench.get_as(&shop, &path).await.expect(200);
     assert_eq!(mine["link"]["on"], true);

@@ -178,7 +178,7 @@ impl Desk<'_> {
         Detours { items: items.collect(), count }
     }
 
-    fn alerts(&mut self) -> Alerts {
+    fn alerts(&mut self, languages: &[&'static str]) -> Alerts {
         let (t, now) = (&self.state.timetable, self.now);
         let concerns = |alert: &crate::carriers::model::Alert| {
             if !alert.routes.is_empty() {
@@ -197,7 +197,11 @@ impl Desk<'_> {
         let items = found.iter().take(LISTED).map(|alert| AlertItem {
             id: alert.id.clone(),
             carrier_id: alert.carrier,
-            header: alert.header.get("fr").to_owned(),
+            header: alert.header.get(languages[0]).to_owned(),
+            language: alert.header.language(languages[0]),
+            headers: (languages.iter().filter(|_| languages.len() > 1))
+                .map(|l| (*l, alert.header.get(l).to_owned()))
+                .collect(),
             route_ids: self.names(alert.routes.iter().map(String::as_str)),
         });
         Alerts { items: items.collect(), count: found.len() }
@@ -240,6 +244,7 @@ pub fn compute(app: &App, content: &Content, stop: &AtomicBool) -> ApiResult<Arc
         Content::Departures { .. } => ("departures", &[Widget::Departures][..]),
         Content::Watch { widgets, .. } => ("watch", widgets.as_slice()),
     };
+    let (Content::Departures { language, .. } | Content::Watch { language, .. }) = content;
     let has = |widget: Widget| widgets.contains(&widget);
     let departures = has(Widget::Departures).then(|| {
         let is_line = |route: u32| desk.scope.has_line(t, route);
@@ -268,7 +273,7 @@ pub fn compute(app: &App, content: &Content, stop: &AtomicBool) -> ApiResult<Arc
     let delays = has(Widget::Delays).then(|| desk.delays());
     let cancelled = has(Widget::Cancelled).then(|| desk.cancelled());
     let detours = has(Widget::Detours).then(|| desk.detours());
-    let alerts = has(Widget::Alerts).then(|| desk.alerts());
+    let alerts = has(Widget::Alerts).then(|| desk.alerts(language.shown()));
     let subject = match content {
         Content::Watch { carriers, route_ids, .. } => (carriers.as_slice(), route_ids.as_slice()),
         Content::Departures { .. } => (&[][..], &[][..]),

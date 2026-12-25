@@ -37,6 +37,7 @@ pub struct NoticeView {
     pub carrier_id: &'static str,
     pub header: String,
     pub description: String,
+    pub language: Option<String>,
     pub url: Option<String>,
     /// The operator names a stop of this very place.
     pub same_place: bool,

@@ -57,7 +57,7 @@ fn area(area: Area, most: f64) -> ApiResult<Area> {
 
 fn check(content: Content) -> ApiResult<Content> {
     Ok(match content {
-        Content::Departures { place, route_ids, kinds, theme } => Content::Departures {
+        Content::Departures { place, route_ids, kinds, theme, language } => Content::Departures {
             place: match place {
                 Place::Stops { stop_ids } if stop_ids.is_empty() => {
                     return Err(ApiError::bad_request("stopIds: one stop at least"));
@@ -70,8 +70,9 @@ fn check(content: Content) -> ApiResult<Content> {
             route_ids: ids("routeIds", &route_ids, MAX_LINES)?,
             kinds: ids("kinds", &kinds, MAX_KINDS)?,
             theme,
+            language,
         },
-        Content::Watch { carriers, route_ids, stop_ids, area: place, widgets, theme } => {
+        Content::Watch { carriers, route_ids, stop_ids, area: place, widgets, theme, language } => {
             let has_subject = !(carriers.is_empty()
                 && route_ids.is_empty()
                 && stop_ids.is_empty()
@@ -95,6 +96,7 @@ fn check(content: Content) -> ApiResult<Content> {
                 area: place.map(|place| area(place, MAX_RADIUS)).transpose()?,
                 widgets: chosen,
                 theme,
+                language,
             }
         }
     })
