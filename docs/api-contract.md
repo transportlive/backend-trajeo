@@ -477,6 +477,7 @@ HTML, not JSON. Read by the web server of the site, which shows them on its own 
 | Address | Answer |
 |---|---|
 | `GET /pages/{language}/…` | an HTML page. `301` to its present address, `404` unknown, `410` gone |
+| `GET /pages/preview/stop/{id}` | lines of `<head>` for the page of a shared stop; `404`, empty, when it is unknown |
 | `GET /pages/robots.txt` | rules for the robots, from `SITE_URL` and `ROBOTS_*` |
 | `GET /pages/sitemap.xml`, `GET /pages/sitemaps/{part}.xml` | list of the pages; `404` when the site may not be indexed |
 | `GET /pages/llms.txt` | short guide for assistants; `404` likewise |
