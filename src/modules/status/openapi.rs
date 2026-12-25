@@ -80,6 +80,14 @@ const OPERATIONS: &[Operation] = &[
         "",
     ),
     op("get", "/v1/alerts/{id}", Public, "One service alert", "lang", ""),
+    op(
+        "get",
+        "/v1/disruptions",
+        Public,
+        "Alerts in force and cancelled trips of some routes",
+        "!routes",
+        "",
+    ),
     op("get", "/v1/history/range", Public, "Period that can be replayed", "", ""),
     op(
         "get",

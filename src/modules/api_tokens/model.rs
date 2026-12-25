@@ -60,6 +60,7 @@ pub const OPEN: &[(&str, &str, u32)] = &[
     ("POST", "/v1/geocode/reverse", 1),
     ("GET", "/v1/alerts", 1),
     ("GET", "/v1/alerts/{id}", 1),
+    ("GET", "/v1/disruptions", 1),
     ("GET", "/v1/detours", 2),
     ("GET", "/v1/detours/{id}", 1),
     ("GET", "/v1/traffic", 3),

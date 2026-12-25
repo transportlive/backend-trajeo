@@ -35,6 +35,24 @@ pub struct AlertList {
     pub next_cursor: Option<String>,
 }
 
+/// What a rider should know about a line before trusting it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Disruption {
+    pub route_id: String,
+    /// Alerts in force.
+    pub alerts: u32,
+    /// Trips of today that will not run, or did not.
+    pub cancelled: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisruptionList {
+    pub feed_time: i64,
+    pub items: Vec<Disruption>,
+}
+
 /// The app opens this link: nothing but https goes through, and no name before
 /// the address, which would pass for it.
 fn is_plain_link(url: &str) -> bool {

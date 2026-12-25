@@ -147,6 +147,23 @@ async fn alerts_can_be_filtered() {
     assert_eq!(bench.get("/v1/alerts?cursor=x").await.code(), "bad_request");
 }
 
+/// Two alerts at most would be read one by one: here only their number, for many lines.
+#[tokio::test]
+async fn the_state_of_followed_lines_counts_alerts_and_cancelled_trips() {
+    let bench = Bench::populated();
+    let list = bench.get("/v1/disruptions?routes=tec:R1,tec:R2,tec:none").await.expect(200);
+    assert_eq!(
+        list["items"],
+        json!([
+            {"routeId": "tec:R1", "alerts": 1, "cancelled": 1},
+            {"routeId": "tec:R2", "alerts": 0, "cancelled": 0},
+        ])
+    );
+    assert_eq!(bench.get("/v1/disruptions").await.code(), "bad_request");
+    let many = vec!["tec:R1"; 51].join(",");
+    assert_eq!(bench.get(&format!("/v1/disruptions?routes={many}")).await.code(), "bad_request");
+}
+
 #[tokio::test]
 async fn plan_with_a_change() {
     let bench = Bench::new();

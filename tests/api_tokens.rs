@@ -109,7 +109,7 @@ async fn creating_needs_the_password_and_has_bounds() {
 }
 
 /// What a token may open, written here again on purpose.
-const OPEN: [(&str, &str); 32] = [
+const OPEN: [(&str, &str); 33] = [
     ("get", "/v1/alerts"),
     ("get", "/v1/alerts/{id}"),
     ("get", "/v1/carriers"),
@@ -119,6 +119,7 @@ const OPEN: [(&str, &str); 32] = [
     ("get", "/v1/detours"),
     ("get", "/v1/detours/{id}"),
     ("get", "/v1/developers"),
+    ("get", "/v1/disruptions"),
     ("get", "/v1/history/range"),
     ("get", "/v1/open/datasets"),
     ("get", "/v1/open/datasets/{file}"),

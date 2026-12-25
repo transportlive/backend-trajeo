@@ -196,6 +196,7 @@ Announcement {notice:Notice,since?,routeIds,stops}
 - `GET /v1/search?q=` -> routes and stops, accent-insensitive. When no stop matches every word as typed, words of 4 letters and more may hold one typing mistake, and those of 8 and more two; numbers never. The words `gare`, `station`, `train`, `trein`, `SNCB`, `NMBS`, `bahnhof`, `metro` and the like also tell the kind of stop, in any place in the query and with `de`, `du`, `d'` or `van` ignored: "gare de Mons" and "Mons SNCB" find the railway station "Mons", then the stops whose own name holds such a word. `POST /v1/geocode` and the tool `find_stop` follow the same rule. For equal words, railway stations come first, then the metro, then the stops where most vehicles call, there and within walking distance. A place appears once for each carrier. 503 `unavailable` when the server is busy.
 - `GET /v1/alerts?routeId=&stopId=&state=active|upcoming|all&lang=&cursor=&limit=`, active alerts by default, 100 a page and 500 at most
 - `GET /v1/alerts/{id}?lang=` -> `Alert`, whatever its period. 404 once the operator has withdrawn it.
+- `GET /v1/disruptions?routes=` -> `{feedTime,items:[{routeId,alerts,cancelled}]}`: number of alerts in force and of trips of today that are cancelled, for at most 50 routes. Unknown routes are left out. An older server answers 404: the state of the lines is then unknown, not calm.
 
 ## Network statistics (v1.3)
 
