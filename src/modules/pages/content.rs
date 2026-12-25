@@ -209,10 +209,11 @@ fn mcp(l: Language, api: Option<&str>) -> String {
             "Hij leest alleen. Er is een gratis token nodig, dat u in een account aanmaakt.",
             "It only reads. It needs a free token, made in an account.",
         ),
-        l.of("Créer un jeton", "Een token aanmaken (in het Frans)", "Make a token (in French)"),
+        l.of("Créer un jeton", "Een token aanmaken", "Make a token"),
     );
+    let asked = l.of("", "?lang=nl", "?lang=en");
     format!(
-        "<p>{address} <code>{api}{path}</code>. {token}</p><p><a href=\"/developers\">{more}</a></p>"
+        "<p>{address} <code>{api}{path}</code>. {token}</p><p><a href=\"/developers{asked}\">{more}</a></p>"
     )
 }
 
@@ -296,7 +297,7 @@ pub fn document(page: &Fixed, l: Language, f: &Figures) -> Document {
     let button = || {
         let target = page.field(l, "app");
         let (path, text) = target.split_once(' ').unwrap_or_default();
-        views::app_button(path, text)
+        views::app_button(l, path, text)
     };
     let block = |name: &str| match name {
         "button" => button(),
@@ -348,10 +349,6 @@ mod tests {
                 assert!(page.updated(l).is_some() && page.text(l).contains("\n---\n"));
                 assert!(page.title(l).chars().count() <= 85, "{}", page.title(l));
                 assert!(!page.text(l).contains("<h1"), "the title is the only one");
-                // Nobody who does not read French should be surprised by the app.
-                let french = l.of("", "Frans", "French");
-                let opens_app = !page.field(l, "app").is_empty();
-                assert!(!opens_app || page.text(l).contains(french) || at == 4, "{at} {l:?}");
             }
         }
     }

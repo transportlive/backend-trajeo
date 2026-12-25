@@ -153,6 +153,7 @@ pub fn page(
     }
     body += "</p>";
     body += &app_button(
+        l,
         "/",
         l.of("Ouvrir la carte en direct", "Open de live kaart", "Open the live map"),
     );

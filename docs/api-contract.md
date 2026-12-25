@@ -170,7 +170,7 @@ Detour       {id,demo,state,confidence:"high"|"medium",since,lastSeen,ended?,veh
               ways:[{state,path,skipped,lines:[{routeId,direction,headsign}]}],
               stops:[{id,name,lat,lon,routeIds}],notices:[Notice],
               passages?:[{tripId,afterStopId?,beforeStopId?,missedStopIds}]}
-Notice       {alertId,carrierId,header,description,url?,samePlace}
+Notice       {alertId,carrierId,header,description,language,url?,samePlace}
 Announcement {notice:Notice,since?,routeIds,stops}
 ```
 
@@ -188,6 +188,7 @@ Announcement {notice:Notice,since?,routeIds,stops}
 
 - `GET /v1/config` -> what the app needs at start-up (see the shapes below).
 - `GET /v1/routes` -> `{version, items:[{index,id,shortName,longName,color,textColor,type,kind}]}`. Strong ETag; the app caches it by the ETag, which also changes when the shape of the answer does. `index` is valid for that `version` only.
+- `GET /v1/names?lang=` -> `{language,names:{"Namur Gare":"Namen Station"}}`: the names of stops, of destinations and of lines that the operators write otherwise in this language (`nl`, `en`, `de`; empty for `fr`). Every other answer keeps the name of the timetable, and a client replaces it when it shows it. A name that two operators translate in two ways is left out. Strong ETag.
 - `GET /v1/routes/{id}` -> route, directions `[{directionId,headsign,shape?,stops:[...]}]` (`shape` is an encoded polyline, precision 5; null when the carrier publishes none: join the stops), active alerts, live vehicle count.
 - `GET /v1/stops?bbox=` (at most 500; `truncated:true` when cut) and `GET /v1/stops/{id}`.
 - **One station per place**: the platforms of a carrier that have the same name, once "perron 7" or "Quai B" is taken off, and lie within 300 m of the next one, belong to one station. When the operator publishes none for the whole place, the server makes one, `<carrier>:place-<id of a member>`. `platform` then holds the "7" or the "B", and `name` no longer does. The ids of the former stations of a single platform remain valid in every path, but are not listed any more.
@@ -195,6 +196,7 @@ Announcement {notice:Notice,since?,routeIds,stops}
 - `GET /v1/stops/{id}/departures?limit=` -> `{feedTime,items:[{routeId,tripId,headsign,scheduled,expected,cancelled,live,vehicleHandle,stopId}]}`. For a station, departures of all its platforms are merged. `cancelled` is also true when only this stop is skipped; such an entry is sorted by its scheduled time and `expected` is null. A trip without a bus on the map leaves the list one minute after its expected time.
 - `GET /v1/search?q=` -> routes and stops, accent-insensitive. When no stop matches every word as typed, words of 4 letters and more may hold one typing mistake, and those of 8 and more two; numbers never. The words `gare`, `station`, `train`, `trein`, `SNCB`, `NMBS`, `bahnhof`, `metro` and the like also tell the kind of stop, in any place in the query and with `de`, `du`, `d'` or `van` ignored: "gare de Mons" and "Mons SNCB" find the railway station "Mons", then the stops whose own name holds such a word. `POST /v1/geocode` and the tool `find_stop` follow the same rule. For equal words, railway stations come first, then the metro, then the stops where most vehicles call, there and within walking distance. A place appears once for each carrier. 503 `unavailable` when the server is busy.
 - `GET /v1/alerts?routeId=&stopId=&state=active|upcoming|all&lang=&cursor=&limit=`, active alerts by default, 100 a page and 500 at most
+- `Alert.language`: the language in which `header` and `description` really are. The operator may have written another one than the one asked for: say so to the reader, and set it on the text for a screen reader.
 - `GET /v1/alerts/{id}?lang=` -> `Alert`, whatever its period. 404 once the operator has withdrawn it.
 - `GET /v1/disruptions?routes=` -> `{feedTime,items:[{routeId,alerts,cancelled}]}`: number of alerts in force and of trips of today that are cancelled, for at most 50 routes. Unknown routes are left out. An older server answers 404: the state of the lines is then unknown, not calm.
 
@@ -337,18 +339,18 @@ A board is shown by a television through a link that opens it and nothing else.
 - `POST /v1/me/boards` `{name,content}` -> 201 `Board`; `GET|PUT|DELETE /v1/me/boards/{id}`. 403 when the kind may not have this content, 409 `conflict` past the limit (also for the link of a board above it: an account that lost its kind only shows its oldest boards), 404 `unknown_line`, `unknown_stop`. Another person's board: 404.
 - `POST /v1/me/boards/preview` `{content}` -> `{data:BoardData}`, nothing is saved.
 - `POST /v1/me/boards/{id}/link` -> 201 `{secret,board}`: `dsp_` + 43 characters, given this once, kept as a hash. It replaces the former one, which stops at once. `DELETE` -> 204. A link that no screen used for 365 days is removed.
-- `GET /v1/display` with `Authorization: Bearer <secret>` -> `{name,theme,data:BoardData}`. 401 `link_ended`: unknown, replaced, cut, or its owner is suspended or may not have it any more. The page of the app takes the secret after the `#` of its address, which no browser sends to a server: it is in no address of a request, hence in no log. Ask every 15 seconds.
+- `GET /v1/display` with `Authorization: Bearer <secret>` -> `{name,theme,language,data:BoardData}`. 401 `link_ended`: unknown, replaced, cut, or its owner is suspended or may not have it any more. The page of the app takes the secret after the `#` of its address, which no browser sends to a server: it is in no address of a request, hence in no log. Ask every 15 seconds.
 - `content` is one of
   - `{type:"departures",place,routeIds,kinds,theme}` with `place` = `{type:"stops",stopIds}` (1 to 8) or `{type:"area",name,lat,lon,radiusMeters}` (100 to 1,000 m, the 40 nearest platforms);
   - `{type:"watch",carriers,routeIds,stopIds,area?,widgets,theme}`: at least one carrier, line, stop or area; `area` 100 to 5,000 m; `widgets` 1 to 7 of `vehicles`, `delays`, `cancelled`, `detours`, `alerts`, `departures`, `punctuality`.
-  - `routeIds` 60 at most, empty = every line; `theme`: `auto`, `light` or `dark`.
+  - `routeIds` 60 at most, empty = every line; `theme`: `auto`, `light` or `dark`; `language`: `fr` (default), `nl`, `en`, or `turns` for a screen that shows the three one after the other.
 - **A depot** is an `area` with a name, and the lines that the person picks. The open data of the four carriers link no line, trip or vehicle to a depot (GTFS archives of December 2026: some stops are named "Dépôt" or "Stelplaats", nothing more). The service does not guess.
 - **Where an area is.** Everything about an `area` is measured from the middle of a square of about 50 m that holds its centre, and `distanceMeters` is a multiple of 50. Nothing in the answer depends on the exact centre, so a link that is spread does not give more than this square.
 - `BoardData` = `{type,time,feedTime,demo,silentCarriers,missing,lines:[Route],stops:[{id,name,distanceMeters?}]}` + the parts asked for. `silentCarriers` have no fresh data: their times are those of the timetable. `missing` counts lines and stops that left the timetable.
   - `departures:[Departure]`, 20 at most.
   - `vehicles:{total,estimated,near?,byCarrier:[{carrierId,vehicles}]}`; `near`: inside the area.
   - `delays:{known,early,onTime,late,veryLate,lines:[{routeId,vehicles,late,medianDelay}]}`: under -60 s, up to 180 s, up to 600 s, beyond. 8 lines at most.
-  - `cancelled:{count,items:[{routeId,headsign,from,scheduled}]}`, `detours:{count,items:[{id,since,routeIds,missedStops,missedCount}]}`, `alerts:{count,items:[{id,carrierId,header,routeIds}]}`, 8 items at most.
+  - `cancelled:{count,items:[{routeId,headsign,from,scheduled}]}`, `detours:{count,items:[{id,since,routeIds,missedStops,missedCount}]}`, `alerts:{count,items:[{id,carrierId,header,language,headers?,routeIds}]}`, in the language of the board; `headers` = `{fr,nl,en}` only for `turns`, 8 items at most.
   - `punctuality:[{carrierId?,routeId?,from,to,onTimeShare?,medianDelay?}]`: the last 7 days counted, for the lines chosen (10 at most) or else the carriers.
   - No vehicle, no block and no driver: a board gives totals and lines.
 

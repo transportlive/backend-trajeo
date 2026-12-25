@@ -2,6 +2,12 @@
 
 The app is drawn by JavaScript: a robot that does not run it saw one empty page, the same for every address. The module `pages` writes small HTML pages from the timetable. What the owner has to do is in `docs/visibility.md` of the app.
 
+## Links to the app
+
+A page in Dutch or English opens the app with `?lang=nl` or `?lang=en`. The app keeps it for this visit only: the page of a stop is in the language of its operator, which is not always that of its reader. What the reader chose in the app wins.
+
+The first page of the site, `/`, is the app: the web image serves it in the language of the browser. It is the `x-default` of `/fr/`, `/nl/` and `/en/`; the other pages keep English there.
+
 ## 1. Why here, and not in the app
 
 | Way | Why not, or why |

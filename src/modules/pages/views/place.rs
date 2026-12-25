@@ -149,6 +149,7 @@ pub fn page(
     let mut body = format!("<h1>{}{} {what}</h1>", Esc(&f.name), l.of(" :", ":", ":"));
     body += &lead(l, f, days);
     body += &app_button(
+        l,
         &f.app_path,
         l.of(
             "Voir les prochains départs en direct",

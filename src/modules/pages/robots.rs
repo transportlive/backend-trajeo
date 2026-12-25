@@ -82,7 +82,7 @@ pub fn llms(site: &Site, carriers: &[&str]) -> Option<String> {
     Some(format!(
         "# {APP_NAME}\n\n\
          > Independent live map of public transport in Belgium: {}. Not affiliated with the \
-         operators. The app is in French; these pages are in French, Dutch and English.\n\n\
+         operators. The app and these pages are in French, Dutch and English.\n\n\
          Positions marked `estimated` are computed from the timetable and the announced delay, \
          never measured. Say so when you repeat them, and name the operator and the time of the data.\n\n\
          ## Data\n\n{data}{api}\n## Pages\n\n{}\n\

@@ -171,8 +171,14 @@ pub fn line_sign(l: Language, sign: &Sign) -> String {
 }
 
 /// To the live screens of the app: search engines have nothing to do there.
-pub fn app_button(path: &str, text: &str) -> String {
-    format!("<p><a class=\"button\" rel=\"nofollow\" href=\"{}\">{}</a></p>", Esc(path), Esc(text))
+/// The app then opens in the language of the page, unless the person chose another one.
+pub fn app_button(l: Language, path: &str, text: &str) -> String {
+    let asked = l.of("", "?lang=nl", "?lang=en");
+    format!(
+        "<p><a class=\"button\" rel=\"nofollow\" href=\"{}{asked}\">{}</a></p>",
+        Esc(path),
+        Esc(text)
+    )
 }
 
 /// `05:12`; after midnight, the clock of the next day.

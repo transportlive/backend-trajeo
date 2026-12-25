@@ -61,6 +61,7 @@ pub fn page(f: &LineFacts, days: &[Option<Day>; 3], is_indexed: bool, updated: D
     let mut body = format!("<h1>{} {}{colon} {}</h1>", Esc(&name), Esc(carrier), Esc(&f.long_name));
     body += &lead(l, f, &name, days);
     body += &app_button(
+        l,
         &f.app_path,
         l.of(
             "Suivre la ligne en direct sur la carte",
