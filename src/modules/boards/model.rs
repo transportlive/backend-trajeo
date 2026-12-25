@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::televisions::model::{Asking, Television, most_televisions};
 use crate::core::time::Day;
 use crate::modules::accounts::model::Kind;
 
@@ -137,9 +138,11 @@ pub struct Board {
     /// When its display link was made, if there is one.
     pub link_created_at: Option<i64>,
     pub link_used: Option<Day>,
+    /// Those connected with a code.
+    pub televisions: Vec<Television>,
 }
 
-/// A board found by the secret of its link.
+/// A board found by the secret of its link, or of a television.
 #[derive(Debug)]
 pub struct Displayed {
     pub board: Board,
@@ -147,12 +150,17 @@ pub struct Displayed {
     pub owner_kind: Kind,
     /// How many boards of the account are older.
     pub older: u32,
+    /// The one that asks. `None`: a screen with the link.
+    pub television: Option<Asking>,
 }
 
 impl Displayed {
     /// An account that lost its kind keeps its boards, but only shows what the new one
     /// allows: the oldest ones.
     pub fn is_allowed(&self) -> bool {
-        self.board.content.is_for(self.owner_kind) && self.older < most_boards(self.owner_kind)
+        let is_among = |tv: &Asking| tv.older < most_televisions(self.owner_kind);
+        self.board.content.is_for(self.owner_kind)
+            && self.older < most_boards(self.owner_kind)
+            && self.television.as_ref().is_none_or(is_among)
     }
 }

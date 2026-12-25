@@ -110,7 +110,8 @@ impl Database {
                (SELECT COUNT(*) FROM administration_requests WHERE state = 'new'),
                (SELECT COUNT(*) FROM boards),
                (SELECT COUNT(*) FROM boards WHERE link_hash IS NOT NULL),
-               (SELECT COUNT(*) FROM api_tokens WHERE expires_at > unixepoch())",
+               (SELECT COUNT(*) FROM api_tokens WHERE expires_at > unixepoch()),
+               (SELECT COUNT(*) FROM televisions)",
             &[],
             |row| {
                 Ok(Totals {
@@ -121,6 +122,7 @@ impl Database {
                     boards: row.get(3)?,
                     links: row.get(4)?,
                     api_tokens: row.get(5)?,
+                    televisions: row.get(6)?,
                 })
             },
         )?;

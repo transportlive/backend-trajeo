@@ -106,6 +106,7 @@ pub async fn save_network_statistics(app: &Arc<App>) -> Result<()> {
 /// the error names those that failed.
 pub async fn maintain(app: &Arc<App>) -> Result<()> {
     app.limiter.purge();
+    app.television_codes.sweep(real_now());
     let mut steps = Steps { app: app.clone(), failed: Vec::new() };
     // What must disappear goes first: it also makes room on a full disk.
     purge(&mut steps).await;
@@ -133,7 +134,7 @@ async fn purge(steps: &mut Steps) {
 
     let now = real_now();
     let today = local_day(now);
-    let purges: [(&'static str, Purge); 9] = [
+    let purges: [(&'static str, Purge); 10] = [
         ("purge of the sessions", |s, now, today| s.purge_accounts(now, today)),
         ("purge of the API tokens", |s, now, today| s.purge_api_access(now, today)),
         ("purge of the notifications", |s, _, today| s.purge_notifications(today)),
@@ -144,6 +145,7 @@ async fn purge(steps: &mut Steps) {
             s.purge_administration_requests(now)
         }),
         ("purge of the display links", |s, now, today| s.purge_board_links(now, today)),
+        ("purge of the televisions", |s, now, today| s.purge_televisions(now, today)),
         ("purge of the log of the admins", |s, now, today| s.purge_admin(now, today)),
     ];
     for (name, work) in purges {

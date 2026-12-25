@@ -24,6 +24,7 @@ use crate::modules::accounts::credentials::Tokens;
 use crate::modules::addresses::AddressBook;
 use crate::modules::api_tokens::usage::Meter;
 use crate::modules::boards::screens::{Displays, Shared};
+use crate::modules::boards::televisions::codes::Codes;
 use crate::modules::detours::Detours;
 use crate::modules::history::recorder::History;
 use crate::modules::network::search::SearchIndex;
@@ -84,6 +85,8 @@ pub struct App {
     pub board_answers: Shared,
     /// The screens that are on.
     pub displays: Displays,
+    /// The televisions that show a code.
+    pub television_codes: Codes,
     /// Reads every name of the network: some milliseconds of work.
     pub search_slots: Slots,
     pub search_index: SearchIndex,
@@ -163,6 +166,7 @@ impl App {
             board_slots: Slots::new(1),
             board_answers: Shared::default(),
             displays: Displays::default(),
+            television_codes: Codes::default(),
             search_slots: Slots::new(2),
             search_index: SearchIndex::default(),
             zone_cache: ZoneCache::default(),

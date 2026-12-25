@@ -11,7 +11,7 @@ use axum::routing::{get, post};
 
 use super::dto::{BoardBody, PreviewBody};
 use super::response::{BoardList, BoardView, NewLink, Preview, Shown};
-use super::service;
+use super::{service, televisions};
 use crate::app::App;
 use crate::core::http::ApiResult;
 use crate::core::http::extract::{Client, Json};
@@ -24,6 +24,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/v1/me/boards/{id}", get(read).put(change).delete(delete))
         .route("/v1/me/boards/{id}/link", post(make_link).delete(revoke_link))
         .route("/v1/display", get(display))
+        .merge(televisions::controller::routes())
 }
 
 /// For any kind: what a person has left can always be seen and deleted.
@@ -91,12 +92,16 @@ async fn revoke_link(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The secret comes in a header: addresses are written in logs and histories.
+/// A secret comes in a header: addresses are written in logs and histories.
+pub(super) fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers.get(AUTHORIZATION).and_then(|value| value.to_str().ok()?.strip_prefix("Bearer "))
+}
+
+/// For the screens with a link and for the televisions connected with a code.
 async fn display(
     State(app): State<Arc<App>>,
     client: Client,
     headers: HeaderMap,
 ) -> ApiResult<Body<Shown>> {
-    let secret = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()?.strip_prefix("Bearer "));
-    service::display(&app, &client, secret).await.map(Body)
+    service::display(&app, &client, bearer(&headers)).await.map(Body)
 }

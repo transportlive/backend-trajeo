@@ -178,10 +178,37 @@ fn the_log_and_the_requests_of_the_version_9_stay() {
     assert_eq!(structure(&store.write()), structure(&new.write()));
 }
 
+/// The boards and their links of the version 10 stay, without any television.
+#[test]
+fn the_boards_of_the_version_10_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.db");
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(include_str!("../../../tests/fixtures/schema_v8.sql")).unwrap();
+    old.execute_batch(include_str!("migrate_9.sql")).unwrap();
+    old.execute_batch(include_str!("migrate_10.sql")).unwrap();
+    old.pragma_update(None, "user_version", 10).unwrap();
+    old.execute_batch(
+        "INSERT INTO users (id, email, password, display_name, moderator, created_at,
+                            terms_version, terms_accepted_at, last_active_day)
+         VALUES ('a', 'a@b.org', '', 'a', 0, 0, '1', 0, 1);
+         INSERT INTO boards (id, user_id, name, content, created_at, updated_at, link_hash)
+         VALUES ('x', 'a', 'Vitrine', '{}', 1, 1, x'01');",
+    )
+    .unwrap();
+    drop(old);
+    let store = Database::open(&path).unwrap();
+    let kept = "SELECT COUNT(*) FROM boards WHERE link_hash = x'01'
+        AND NOT EXISTS (SELECT 1 FROM televisions)";
+    assert_eq!(store.one(kept, &[], |r| r.get::<_, i64>(0)).unwrap(), Some(1));
+    let (_dir, new) = self::store();
+    assert_eq!(structure(&store.write()), structure(&new.write()));
+}
+
 /// What the versions after 5 added: gone from a database made older again.
 const LATER_TABLES: &str = "DROP TRIGGER accounts_are_counted;
      DROP TRIGGER active_accounts_are_counted; DROP INDEX users_kind;
-     DROP TABLE usage_days; DROP TABLE boards; DROP TABLE administration_requests;
+     DROP TABLE usage_days; DROP TABLE televisions; DROP TABLE boards; DROP TABLE administration_requests;
      DROP TABLE admin_log; DROP TABLE admin_reads; ALTER TABLE users DROP COLUMN kind;
      ALTER TABLE users DROP COLUMN suspended_at;
      DROP TABLE contributions; DROP TABLE api_tokens; DROP TABLE api_usage;

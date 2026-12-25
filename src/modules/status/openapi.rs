@@ -296,6 +296,12 @@ const OPERATIONS: &[Operation] = &[
     ),
     op("delete", "/v1/me/boards/{id}/link", User, "Revoke its display link", "", ""),
     op("get", "/v1/display", Link, "What a screen shows", "", ""),
+    op("post", "/v1/televisions", Public, "A code for a television without a board", "", ""),
+    op("get", "/v1/televisions", Link, "Secret of the display, once the code is typed", "", ""),
+    op("delete", "/v1/televisions", Link, "Let go of the board of this television", "", ""),
+    op("post", "/v1/me/televisions/code", Owner, "What shows this code", "", "!code"),
+    op("post", "/v1/me/boards/{id}/televisions", Owner, "Connect a television", "", "!code !name"),
+    op("delete", "/v1/me/boards/{id}/televisions/{television}", User, "Disconnect one", "", ""),
     op(
         "post",
         "/v1/admin/accounts/search",
@@ -457,7 +463,7 @@ static DOCUMENT: LazyLock<String> = LazyLock::new(|| {
                 "apiToken": {"type": "http", "scheme": "bearer", "bearerFormat": "trj_...",
                     "description": "API token: read-only, public data"},
                 "displayLink": {"type": "http", "scheme": "bearer", "bearerFormat": "dsp_...",
-                    "description": "Secret of a display link: one board"},
+                    "description": "Secret of a display link (dsp_) or of a television (tvd_): one board. A television that waits has another one (tvw_), which only opens /v1/televisions"},
             },
             "schemas": {"Error": {
                 "type": "object",

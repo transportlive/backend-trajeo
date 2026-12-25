@@ -126,6 +126,8 @@ pub struct Statistics {
     waiting_requests: u32,
     boards: u32,
     display_links: u32,
+    /// Connected with a code.
+    televisions: u32,
     api_tokens: u32,
     live_connections: usize,
     displays: usize,
@@ -173,6 +175,7 @@ impl Statistics {
             waiting_requests: totals.waiting_requests,
             boards: totals.boards,
             display_links: totals.links,
+            televisions: totals.televisions,
             api_tokens: totals.api_tokens,
             live_connections: live,
             displays,

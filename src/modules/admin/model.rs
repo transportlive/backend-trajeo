@@ -56,6 +56,7 @@ pub struct Totals {
     /// Boards that a screen can show without a session.
     pub links: u32,
     pub api_tokens: u32,
+    pub televisions: u32,
 }
 
 /// Names of the totals of a day. The first two are counted by the database itself.

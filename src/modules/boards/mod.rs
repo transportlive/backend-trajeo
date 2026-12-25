@@ -10,3 +10,4 @@ pub mod response;
 mod scope;
 pub mod screens;
 pub mod service;
+pub mod televisions;
