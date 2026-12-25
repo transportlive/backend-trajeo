@@ -17,6 +17,9 @@ use crate::core::config::{Config, Secret};
 
 #[derive(Clone, Serialize, PartialEq)]
 pub struct PushMessage {
+    /// Account of the person. Never sent.
+    #[serde(skip)]
+    pub user: String,
     pub to: String,
     pub title: String,
     pub body: String,
@@ -361,6 +364,7 @@ mod tests {
     fn messages(count: usize, special: &[(usize, &str)]) -> Vec<PushMessage> {
         let mut list: Vec<PushMessage> = (0..count)
             .map(|i| PushMessage {
+                user: String::new(),
                 to: format!("token-{i}"),
                 title: String::new(),
                 body: String::new(),

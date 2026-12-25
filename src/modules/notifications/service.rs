@@ -39,6 +39,7 @@ pub async fn deliver(app: &Arc<App>, letters: Vec<Letter>) -> anyhow::Result<Vec
             }
             let before = messages.len();
             messages.extend(devices[&letter.user_id].iter().map(|device| PushMessage {
+                user: letter.user_id.clone(),
                 to: device.push_token.clone(),
                 title: letter.title.clone(),
                 body: letter.body.clone(),

@@ -1,8 +1,8 @@
 //! Sends to the push services of the browsers.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -23,27 +23,74 @@ const AT_ONCE: usize = 16;
 /// Time for all of them. The rest is tried again in the next pass.
 const MOST_TIME: Duration = Duration::from_secs(25);
 const REQUEST_TIME: Duration = Duration::from_secs(10);
-/// The services down are left alone for the rest of the pass.
-const MAX_FAILURES: u32 = 8;
+/// A service that fails for this many accounts in a row is down: it is left alone for the
+/// rest of the pass. Below, only the subscriptions that fail are: whoever registers some
+/// that always fail must not stop the messages of the others.
+const MAX_FAILING: usize = 5;
 
 pub struct WebSender {
     client: reqwest::Client,
     vapid: Vapid,
     /// Of the tests: receives what is meant for the push services.
     gateway: Option<String>,
+    /// Accounts whose last message failed, with the pass: who failed last comes last.
+    late: Mutex<Late>,
 }
+
+#[derive(Default)]
+struct Late {
+    pass: u64,
+    accounts: HashMap<String, u64>,
+}
+
+/// Then all of them are forgotten: only an order is lost.
+const MOST_LATE: usize = 20_000;
 
 /// One push service during a pass.
 struct Service {
     authorization: String,
-    /// In a row.
-    failures: AtomicU32,
+    failing: Mutex<Failing>,
+}
+
+#[derive(Default)]
+struct Failing {
+    /// Since the last message that it took.
+    accounts: HashSet<String>,
+    /// Tokens of the subscriptions that failed in this pass.
+    tokens: HashSet<String>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Service {
+    fn is_left_alone(&self, message: &PushMessage) -> bool {
+        let failing = lock(&self.failing);
+        failing.accounts.len() >= MAX_FAILING || failing.tokens.contains(&message.to)
+    }
+
+    fn note(&self, message: &PushMessage, outcome: Outcome) {
+        let mut failing = lock(&self.failing);
+        match outcome {
+            Outcome::Unsent => {
+                failing.accounts.insert(message.user.clone());
+                failing.tokens.insert(message.to.clone());
+            }
+            _ => failing.accounts.clear(),
+        }
+    }
 }
 
 impl WebSender {
     /// `client` must not follow redirects: only known hosts are called.
     pub fn new(client: reqwest::Client, private_key: &str, contact: &str) -> Result<Self> {
-        Ok(Self { client, vapid: Vapid::new(private_key, contact)?, gateway: None })
+        Ok(Self {
+            client,
+            vapid: Vapid::new(private_key, contact)?,
+            gateway: None,
+            late: Mutex::default(),
+        })
     }
 
     /// `Err` holds the reason, which never says the address.
@@ -77,6 +124,30 @@ impl WebSender {
         Ok(answer.status())
     }
 
+    fn remember_late(
+        &self,
+        messages: &[PushMessage],
+        sent: &[(usize, Outcome)],
+        services: &HashMap<String, Service>,
+    ) {
+        let mut late = lock(&self.late);
+        late.pass += 1;
+        let pass = late.pass;
+        if late.accounts.len() > MOST_LATE {
+            late.accounts.clear();
+        }
+        for (message, (_, outcome)) in messages.iter().zip(sent) {
+            // Not those that nobody tried.
+            let has_failed =
+                || services.values().any(|s| lock(&s.failing).tokens.contains(&message.to));
+            if *outcome == Outcome::Accepted {
+                late.accounts.remove(&message.user);
+            } else if *outcome == Outcome::Unsent && has_failed() {
+                late.accounts.insert(message.user.clone(), pass);
+            }
+        }
+    }
+
     async fn send_one(
         &self,
         message: &PushMessage,
@@ -86,7 +157,7 @@ impl WebSender {
     ) -> Outcome {
         let Some(target) = target else { return Outcome::DeadToken };
         let service = &services[&target.endpoint.origin().ascii_serialization()];
-        if service.failures.load(Relaxed) >= MAX_FAILURES || Instant::now() >= end {
+        if service.is_left_alone(message) || Instant::now() >= end {
             return Outcome::Unsent;
         }
         let request = self.post(&target, message, &service.authorization);
@@ -105,11 +176,7 @@ impl WebSender {
             // Perhaps received: repeating it would be worse than losing it.
             Err(_) => return Outcome::Failed,
         };
-        if outcome == Outcome::Unsent {
-            service.failures.fetch_add(1, Relaxed);
-        } else {
-            service.failures.store(0, Relaxed);
-        }
+        service.note(message, outcome);
         outcome
     }
 }
@@ -137,14 +204,25 @@ impl PushSender for WebSender {
                 let origin = target.endpoint.origin().ascii_serialization();
                 if let Entry::Vacant(place) = signed.entry(origin) {
                     let authorization = self.vapid.authorization(place.key(), now)?;
-                    place.insert(Service { authorization, failures: 0.into() });
+                    place.insert(Service { authorization, failing: Mutex::default() });
                 }
             }
-            let mut work = Vec::with_capacity(messages.len());
-            for (message, target) in messages.iter().zip(targets) {
-                work.push(self.send_one(message, target, &signed, end));
+            let mut list: Vec<_> = messages.iter().zip(targets).enumerate().collect();
+            {
+                let late = lock(&self.late);
+                let failed = |user| late.accounts.get(user).copied().unwrap_or(0);
+                list.sort_by_key(|(_, (message, _))| failed(&message.user));
             }
-            Ok(stream::iter(work).buffered(AT_ONCE).collect().await)
+            let mut work = Vec::with_capacity(list.len());
+            for (at, (message, target)) in list {
+                let sending = self.send_one(message, target, &signed, end);
+                work.push(async move { (at, sending.await) });
+            }
+            let mut sent: Vec<(usize, Outcome)> =
+                stream::iter(work).buffer_unordered(AT_ONCE).collect().await;
+            sent.sort_by_key(|(at, _)| *at);
+            self.remember_late(messages, &sent, &signed);
+            Ok(sent.into_iter().map(|(_, outcome)| outcome).collect())
         })
     }
 
@@ -208,6 +286,7 @@ mod tests {
             let address = format!("https://fcm.googleapis.com/{status}");
             let subscription = Subscription::new(&address, &key, &auth).unwrap();
             PushMessage {
+                user: "one".into(),
                 to: subscription.to_token(),
                 title: "Votre bus de 7 h 42 ne roule pas".into(),
                 body: "Départ suivant".into(),
@@ -252,12 +331,47 @@ mod tests {
     async fn a_service_that_is_down_is_left_alone() {
         let (url, received) = fake().await;
         let browser = Browser::new();
-        let list: Vec<PushMessage> = (0..500).map(|_| browser.message(503)).collect();
+        let of = |user: usize| PushMessage { user: user.to_string(), ..browser.message(503) };
+        let list: Vec<PushMessage> = (0..500).map(of).collect();
         let outcomes = sender(&url).send(&list).await.unwrap();
         assert!(outcomes.iter().all(|o| *o == Outcome::Unsent));
         assert!(received.lock().unwrap().len() < 40);
         // Nothing answers at all.
         let outcomes = sender("http://127.0.0.1:1").send(&list[..20]).await.unwrap();
         assert!(outcomes.iter().all(|o| *o == Outcome::Unsent));
+    }
+
+    /// Ten subscriptions of one account always fail, and it follows many things.
+    #[tokio::test]
+    async fn one_account_does_not_hold_back_the_others() {
+        let (url, received) = fake().await;
+        let bad: Vec<Browser> = (0..10).map(|_| Browser::new()).collect();
+        let good = Browser::new();
+        let mut list: Vec<PushMessage> = (0..300).map(|n| bad[n % 10].message(429)).collect();
+        list.extend((0..5).map(|n| PushMessage { user: format!("other{n}"), ..good.message(201) }));
+        let outcomes = sender(&url).send(&list).await.unwrap();
+        assert!(outcomes[..300].iter().all(|o| *o == Outcome::Unsent));
+        assert_eq!(outcomes[300..], [Outcome::Accepted; 5]);
+        assert!(received.lock().unwrap().len() < 50, "each bad one is tried once or so");
+    }
+
+    /// Enough accounts to look like a service that is down: the others go first next time.
+    #[tokio::test]
+    async fn those_that_failed_wait_behind_the_others() {
+        let (url, _) = fake().await;
+        let bad: Vec<Browser> = (0..40).map(|_| Browser::new()).collect();
+        let good = Browser::new();
+        let mut list: Vec<PushMessage> = (0..200)
+            .map(|n| PushMessage { user: format!("bad{}", n % 40), ..bad[n % 40].message(429) })
+            .collect();
+        list.push(PushMessage { user: "good".into(), ..good.message(201) });
+        let sender = sender(&url);
+        assert_eq!(sender.send(&list).await.unwrap()[200], Outcome::Unsent);
+        // Those that nobody tried yet are not known: each pass finds some more.
+        let mut passes = 1;
+        while sender.send(&list).await.unwrap()[200] != Outcome::Accepted {
+            passes += 1;
+            assert!(passes < 8);
+        }
     }
 }
