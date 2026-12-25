@@ -79,6 +79,7 @@ const OPERATIONS: &[Operation] = &[
         "routeId stopId state carriers kinds lang cursor limit",
         "",
     ),
+    op("get", "/v1/alerts/{id}", Public, "One service alert", "lang", ""),
     op("get", "/v1/history/range", Public, "Period that can be replayed", "", ""),
     op(
         "get",

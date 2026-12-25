@@ -1,8 +1,10 @@
 //! Which departure to take to arrive on time 9 times out of 10.
 //!
 //! The candidates are the departures of the next day of the commute, today
-//! included until the last of them has left, in the current timetable. Each is judged by what was measured at the arrival stop
-//! for the same line at the same scheduled minute, on the same weekdays.
+//! included until the last of them has left, in the current timetable. Each is
+//! judged by what was measured at the arrival stop for the same line at the same
+//! scheduled minute, on the same weekdays. A holiday has a timetable of its own,
+//! which was hardly measured: the next usual day is then taken instead.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -108,14 +110,15 @@ impl Commute {
         let is_open = |day: Day, departures: &BTreeSet<Departure>| {
             departures.last().is_some_and(|d| day > today || d.leaves >= local_minutes(now))
         };
-        let next = (today..today + HORIZON)
+        let ahead: Vec<_> = (today..today + HORIZON)
             .filter(|d| self.includes(*d))
             .map(|day| (day, self.departures(t, day)))
-            .find(|(day, departures)| is_open(*day, departures));
-        let departures = next.as_ref().map(|(_, d)| d.clone()).unwrap_or_default();
+            .filter(|(day, departures)| is_open(*day, departures))
+            .collect();
 
         // Nothing is kept about the other lines of the arrival stop.
-        let routes: HashSet<&str> = departures.iter().map(|d| d.route.as_str()).collect();
+        let routes: HashSet<&str> =
+            ahead.iter().flat_map(|(_, d)| d).map(|d| d.route.as_str()).collect();
         let first = today - history_days as Day + 1;
         let (mut steps, mut rows) = (0, Vec::new());
         for day in first..=today {
@@ -128,8 +131,16 @@ impl Commute {
                 );
             }
         }
-        let (sample, mut report) = self.judge(&departures, &rows);
-        report.departure_date = next.map(|(day, _)| format_day(day));
+        let judged: Vec<_> = ahead.iter().map(|(day, d)| (*day, self.judge(d, &rows))).collect();
+        let most = judged.iter().map(|(_, (sample, _))| *sample).max().unwrap_or(0);
+        let next = judged.into_iter().find(|(_, (sample, _))| sample * 2 >= most);
+        let (sample, report) = match next {
+            Some((day, (sample, mut report))) => {
+                report.departure_date = Some(format_day(day));
+                (sample, report)
+            }
+            None => self.judge(&BTreeSet::new(), &rows),
+        };
         (Coverage::new(local_time_on(first, 0), now, steps), sample, report)
     }
 

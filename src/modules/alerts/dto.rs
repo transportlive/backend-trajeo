@@ -21,6 +21,17 @@ pub struct AlertFilter {
     limit: Option<usize>,
 }
 
+#[derive(Deserialize)]
+pub struct Language {
+    lang: Option<String>,
+}
+
+impl Language {
+    pub fn code(&self) -> &str {
+        self.lang.as_deref().unwrap_or("fr")
+    }
+}
+
 impl AlertFilter {
     /// Whether an alert is wanted at some time.
     pub fn period(&self) -> ApiResult<fn(&Alert, i64) -> bool> {

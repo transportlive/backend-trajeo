@@ -34,6 +34,14 @@ fn is_in(state: &LiveState, alert: &Alert, selection: &Selection) -> bool {
         && (routes.peek().is_none() || routes.any(|r| selection.has_route(t, r)))
 }
 
+/// One alert, whatever its period: the app opens it from a link.
+pub fn one(app: &App, id: &str, language: &str) -> ApiResult<AlertView> {
+    let state = app.state();
+    let alert = state.alerts.iter().find(|a| a.id == id);
+    let alert = alert.ok_or_else(|| ApiError::not_found("unknown alert"))?;
+    Ok(alert_view(alert, language, app.clock.now()))
+}
+
 pub fn list(app: &App, filter: &AlertFilter) -> ApiResult<AlertList> {
     let state = app.state();
     let now = app.clock.now();

@@ -137,6 +137,12 @@ async fn alerts_can_be_filtered() {
         let list = bench.get(&format!("/v1/alerts?{query}")).await.expect(200);
         assert_eq!(list["items"].as_array().unwrap().len(), expected, "{query}");
     }
+    let found = bench.get("/v1/alerts").await.expect(200)["items"][0].clone();
+    let id = found["id"].as_str().unwrap().replace(':', "%3A");
+    let alone = bench.get(&format!("/v1/alerts/{id}")).await.expect(200);
+    assert_eq!(alone, found, "one alert, as in the list");
+    assert_eq!(bench.get(&format!("/v1/alerts/{id}?lang=nl")).await.expect(200)["id"], found["id"]);
+    assert_eq!(bench.get("/v1/alerts/nope").await.code(), "not_found");
     assert_eq!(bench.get("/v1/alerts?state=x").await.code(), "bad_request");
     assert_eq!(bench.get("/v1/alerts?cursor=x").await.code(), "bad_request");
 }
