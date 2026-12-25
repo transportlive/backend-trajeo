@@ -410,7 +410,7 @@ Account required; only the owner can read them (404 `not_found` for anyone else)
 
 ## Tickets
 
-- `GET /v1/carriers/{id}/tickets` -> official products and the official purchase link of one carrier. The app hands the purchase over to the operator; no payment passes through this service.
+- `GET /v1/carriers/{id}/tickets` -> official products and the official purchase link of one carrier. The app hands the purchase over to the operator; no payment passes through this service. A product with a `validFrom` in the future is announced, not in force: the app shows it apart. The prices of the TEC until 31 January 2027 come from the press release of LETEC of 23 October 2025 (`presse.groupe.letec.be`), the next ones from `source`.
 
 ## Open data
 
