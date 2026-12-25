@@ -238,7 +238,28 @@ client reused connections just when the server closes those that are idle for 15
 tool now opens a new one, as said above; a browser asks again by itself. Not measured:
 watches of a whole carrier, which cost more for each different question, and days on end.
 
-## 11. Left undone
+## 11. Twenty thousand watched journeys
+
+`examples/commutes.rs`, on 2026-12-25: release build in 512 MB and 2 processors, the four
+archives, 20,000 accounts with one watched journey each, spread over the network and the
+morning. One round runs each 30 s, on a thread of its own. At 07:30 every trip of TEC,
+De Lijn and SNCB until noon is cancelled at once.
+
+| Round | Journeys near | Searches | Messages | Time | Memory of the process |
+|---|---|---|---|---|---|
+| 03:00 | 0 | 0 | 0 | 6 ms | 62 MB |
+| 07:29 | 11,656 | 0 | 0 | 0.13 s | 67 MB |
+| Strike, 1st | 11,836 | 2,490 | 2,753 | 5.2 s | 107 MB |
+| Strike, 2nd | 11,836 | 2,465 | 2,702 | 5.2 s | 117 MB |
+| Strike, 3rd | 12,007 | 186 | 204 | 0.7 s | 111 MB, 122 at most |
+| Strike, 6th | 12,186 | 0 | 0 | 0.16 s | 114 MB |
+
+A search costs about 2 ms, and the same question is asked once. A round spends 5 s on them
+at most: the rest waits for the next one, unless the departure is less than five minutes
+away. So everyone near is told within a minute and a half, once. No request to the
+operators is added. Not measured: the sending itself, to real push services.
+
+## 12. Left undone
 
 - Not measured: 24 hours with the real operators, a new timetable that arrives while
   the server runs, the HTTP attack of `architecture.md` since these changes.
