@@ -242,6 +242,24 @@ async fn a_shared_stop_says_its_name_and_nothing_else_gets_in() {
     assert!(!head.contains("<!--"));
 }
 
+/// The web server asks for all its visitors: names of stops made up by one of them must
+/// not take the place of the pages.
+#[tokio::test]
+async fn shared_stops_and_pages_have_allowances_of_their_own() {
+    let bench = site();
+    let web = SocketAddr::from(([172, 30, 0, 4], 1));
+    let ask = async |path: String| {
+        let request = Request::get(path).extension(ConnectInfo(web));
+        bench.send(request.body(Body::empty()).unwrap()).await.status.as_u16()
+    };
+    let mut last = 0;
+    for number in 0..700 {
+        last = ask(format!("/pages/preview/stop/tec:none-{number}")).await;
+    }
+    assert_eq!(last, 429, "names of stops are limited");
+    assert_eq!(ask("/pages/fr/nothing".to_owned()).await, 404, "pages are still answered");
+}
+
 fn bench_of_hostile_names() -> Bench {
     let name = format!("{HOSTILE}<!--#include virtual=\"/etc/passwd\" -->");
     bench(&[], network(&name, HOSTILE))

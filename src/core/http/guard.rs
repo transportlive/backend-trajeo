@@ -66,7 +66,11 @@ fn warn_about_proxy(problem: &'static str) {
 }
 
 fn check_limits(core: &Core, client: &Client, route: &str) -> Result<(), ApiError> {
-    let rule = if route.starts_with("/pages/") { Rule::Pages } else { Rule::General };
+    let rule = match route {
+        route if route.starts_with("/pages/preview/") => Rule::Previews,
+        route if route.starts_with("/pages/") => Rule::Pages,
+        _ => Rule::General,
+    };
     // The site has a rule of its own here, much wider.
     core.limiter.check(rule, &client.network).map_err(ApiError::rate_limited)?;
     if client.site == client.network {
