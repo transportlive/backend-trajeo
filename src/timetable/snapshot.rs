@@ -20,10 +20,10 @@ use crate::core::files::write_atomic_with;
 
 /// Also changes when an archive is read in another way: the kept timetables are
 /// then built again.
-const MAGIC: &[u8; 8] = b"BUSTT\0\0\x04";
+const MAGIC: &[u8; 8] = b"BUSTT\0\0\x05";
 /// The same for a file used in place, which starts with this and a digest of the
 /// rest. It is made again from the timetables of the carriers.
-const MAPPED: &[u8; 8] = b"BUSNT\0\0\x01";
+const MAPPED: &[u8; 8] = b"BUSNT\0\0\x02";
 /// Read at a time to check a file; a multiple of 8, see `Digest`.
 const PIECE: usize = 1 << 16;
 const HEAD: usize = 16;
@@ -59,6 +59,7 @@ trait Codec {
         self.number(&mut t.last_day)?;
         self.strings(&mut t.strings)?;
         self.strings(&mut t.search_names)?;
+        self.array(&mut t.names)?;
         self.array(&mut t.routes)?;
         self.array(&mut t.routes_by_id)?;
         self.array(&mut t.stops)?;

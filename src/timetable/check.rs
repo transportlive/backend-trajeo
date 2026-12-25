@@ -40,6 +40,9 @@ pub(super) fn check(t: &Timetable, is_network: bool) -> Result<()> {
     let (parts, routes, stops) = (t.parts.len(), t.routes.len(), t.stops.len());
     let (patterns, trips) = (t.patterns.len(), t.trips.len());
     ensure!(t.search_names.ends.len() == stops, "damaged snapshot: names");
+    let texts = t.strings.ends.len();
+    let is_known = |text: u32| (text as usize) < texts;
+    ensure!(t.names.iter().all(|n| is_known(n.from) && is_known(n.to)), "damaged snapshot: names");
     ensure!((1..=MAX_DAYS).contains(&t.day_count), "damaged snapshot: days");
     ensure!((0..100_000).contains(&t.base_day), "damaged snapshot: first day");
     ensure!((0..100_000).contains(&t.last_day), "damaged snapshot: last day");

@@ -1,5 +1,7 @@
 //! Routes and stops as the app receives them.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -17,6 +19,13 @@ pub struct RouteView {
     pub kind: &'static str,
     /// Tells apart lines of one carrier with the same number.
     pub area: Option<&'static str>,
+}
+
+/// The name used everywhere else in the API, then the one of this language.
+#[derive(Serialize)]
+pub struct NameList<'a> {
+    pub language: &'static str,
+    pub names: BTreeMap<&'a str, &'a str>,
 }
 
 /// Thousands of lines: written directly, without a `Value` in between.

@@ -63,6 +63,7 @@ const OPERATIONS: &[Operation] = &[
     ),
     op("get", "/v1/detours/{id}", Public, "One detour", "lang", ""),
     op("get", "/v1/live", Public, "WebSocket with binary live frames", "", ""),
+    op("get", "/v1/names", Public, "Names that differ in a language", "lang", ""),
     op("get", "/v1/routes", Public, "All routes, in index order", "carriers kinds", ""),
     op("get", "/v1/routes/{id}", Public, "One route: shapes, stops, alerts", "lang", ""),
     op("get", "/v1/stops", Public, "Stops in an area", "!bbox carriers kinds", ""),

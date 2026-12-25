@@ -21,6 +21,7 @@ pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/v1/routes", get(all_routes))
         .route("/v1/routes/{id}", get(route))
+        .route("/v1/names", get(names))
         .route("/v1/stops", get(stops))
         .route("/v1/stops/{id}", get(stop))
         .route("/v1/search", get(search))
@@ -41,6 +42,20 @@ async fn all_routes(
         serde_json::to_vec(&list).unwrap_or_default()
     };
     cached_packed(&headers, (&tag, &form), (&app.routes_answer, &app.list_slots), list).await
+}
+
+/// The names that are not the same in a language.
+async fn names(
+    State(app): State<Arc<App>>,
+    Query(language): Query<Language>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let language = language.known();
+    let timetable = app.state().timetable.clone();
+    let tag = format!("{}-names-{language}", timetable.version);
+    let list =
+        move || serde_json::to_vec(&service::names(&timetable, language)).unwrap_or_default();
+    cached_packed(&headers, (&tag, "names"), (&app.routes_answer, &app.list_slots), list).await
 }
 
 async fn route(

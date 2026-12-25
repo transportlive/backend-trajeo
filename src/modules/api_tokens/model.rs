@@ -50,6 +50,7 @@ pub const OPEN: &[(&str, &str, u32)] = &[
     ("GET", "/v1/carriers/{id}/tickets", 1),
     ("GET", "/v1/vehicles", 5),
     ("GET", "/v1/vehicles/{handle}", 1),
+    ("GET", "/v1/names", 1),
     ("GET", "/v1/routes", 5),
     ("GET", "/v1/routes/{id}", 1),
     ("GET", "/v1/stops", 2),

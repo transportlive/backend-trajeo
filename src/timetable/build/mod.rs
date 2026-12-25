@@ -2,6 +2,7 @@
 //! Runs as a separate short process, so its memory peak never reaches the server.
 //! `carriers::merge` then joins the parts and finds the walks between stops.
 
+mod names;
 mod network;
 mod places;
 mod services;
@@ -122,6 +123,7 @@ pub fn build(
 
     let routes = network::read_routes(source, import, &mut interner, &mut t)?;
     let stops = network::read_stops(source, import, &mut interner, &mut t)?;
+    names::read_names(source, import, &mut interner, &mut t, &stops)?;
     let shapes = shapes::read_shapes(source, limits, spill, &mut t, &mut report)?;
     let known = trips::Known { routes, services: services.index, stops, shapes };
     trips::read_trips(source, import, spill, known, (&mut interner, &mut t, &mut report))?;

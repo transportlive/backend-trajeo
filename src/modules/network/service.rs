@@ -1,6 +1,6 @@
 //! Reads routes and stops in the timetable of the live state.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -8,7 +8,8 @@ use serde::Serialize;
 
 use super::dto::StopArea;
 use super::response::{
-    DirectionView, RouteDetail, RouteList, RouteView, SearchResult, StopDetail, StopList, StopView,
+    DirectionView, NameList, RouteDetail, RouteList, RouteView, SearchResult, StopDetail, StopList,
+    StopView,
 };
 use super::search::search as find;
 use crate::app::App;
@@ -21,7 +22,7 @@ use crate::core::http::{ApiError, ApiResult, PATIENCE};
 use crate::core::limits::rate::Rule;
 use crate::modules::alerts::service::alerts_where;
 use crate::timetable::Timetable;
-use crate::timetable::model::{NONE, Pattern};
+use crate::timetable::model::{LANGUAGES, NONE, Pattern};
 
 pub fn route_view(t: &Timetable, carriers: &Registry, index: u32) -> RouteView {
     let route = &t.routes[index as usize];
@@ -61,6 +62,22 @@ pub fn routes<'a>(t: &'a Timetable, carriers: &Registry, wanted: &Selection) -> 
     let all = (0..t.routes.len() as u32).filter(|r| wanted.has_route(t, *r));
     let items = all.map(|i| route_view(t, carriers, i)).collect();
     RouteList { version: &t.version, items }
+}
+
+/// Two carriers may call by two names what has only one in the first language: it
+/// keeps that one.
+pub fn names<'a>(t: &'a Timetable, language: &'static str) -> NameList<'a> {
+    let mut found: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    let is_wanted = |code: u32| LANGUAGES.get(code as usize) == Some(&language);
+    for name in t.names.iter().filter(|n| is_wanted(n.language)) {
+        let to = t.text(name.to);
+        let kept = found.entry(t.text(name.from)).or_insert(Some(to));
+        if *kept != Some(to) {
+            *kept = None;
+        }
+    }
+    let names = found.into_iter().filter_map(|(from, to)| Some((from, to?))).collect();
+    NameList { language, names }
 }
 
 pub fn route(app: &App, id: &str, language: &str) -> ApiResult<impl Serialize + use<>> {

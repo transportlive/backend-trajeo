@@ -82,6 +82,14 @@ async fn routes_use_their_version_as_etag() {
 #[tokio::test]
 async fn route_and_stop_details() {
     let bench = Bench::populated();
+    // The archive of the tests has no other language: an empty list, with its own tag.
+    let names = bench.get("/v1/names?lang=nl").await;
+    let tag = names.headers[header::ETAG].clone();
+    assert_eq!(names.expect(200), json!({"language": "nl", "names": {}}));
+    let request = Request::get("/v1/names?lang=nl").header(header::IF_NONE_MATCH, tag);
+    bench.send(request.body(Body::empty()).unwrap()).await.expect(304);
+    assert_eq!(bench.get("/v1/names?lang=xx").await.expect(200)["language"], "fr");
+
     let route = bench.get("/v1/routes/tec:R1").await.expect(200);
     assert_eq!(route["liveVehicles"], 1);
     let stops = route["directions"][0]["stops"].as_array().unwrap();

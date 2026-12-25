@@ -7,6 +7,7 @@ use crate::carriers::selection::Selection;
 use crate::core::geo::BBox;
 use crate::core::http::extract::{parse_bbox, parse_ids};
 use crate::core::http::{ApiError, ApiResult};
+use crate::timetable::model::LANGUAGES;
 
 #[derive(Deserialize)]
 pub struct Language {
@@ -16,6 +17,11 @@ pub struct Language {
 impl Language {
     pub fn get(&self) -> &str {
         self.lang.as_deref().unwrap_or("fr")
+    }
+
+    /// One of those that have names, French otherwise.
+    pub fn known(&self) -> &'static str {
+        LANGUAGES.into_iter().find(|l| *l == self.get()).unwrap_or("fr")
     }
 }
 
