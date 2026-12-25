@@ -102,6 +102,12 @@ async fn route_and_stop_details() {
     assert_eq!(bench.get("/v1/stops").await.code(), "bad_request");
     assert_eq!(bench.get("/v1/stops?bbox=3,49,5,51&kinds=x").await.code(), "bad_request");
 
+    // The app stops at 100 letters, whatever their size in bytes.
+    bench.get(&format!("/v1/search?q={}", "%C3%A9".repeat(100))).await.expect(200);
+    assert_eq!(
+        bench.get(&format!("/v1/search?q={}", "%C3%A9".repeat(101))).await.code(),
+        "bad_request"
+    );
     let found = bench.get("/v1/search?q=eglise").await.expect(200);
     assert_eq!(found["stops"][0]["id"], "tec:s-c");
     assert_eq!(found["routes"][0]["id"], "tec:R1");

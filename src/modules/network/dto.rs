@@ -77,7 +77,7 @@ pub struct SearchQuery {
 
 impl SearchQuery {
     pub fn check(&self, registry: &Registry) -> ApiResult<(&str, Selection)> {
-        if self.q.len() > 100 {
+        if self.q.chars().count() > 100 {
             return Err(ApiError::bad_request("q is too long"));
         }
         let carriers = parse_ids(self.carriers.as_deref())?;
