@@ -75,6 +75,19 @@ pub struct RouteDetail<A> {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteShapes {
+    pub route_id: String,
+    /// Encoded polylines, the most used first. Empty when the operator publishes none.
+    pub shapes: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct ShapeList {
+    pub items: Vec<RouteShapes>,
+}
+
+#[derive(Serialize)]
 pub struct StopList {
     pub items: Vec<StopView>,
     pub truncated: bool,

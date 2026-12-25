@@ -39,6 +39,25 @@ impl Choice {
     }
 }
 
+/// Lines asked at once.
+const MAX_ROUTES: usize = 20;
+
+#[derive(Deserialize)]
+pub struct ShapeFilter {
+    routes: Option<String>,
+}
+
+impl ShapeFilter {
+    pub fn check(&self) -> ApiResult<Vec<String>> {
+        let routes = parse_ids(self.routes.as_deref())?;
+        match routes.len() {
+            0 => Err(ApiError::bad_request("routes is required")),
+            1..=MAX_ROUTES => Ok(routes),
+            _ => Err(ApiError::bad_request("at most 20 routes")),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 pub struct StopFilter {
     bbox: Option<String>,

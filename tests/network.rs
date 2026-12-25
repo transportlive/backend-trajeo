@@ -99,6 +99,15 @@ async fn route_and_stop_details() {
     let english = bench.get("/v1/routes/tec:R1?lang=en").await.expect(200);
     assert_eq!(english["alerts"][0]["header"], "Works");
 
+    let ways = bench.get("/v1/shapes?routes=tec:R1,nope").await.expect(200);
+    let ways = ways["items"].as_array().unwrap();
+    assert_eq!((ways.len(), &ways[0]["routeId"]), (1, &json!("tec:R1")));
+    let shown = &route["directions"][0]["shape"];
+    assert!(shown.is_null() || ways[0]["shapes"].as_array().unwrap().contains(shown), "{ways:?}");
+    assert_eq!(bench.get("/v1/shapes").await.code(), "bad_request");
+    let many = vec!["tec:R1"; 21].join(",");
+    assert_eq!(bench.get(&format!("/v1/shapes?routes={many}")).await.code(), "bad_request");
+
     let station = bench.get("/v1/stops/tec:s-c").await.expect(200);
     assert_eq!(station["stop"]["kind"], "station");
     assert_eq!(station["platforms"].as_array().unwrap().len(), 2);
