@@ -43,6 +43,8 @@ struct Table {
     waiting: HashMap<Hash, Waiting>,
     /// From the hash of a code to the one of the secret.
     codes: HashMap<Hash, Hash>,
+    /// When the places were last looked through.
+    swept: i64,
 }
 
 impl Table {
@@ -125,17 +127,23 @@ impl Codes {
     pub fn open(&self, secret: Hash, (network, block): (&str, &str), now: i64) -> Option<String> {
         let (network, block) = (self.networks.hash_one(network), self.networks.hash_one(block));
         let mut table = self.table();
-        table.keep(|waiting| now - waiting.since < CODE_SECONDS);
-        if table.waiting.len() >= MOST {
-            table.keep(|waiting| now - waiting.seen <= SILENCE);
+        // Once a second at most: a flood must not make each refusal cost a full reading.
+        if now != table.swept {
+            table.swept = now;
+            table.keep(|waiting| now - waiting.since < CODE_SECONDS);
+            if table.waiting.len() >= MOST {
+                table.keep(|waiting| now - waiting.seen <= SILENCE);
+            }
         }
-        let count = |is_same: fn(&Waiting, u64) -> bool, key| {
-            table.waiting.values().filter(|waiting| is_same(waiting, key)).count()
-        };
-        if table.waiting.len() >= MOST
-            || count(|w, key| w.network == key, network) >= MOST_PER_NETWORK
-            || count(|w, key| w.block == key, block) >= MOST_PER_BLOCK
-        {
+        if table.waiting.len() >= MOST {
+            return None;
+        }
+        let (mut behind_network, mut behind_block) = (0, 0);
+        for waiting in table.waiting.values() {
+            behind_network += usize::from(waiting.network == network);
+            behind_block += usize::from(waiting.block == block);
+        }
+        if behind_network >= MOST_PER_NETWORK || behind_block >= MOST_PER_BLOCK {
             return None;
         }
         let (text, code) = loop {
