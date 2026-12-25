@@ -4,13 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::json;
-use tracing::warn;
 
 use crate::app::App;
+use crate::core::database::Database;
 use crate::core::time::{Day, iso_weekday, local_day, local_minutes};
 use crate::modules::favorites::model::{Favorite, FavoriteKind};
-use crate::modules::notifications::model::Sending;
-use crate::modules::notifications::push::{Outcome, PushMessage};
+use crate::modules::notifications::model::{Delivery, Letter, Sending};
+use crate::modules::notifications::service::deliver;
 use crate::modules::vehicles::model::LiveState;
 
 /// A cancelled departure or a stop not served is announced this long before.
@@ -213,84 +213,49 @@ fn plain_text(text: &str, most: usize) -> String {
     line.chars().take(most).collect()
 }
 
-/// One pass: evaluate, drop repeats, send, forget dead tokens. What could not
-/// leave is evaluated again in the next pass.
+/// One pass: evaluate, drop repeats, send. What could not leave is evaluated again in
+/// the next pass.
 pub async fn tick(app: &Arc<App>) -> anyhow::Result<()> {
     let state = app.state();
     let now = app.clock.now();
-    let (messages, claims) = app
-        .store(move |store| {
-            let favorites = store.notifying_favorites()?;
-            let (mut messages, mut claims) = (Vec::new(), Vec::new());
-            let mut devices: HashMap<String, Vec<String>> = HashMap::new();
-            for candidate in evaluate(&state, &favorites, now) {
-                let sending = Sending {
-                    user_id: &candidate.user_id,
-                    key: &candidate.key,
-                    subject: &candidate.subject,
-                    day: local_day(now),
-                    delay: candidate.delay,
-                };
-                // Claimed before sending: a crash loses a message, it never repeats one.
-                if !store.claim_notification(&sending)? {
-                    continue;
-                }
-                if !devices.contains_key(&candidate.user_id) {
-                    let tokens = store.devices(&candidate.user_id)?;
-                    let tokens = tokens.into_iter().map(|d| d.push_token).collect();
-                    devices.insert(candidate.user_id.clone(), tokens);
-                }
-                let before = messages.len();
-                messages.extend(devices[&candidate.user_id].iter().map(|token| PushMessage {
-                    to: token.clone(),
-                    title: candidate.title.clone(),
-                    body: candidate.body.clone(),
-                    data: candidate.data.clone(),
-                }));
-                claims.push((candidate.user_id, candidate.key, before..messages.len()));
+    let claim = move |store: &Database| {
+        let favorites = store.notifying_favorites()?;
+        let (mut letters, mut claims) = (Vec::new(), Vec::new());
+        for candidate in evaluate(&state, &favorites, now) {
+            let sending = Sending {
+                user_id: &candidate.user_id,
+                key: &candidate.key,
+                subject: &candidate.subject,
+                day: local_day(now),
+                delay: candidate.delay,
+            };
+            // Claimed before sending: a crash loses a message, it never repeats one.
+            if !store.claim_notification(&sending)? {
+                continue;
             }
-            Ok((messages, claims))
-        })
-        .await?;
-    if messages.is_empty() {
+            claims.push((candidate.user_id.clone(), candidate.key));
+            letters.push(Letter {
+                user_id: candidate.user_id,
+                title: candidate.title,
+                body: candidate.body,
+                data: candidate.data,
+                life: ANNOUNCED_AHEAD as u32,
+            });
+        }
+        Ok((letters, claims))
+    };
+    let (letters, claims) = app.store(claim).await?;
+    if letters.is_empty() {
         return Ok(());
     }
-    let outcomes = match app.push.send(&messages).await {
-        Ok(outcomes) => outcomes,
-        Err(error) => {
-            warn!(%error, "push service not usable");
-            vec![Outcome::Unsent; messages.len()]
-        }
+    let deliveries = deliver(app, letters).await?;
+    let sent = claims.into_iter().zip(deliveries);
+    let unsent: Vec<(String, String)> =
+        sent.filter(|(_, d)| *d == Delivery::Unsent).map(|(claim, _)| claim).collect();
+    let release = move |store: &Database| {
+        unsent.iter().try_for_each(|(user, key)| store.release_notification(user, key))
     };
-    // Unless one of their devices received it: nobody gets a message twice.
-    let unsent: Vec<(String, String)> = claims
-        .into_iter()
-        .filter(|(_, _, range)| {
-            let mut own = outcomes[range.clone()].iter();
-            own.clone().any(|o| *o == Outcome::Unsent) && !own.any(|o| *o == Outcome::Accepted)
-        })
-        .map(|(user, key, _)| (user, key))
-        .collect();
-    let failed = outcomes.iter().filter(|o| **o == Outcome::Failed).count();
-    if failed > 0 {
-        warn!(failed, "push notifications refused");
-    }
-    let dead: Vec<String> = messages
-        .into_iter()
-        .zip(outcomes)
-        .filter(|(_, o)| *o == Outcome::DeadToken)
-        .map(|(m, _)| m.to)
-        .collect();
-    let cleaned = app.store(move |store| {
-        for token in &dead {
-            store.delete_device(None, token)?;
-        }
-        for (user, key) in &unsent {
-            store.release_notification(user, key)?;
-        }
-        Ok(())
-    });
-    Ok(cleaned.await?)
+    Ok(app.store(release).await?)
 }
 
 #[cfg(test)]

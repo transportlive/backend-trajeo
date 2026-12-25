@@ -73,6 +73,7 @@ pub fn config(app: &App) -> ServerConfig {
         photo_license_version: app.config.photo_license_version.clone(),
         minimum_age: MINIMUM_AGE,
         map_style_url: app.config.map_style_url.clone(),
+        web_push_key: app.push.web_key().map(str::to_owned),
         attributions: attributions(&credits),
         attribution: credits.into_iter().next().map(|(_, credit)| credit),
         map: MapView { bounds: bounds(t) },

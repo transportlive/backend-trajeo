@@ -1,9 +1,10 @@
-//! Phones that receive notifications, and what was sent.
+//! Phones and browsers that receive notifications, and what was sent.
 
 use crate::core::time::Day;
 
 #[derive(Clone)]
 pub struct Device {
+    /// Of a browser: the address, `#`, and its two keys.
     pub push_token: String,
     pub platform: String,
 }
@@ -42,3 +43,24 @@ pub struct SentNotification {
 
 /// Phones of one account.
 pub const MAX_DEVICES: u32 = 10;
+
+/// Something to tell one person, whatever the way.
+#[derive(Clone, Debug)]
+pub struct Letter {
+    pub user_id: String,
+    /// Both may be read on a locked screen.
+    pub title: String,
+    pub body: String,
+    /// For the app: what to open.
+    pub data: serde_json::Value,
+    /// Seconds during which it is of use.
+    pub life: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// At least one device was reached, or nothing better can be done.
+    Done,
+    /// Nothing left, and it can be tried again.
+    Unsent,
+}
