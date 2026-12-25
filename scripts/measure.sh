@@ -7,7 +7,8 @@
 #        scripts/measure.sh <part> [image]   rest, latency, rush, stages, disk,
 #                                            sockets [count] [percent on the country],
 #                                            attack [count],
-#                                            displays [count] [different stops]
+#                                            displays [count] [different stops],
+#                                            televisions [count]
 # Environment: PREFIX=<name of the image and of the volumes> DATA=<folder of data>
 #              MEMORY=512m CPUS=2 MALLOC=<other settings of the allocator>
 #              VOLUME=<volume to keep and use again> SECONDS_AT_REST=300
@@ -24,14 +25,15 @@ if [ "$part" = build ]; then
   docker build -q -t "${PREFIX:-navi-optim}:now" "$root"
   docker run --rm -v "$root":/app -v bus-cargo-registry:/usr/local/cargo/registry \
     -v "$clients":/target -e CARGO_TARGET_DIR=/target -w /app "$tools" \
-    cargo build --release --example load --example costs
+    cargo build --release --example load --example costs --example televisions
   exit
 fi
 
 name="$prefix-$$"
 volume="${VOLUME:-$name}"
 count=1000 wide=10
-if [ "$part" = sockets ] || [ "$part" = attack ] || [ "$part" = displays ]; then
+if [ "$part" = sockets ] || [ "$part" = attack ] || [ "$part" = displays ] ||
+  [ "$part" = televisions ]; then
   if [[ "${2:-}" =~ ^[0-9]+$ ]]; then count="$2"; shift; fi
   if [[ "${2:-}" =~ ^[0-9]+$ ]]; then wide="$2"; shift; fi
 fi
@@ -53,7 +55,8 @@ start() {
     -v "$volume":/data -v "$data/carriers":/input/carriers:ro \
     -v "$data/addresses":/input/addresses:ro \
     -e CARRIERS_DIR=/input/carriers -e ADDRESS_INDEX=/input/addresses/addresses.idx \
-    -e RATE_FACTOR=100000 -e MAX_SOCKETS_PER_IP=100000 "$image" >/dev/null
+    -e RATE_FACTOR=100000 -e MAX_SOCKETS_PER_IP=100000 \
+    -e TRUSTED_PROXIES="${PROXIES:-0}" "$image" >/dev/null
   until docker exec "$name" /bus-backend healthcheck >/dev/null 2>&1; do sleep 0.5; done
 }
 
@@ -131,6 +134,23 @@ case "$part" in
     sleep 30
     echo "30 s later   $(usage)"
     wait
+    ;;
+  televisions)
+    # Each has its own address: the number of codes behind one address is not raised.
+    PROXIES=1 start
+    sleep 5
+    echo "before       $(usage)"
+    for state in ${STATES:-waiting displaying flood}; do
+      many="$count"
+      [ "$state" = flood ] && many=40000
+      docker run --rm --network "$name" --ulimit nofile=65536 -v "$clients":/target "$tools" \
+        /target/release/examples/televisions "$state" "$name:8080" "$many" 90 &
+      sleep 75
+      echo "$state     $(usage)"
+      sleep 15
+      echo "15 s later   $(usage)"
+      wait
+    done
     ;;
   stages | disk)
     # Without a server: the same code in a process of its own.

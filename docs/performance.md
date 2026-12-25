@@ -238,6 +238,23 @@ client reused connections just when the server closes those that are idle for 15
 tool now opens a new one, as said above; a browser asks again by itself. Not measured:
 watches of a whole carrier, which cost more for each different question, and days on end.
 
+### Televisions connected with a code
+
+`scripts/measure.sh televisions 1000`, same server, same day. Each television has an address
+of its own. One that waits asks every 5 s, one that shows a board every 15 s, for 90 s.
+Figures of the processor include the opening and the connecting of all of them.
+
+| 1,000 televisions | Answers | Failures | Median | 95 % | Worst | `anon` | Processor, 15 s |
+|---|---|---|---|---|---|---|---|
+| Before | | | | | | 19 MB | |
+| That wait with a code | 17,726 | 0 | 0.3 ms | 1.8 ms | 27 ms | 39 MB | 0.8 s |
+| That show a board | 5,884 | 0 | 0.9 ms | 9.0 ms | 63 ms | 47 MB | 0.4 s |
+| Flood: codes asked for from 40,000 blocks of addresses, 10,000 waiting | | | | | | 35 MB, on its own | 25.6 s |
+
+The flood takes most of the two processors, as any flood of requests that reaches the server.
+During the first run each refusal read all the places, and the server gave 1,500 a second;
+it now reads them once a second at most and gives 60,000.
+
 ## 11. Left undone
 
 - Not measured: 24 hours with the real operators, a new timetable that arrives while
