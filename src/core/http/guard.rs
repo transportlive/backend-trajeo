@@ -92,7 +92,9 @@ pub async fn guard(State(core): State<Arc<Core>>, mut request: Request, next: Ne
     let method = request.method().clone();
     let private = route.starts_with("/v1/me")
         || route.starts_with("/v1/auth")
-        || route.starts_with("/v1/moderation");
+        || route.starts_with("/v1/moderation")
+        || route.starts_with("/v1/admin")
+        || route.starts_with("/v1/display");
 
     let mut response = match check_limits(&core, &client, &route) {
         Ok(()) => {
@@ -102,6 +104,7 @@ pub async fn guard(State(core): State<Arc<Core>>, mut request: Request, next: Ne
         Err(error) => error.into_response(),
     };
 
+    core.usage.add(response.status().is_server_error());
     let headers = response.headers_mut();
     headers.insert(super::SERVICE_TIME, HeaderValue::from(core.clock.now()));
     let fixed = [

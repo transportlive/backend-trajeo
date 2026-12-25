@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::model::Holdings;
 use crate::core::time::format_day;
+use crate::modules::accounts::model::Kind;
 use crate::modules::photos::model::PhotoStatus;
 
 #[derive(Serialize)]
@@ -14,6 +15,7 @@ struct Account {
     email: String,
     display_name: String,
     role: &'static str,
+    kind: Kind,
     created_at: i64,
     terms_version: String,
     gamification: bool,
@@ -89,11 +91,21 @@ struct DecisionCopy {
     reason: String,
 }
 
-/// `F`, `Z`, `C` and `A` = a favourite, a zone, a commute and the access with
-/// tokens, described by their own modules.
+/// Described by their own modules: a favourite, a zone, a commute, the access with
+/// tokens, a board, the request of an administration and what an admin did.
+pub struct Parts<F, Z, C, A, B, R, D> {
+    pub favorites: Vec<F>,
+    pub zones: Vec<Z>,
+    pub commutes: Vec<C>,
+    pub api_access: A,
+    pub boards: Vec<B>,
+    pub administration_request: Option<R>,
+    pub account_decisions: Vec<D>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Export<F, Z, C, A> {
+pub struct Export<F, Z, C, A, B, R, D> {
     exported_at: i64,
     user: Account,
     terms_accepted_at: i64,
@@ -102,6 +114,10 @@ pub struct Export<F, Z, C, A> {
     zones: Vec<Z>,
     commutes: Vec<C>,
     api_access: A,
+    boards: Vec<B>,
+    administration_request: Option<R>,
+    /// By an admin, kept for a year.
+    account_decisions: Vec<D>,
     dashboard: Option<Value>,
     devices: Vec<DeviceCopy>,
     progress: ProgressCopy,
@@ -116,15 +132,8 @@ pub struct Export<F, Z, C, A> {
     moderation_decisions: Vec<DecisionCopy>,
 }
 
-impl<F, Z, C, A> Export<F, Z, C, A> {
-    pub fn new(
-        now: i64,
-        held: Holdings,
-        favorites: Vec<F>,
-        zones: Vec<Z>,
-        commutes: Vec<C>,
-        api_access: A,
-    ) -> Self {
+impl<F, Z, C, A, B, R, D> Export<F, Z, C, A, B, R, D> {
+    pub fn new(now: i64, held: Holdings, parts: Parts<F, Z, C, A, B, R, D>) -> Self {
         let Holdings { user, activity, progress, .. } = held;
         let devices = held.devices.into_iter();
         let reports = held.reports.into_iter();
@@ -141,14 +150,18 @@ impl<F, Z, C, A> Export<F, Z, C, A> {
                 email: user.email,
                 display_name: user.display_name,
                 role: if user.moderator { "moderator" } else { "user" },
+                kind: user.kind,
                 created_at: user.created_at,
                 terms_version: user.terms_version,
                 gamification: user.gamification,
             },
-            favorites,
-            zones,
-            commutes,
-            api_access,
+            favorites: parts.favorites,
+            zones: parts.zones,
+            commutes: parts.commutes,
+            api_access: parts.api_access,
+            boards: parts.boards,
+            administration_request: parts.administration_request,
+            account_decisions: parts.account_decisions,
             dashboard: held.dashboard.and_then(|text| serde_json::from_str(&text).ok()),
             devices: devices
                 .map(|d| DeviceCopy { push_token: d.push_token, platform: d.platform })

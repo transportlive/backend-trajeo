@@ -14,10 +14,15 @@ enum Access {
     Public,
     User,
     Moderator,
+    Admin,
+    /// The kinds of account that have boards.
+    Owner,
+    /// The secret of a display link.
+    Link,
     /// An API token, and nothing else.
     Token,
 }
-use Access::{Moderator, Public, Token, User};
+use Access::{Admin, Link, Moderator, Owner, Public, Token, User};
 
 struct Operation {
     method: &'static str,
@@ -113,7 +118,7 @@ const OPERATIONS: &[Operation] = &[
         Public,
         "Create an account",
         "",
-        "!email !password !displayName !birthDate !termsVersion",
+        "!email !password !displayName !birthDate !termsVersion kind",
     ),
     op("post", "/v1/auth/login", Public, "Sign in", "", "!email !password"),
     op("post", "/v1/auth/refresh", Public, "Rotate the refresh token", "", "!refreshToken"),
@@ -255,6 +260,71 @@ const OPERATIONS: &[Operation] = &[
         "",
         "!jsonrpc id !method params",
     ),
+    op("put", "/v1/me/kind", User, "Become a merchant, or a plain account again", "", "!kind"),
+    op("get", "/v1/me/administration-request", User, "Own request, or null", "", ""),
+    op(
+        "put",
+        "/v1/me/administration-request",
+        User,
+        "Ask for the account of an administration: an admin decides",
+        "",
+        "!organisation !position !email !reason",
+    ),
+    op("delete", "/v1/me/administration-request", User, "Withdraw it", "", ""),
+    op("get", "/v1/me/boards", User, "Own boards", "", ""),
+    op("post", "/v1/me/boards", Owner, "Make a board", "", "!name !content"),
+    op("post", "/v1/me/boards/preview", Owner, "Data of a board not saved yet", "", "!content"),
+    op("get", "/v1/me/boards/{id}", User, "One board", "", ""),
+    op("put", "/v1/me/boards/{id}", Owner, "Change a board", "", "!name !content"),
+    op("delete", "/v1/me/boards/{id}", User, "Delete a board, with its link", "", ""),
+    op(
+        "post",
+        "/v1/me/boards/{id}/link",
+        Owner,
+        "Make its display link, or another one; the answer is the only one that holds the secret",
+        "",
+        "",
+    ),
+    op("delete", "/v1/me/boards/{id}/link", User, "Revoke its display link", "", ""),
+    op("get", "/v1/display", Link, "What a screen shows", "", ""),
+    op(
+        "post",
+        "/v1/admin/accounts/search",
+        Admin,
+        "Accounts, the newest first",
+        "",
+        "query kind suspended cursor limit",
+    ),
+    op("get", "/v1/admin/accounts/{id}", Admin, "One account, and what was done to it", "", ""),
+    op(
+        "delete",
+        "/v1/admin/accounts/{id}",
+        Admin,
+        "Delete an account and its data",
+        "",
+        "!reason !currentPassword",
+    ),
+    op(
+        "put",
+        "/v1/admin/accounts/{id}/kind",
+        Admin,
+        "Change the kind of an account",
+        "",
+        "!kind !reason !currentPassword",
+    ),
+    op(
+        "put",
+        "/v1/admin/accounts/{id}/suspension",
+        Admin,
+        "Suspend: sessions, API tokens and screens stop at once",
+        "",
+        "!reason !currentPassword",
+    ),
+    op("delete", "/v1/admin/accounts/{id}/suspension", Admin, "Reactivate", "", ""),
+    op("get", "/v1/admin/requests", Admin, "Requests of administrations", "state cursor limit", ""),
+    op("post", "/v1/admin/requests/{id}", Admin, "Accept or refuse", "", "!decision answer"),
+    op("get", "/v1/admin/statistics", Admin, "Use of the service, totals only", "days", ""),
+    op("get", "/v1/admin/log", Admin, "What the admins did", "cursor limit", ""),
     op("get", "/v1/traffic", Public, "The road seen from the buses (beta)", "!bbox zoom", ""),
     op("get", "/v1/statistics/range", Public, "What the network statistics cover", "", ""),
     op(
@@ -321,11 +391,18 @@ fn describe(operation: &Operation) -> Value {
         // The empty choice: an API token may come with the request, or nothing.
         Public if units.is_some() => value["security"] = json!([{}, {"apiToken": []}]),
         Public => {}
-        User | Moderator => value["security"] = json!([{"bearer": []}]),
+        User | Moderator | Admin | Owner => value["security"] = json!([{"bearer": []}]),
+        Link => value["security"] = json!([{"displayLink": []}]),
         Token => value["security"] = json!([{"apiToken": []}]),
     }
-    if operation.access == Moderator {
-        value["description"] = json!("Moderators only.");
+    let who = match operation.access {
+        Moderator => "Moderators only.",
+        Admin => "Admins only.",
+        Owner => "Merchants and administrations only.",
+        _ => "",
+    };
+    if !who.is_empty() {
+        value["description"] = json!(who);
     }
     if !operation.body.is_empty() {
         let properties: serde_json::Map<String, Value> =
@@ -362,6 +439,8 @@ static DOCUMENT: LazyLock<String> = LazyLock::new(|| {
                     "description": "Session of the app"},
                 "apiToken": {"type": "http", "scheme": "bearer", "bearerFormat": "trj_...",
                     "description": "API token: read-only, public data"},
+                "displayLink": {"type": "http", "scheme": "bearer", "bearerFormat": "dsp_...",
+                    "description": "Secret of a display link: one board"},
             },
             "schemas": {"Error": {
                 "type": "object",

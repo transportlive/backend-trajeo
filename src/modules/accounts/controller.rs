@@ -6,9 +6,9 @@ use axum::Json as Body;
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 
-use super::dto::{Credentials, RefreshBody, Registration, UserPatch};
+use super::dto::{Credentials, KindBody, RefreshBody, Registration, UserPatch};
 use super::extract::Auth;
 use super::response::{Session, UpdatedUser, UserView};
 use super::service;
@@ -23,6 +23,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/v1/auth/refresh", post(refresh))
         .route("/v1/auth/logout", post(logout))
         .route("/v1/me", get(me).patch(update))
+        .route("/v1/me/kind", put(choose_kind))
 }
 
 async fn register(
@@ -72,4 +73,12 @@ async fn update(
     Json(body): Json<UserPatch>,
 ) -> ApiResult<Body<UpdatedUser>> {
     service::update(&app, &client, user, body).await.map(Body)
+}
+
+async fn choose_kind(
+    State(app): State<Arc<App>>,
+    Auth(user): Auth,
+    Json(body): Json<KindBody>,
+) -> ApiResult<Body<UserView>> {
+    service::choose_kind(&app, user, body.kind).await.map(Body)
 }

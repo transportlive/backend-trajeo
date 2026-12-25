@@ -2,8 +2,10 @@
 
 pub mod accounts;
 pub mod addresses;
+pub mod admin;
 pub mod alerts;
 pub mod api_tokens;
+pub mod boards;
 pub mod carriers;
 pub mod commutes;
 pub mod contributions;
@@ -18,6 +20,7 @@ pub mod network;
 pub mod network_statistics;
 pub mod notifications;
 pub mod open_data;
+pub mod organisations;
 pub mod pages;
 pub mod personal_data;
 pub mod photos;

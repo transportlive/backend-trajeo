@@ -58,6 +58,12 @@ pub enum Rule {
     /// The same for a block of neighbours, see `truncated`.
     ContributionBlock,
     ContributionTotal,
+    /// Requests of an administration, per account.
+    AdministrationRequest,
+    /// Changes and previews of boards, per account.
+    Boards,
+    /// Screens with the same link.
+    Display,
     Download,
     /// Bytes of socket snapshots sent to one address.
     Snapshot,
@@ -93,6 +99,9 @@ impl Rule {
             Self::Contribution => (3.0, 0.05),
             Self::ContributionBlock => (4.0, 4.0 / 60.0),
             Self::ContributionTotal => (30.0, 0.5),
+            Self::AdministrationRequest => (3.0, 0.02),
+            Self::Boards => (30.0, 30.0),
+            Self::Display => (60.0, 240.0),
             Self::Download => (10.0, 5.0),
             Self::Snapshot => (16e6, 60e6),
         }
@@ -304,6 +313,9 @@ const ALL: [Rule; RULES] = [
     Rule::Contribution,
     Rule::ContributionBlock,
     Rule::ContributionTotal,
+    Rule::AdministrationRequest,
+    Rule::Boards,
+    Rule::Display,
     Rule::Download,
     Rule::Snapshot,
 ];

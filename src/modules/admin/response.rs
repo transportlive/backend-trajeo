@@ -1,0 +1,159 @@
+//! Accounts, the log and the totals, for the admins.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+use super::model::*;
+use crate::core::time::{Day, format_day};
+use crate::modules::accounts::model::Kind;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountView {
+    id: String,
+    email: String,
+    display_name: String,
+    kind: Kind,
+    moderator: bool,
+    created_at: i64,
+    suspended_at: Option<i64>,
+    boards: u32,
+}
+
+impl From<Account> for AccountView {
+    fn from(account: Account) -> Self {
+        Self {
+            id: account.id,
+            email: account.email,
+            display_name: account.display_name,
+            kind: account.kind,
+            moderator: account.moderator,
+            created_at: account.created_at,
+            suspended_at: account.suspended_at,
+            boards: account.boards,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryView {
+    at: i64,
+    admin: String,
+    admin_name: Option<String>,
+    account: String,
+    account_name: Option<String>,
+    action: String,
+    reason: String,
+}
+
+impl From<Entry> for EntryView {
+    fn from(entry: Entry) -> Self {
+        Self {
+            at: entry.at,
+            admin: entry.admin,
+            admin_name: entry.admin_name,
+            account: entry.account,
+            account_name: entry.account_name,
+            action: entry.action,
+            reason: entry.reason,
+        }
+    }
+}
+
+/// For the person: what was done to the account, not by whom.
+#[derive(Serialize)]
+pub struct ActCopy {
+    at: i64,
+    action: String,
+    reason: String,
+}
+
+impl From<Entry> for ActCopy {
+    fn from(entry: Entry) -> Self {
+        Self { at: entry.at, action: entry.action, reason: entry.reason }
+    }
+}
+
+#[derive(Serialize)]
+pub struct AccountDetail {
+    pub account: AccountView,
+    /// What was done to it, the newest first.
+    pub log: Vec<EntryView>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Accounts {
+    total: u32,
+    by_kind: BTreeMap<&'static str, u32>,
+    suspended: u32,
+    moderators: u32,
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DayView {
+    date: String,
+    new_accounts: i64,
+    active_accounts: i64,
+    requests: i64,
+    errors: i64,
+    most_live_connections: i64,
+    most_displays: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Statistics {
+    accounts: Accounts,
+    waiting_requests: u32,
+    boards: u32,
+    display_links: u32,
+    api_tokens: u32,
+    live_connections: usize,
+    displays: usize,
+    /// From the first day that was counted, without a hole.
+    days: Vec<DayView>,
+}
+
+impl Statistics {
+    pub fn new(totals: Totals, found: &[Total], today: Day, live: usize, displays: usize) -> Self {
+        let first = found.first().map_or(today, |total| total.day);
+        let days = (first..=today).map(|day| {
+            let mut view = DayView { date: format_day(day), ..DayView::default() };
+            for total in found.iter().filter(|total| total.day == day) {
+                let field = match total.name.as_str() {
+                    NEW_ACCOUNTS => &mut view.new_accounts,
+                    ACTIVE_ACCOUNTS => &mut view.active_accounts,
+                    REQUESTS => &mut view.requests,
+                    ERRORS => &mut view.errors,
+                    MOST_LIVE => &mut view.most_live_connections,
+                    MOST_DISPLAYS => &mut view.most_displays,
+                    _ => continue,
+                };
+                *field = total.value;
+            }
+            view
+        });
+        let count = |kind: Kind| {
+            totals.kinds.iter().find(|(known, _)| *known == kind).map_or(0, |(_, count)| *count)
+        };
+        Self {
+            days: days.collect(),
+            accounts: Accounts {
+                total: totals.kinds.iter().map(|(_, count)| count).sum(),
+                by_kind: Kind::ALL.into_iter().map(|kind| (kind.as_str(), count(kind))).collect(),
+                suspended: totals.suspended,
+                moderators: totals.moderators,
+            },
+            waiting_requests: totals.waiting_requests,
+            boards: totals.boards,
+            display_links: totals.links,
+            api_tokens: totals.api_tokens,
+            live_connections: live,
+            displays,
+        }
+    }
+}

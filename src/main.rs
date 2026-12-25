@@ -7,13 +7,14 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use bus_backend::app::App;
 use bus_backend::carriers::{Registry, merge, polling, replay};
-use bus_backend::core::clock::Clock;
+use bus_backend::core::clock::{Clock, real_now};
 use bus_backend::core::config::{Config, FeedMode, PushMode};
 use bus_backend::core::database::Database;
 use bus_backend::core::server::{self, Limits};
 use bus_backend::core::time::{local_day, parse_iso_date};
+use bus_backend::modules::accounts::model::{Act, Acted, Kind, OPERATOR};
 use bus_backend::modules::notifications::push::{ExpoSender, LogSender, PushSender};
-use bus_backend::modules::{addresses, api_tokens, contributions};
+use bus_backend::modules::{addresses, admin, api_tokens, contributions};
 use bus_backend::timetable::{build, snapshot};
 use bus_backend::{jobs, router};
 use tracing::{error, info, warn};
@@ -28,6 +29,7 @@ const USAGE: &str = "usage:
   bus-backend merge-timetables <YYYY-MM-DD> <network.bin> <timetable.bin>...
   bus-backend build-addresses <openaddress-bewal.zip> <addresses.idx>
   bus-backend set-moderator <account-id> [--revoke] [--confirm]
+  bus-backend set-admin <account-id> [--revoke] [--confirm]
   bus-backend contributions list|export [new|answered|accepted|refused]
   bus-backend contributions delete <id>
   bus-backend healthcheck";
@@ -63,6 +65,11 @@ fn main() -> Result<()> {
             if options.iter().all(|o| ["--revoke", "--confirm"].contains(o)) =>
         {
             set_moderator(id, !options.contains(&"--revoke"), options.contains(&"--confirm"))
+        }
+        ["set-admin", id, ref options @ ..]
+            if options.iter().all(|o| ["--revoke", "--confirm"].contains(o)) =>
+        {
+            set_admin(id, !options.contains(&"--revoke"), options.contains(&"--confirm"))
         }
         ["contributions", ref order @ ..] => {
             let store = Database::open(&Config::from_env()?.data_dir.join("bus.db"))?;
@@ -138,10 +145,10 @@ fn build_addresses(zip: &Path, output: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Addresses are not verified, so anyone could have registered the one of the
-/// future moderator: the account id, shown in the app to its owner, is required,
-/// and the account is displayed before anything changes.
-fn set_moderator(id: &str, moderator: bool, confirmed: bool) -> Result<()> {
+/// Addresses are not verified, so anyone could have registered the one of a future
+/// moderator or admin: the account id, shown in the app to its owner, is required,
+/// and the account is displayed before anything changes. `None`: not confirmed.
+fn chosen_account(id: &str, confirmed: bool) -> Result<Option<Database>> {
     ensure!(!id.contains('@'), "give the account id (GET /v1/me), not an email address");
     let config = Config::from_env()?;
     let store = Database::open(&config.data_dir.join("bus.db"))?;
@@ -153,8 +160,27 @@ fn set_moderator(id: &str, moderator: bool, confirmed: bool) -> Result<()> {
     println!("{} | {email} | created {created}", user.display_name);
     if !confirmed {
         println!("Nothing changed. Check with this person, then run again with --confirm.");
-        return Ok(());
+        return Ok(None);
     }
+    Ok(Some(store))
+}
+
+/// The only way to an admin: there is no default account, and an admin cannot make
+/// another one from the app.
+fn set_admin(id: &str, is_admin: bool, confirmed: bool) -> Result<()> {
+    let Some(store) = chosen_account(id, confirmed)? else { return Ok(()) };
+    let act = Act { at: real_now(), admin: OPERATOR.to_owned(), reason: String::new() };
+    match store.set_kind(id, if is_admin { Kind::Admin } else { Kind::User }, &act)? {
+        Acted::Done => warn!(account = id, is_admin, "admin changed"),
+        Acted::Same => println!("It was already so."),
+        Acted::Unknown => bail!("no account with this id"),
+        Acted::LastAdmin => bail!("the last admin stays: name another one first"),
+    }
+    Ok(())
+}
+
+fn set_moderator(id: &str, moderator: bool, confirmed: bool) -> Result<()> {
+    let Some(store) = chosen_account(id, confirmed)? else { return Ok(()) };
     store.set_moderator(id, moderator)?;
     warn!(account = id, moderator, "moderator role changed");
     Ok(())
@@ -251,7 +277,8 @@ async fn save_all(app: &Arc<App>) {
         }
         // Each is saved, whatever happens to the others.
         let used = api_tokens::service::settle(&shared, store, true);
-        shared.punctuality.flush(store).and(used).and(Ok(counted?))
+        let totals = admin::service::settle(&shared, store);
+        shared.punctuality.flush(store).and(used).and(totals).and(Ok(counted?))
     });
     if let Err(error) = saved.await {
         error!(error = %format_args!("{error:#}"), "statistics not saved");

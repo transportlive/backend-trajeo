@@ -380,6 +380,8 @@ async fn a_failing_step_does_not_stop_the_purges() {
                 password: String::new(),
                 display_name: "Someone".into(),
                 moderator: false,
+                kind: bus_backend::modules::accounts::model::Kind::User,
+                suspended_at: None,
                 created_at: 0,
                 terms_version: String::new(),
                 terms_accepted_at: 0,

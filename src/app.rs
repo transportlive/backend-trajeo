@@ -23,6 +23,7 @@ use crate::core::limits::slots::Slots;
 use crate::modules::accounts::credentials::Tokens;
 use crate::modules::addresses::AddressBook;
 use crate::modules::api_tokens::usage::Meter;
+use crate::modules::boards::screens::{Displays, Shared};
 use crate::modules::detours::Detours;
 use crate::modules::history::recorder::History;
 use crate::modules::network::search::SearchIndex;
@@ -78,6 +79,11 @@ pub struct App {
     pub statistics_slots: Slots,
     /// Lists built from the whole timetable: lines, departures of a large station.
     pub list_slots: Slots,
+    /// Boards of the screens, apart from what the app asks for.
+    pub board_slots: Slots,
+    pub board_answers: Shared,
+    /// The screens that are on.
+    pub displays: Displays,
     /// Reads every name of the network: some milliseconds of work.
     pub search_slots: Slots,
     pub search_index: SearchIndex,
@@ -154,6 +160,9 @@ impl App {
             uploads: Semaphore::new(8),
             statistics_slots: Slots::new(1),
             list_slots: Slots::new(2),
+            board_slots: Slots::new(1),
+            board_answers: Shared::default(),
+            displays: Displays::default(),
             search_slots: Slots::new(2),
             search_index: SearchIndex::default(),
             zone_cache: ZoneCache::default(),

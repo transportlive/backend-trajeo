@@ -1,0 +1,139 @@
+//! Table `administration_requests`.
+
+use rusqlite::{Row, params};
+
+use super::model::{Asked, DAYS_KEPT, Draft, MOST_WAITING, Request, Sent, State};
+use crate::core::database::{DAY_SECONDS, Database, Result};
+use crate::modules::accounts::model::Act;
+
+const REQUEST: &str = "SELECT r.user_id, r.organisation, r.position, r.email, r.reason,
+    r.created_at, r.state, r.decided_at, r.answer, u.display_name, u.email
+    FROM administration_requests r JOIN users u ON u.id = r.user_id";
+
+fn asked(row: &Row) -> rusqlite::Result<Asked> {
+    Ok(Asked {
+        request: Request {
+            user_id: row.get(0)?,
+            draft: Draft {
+                organisation: row.get(1)?,
+                position: row.get(2)?,
+                email: row.get(3)?,
+                reason: row.get(4)?,
+            },
+            created_at: row.get(5)?,
+            state: State::parse(&row.get::<_, String>(6)?),
+            decided_at: row.get(7)?,
+            answer: row.get(8)?,
+        },
+        display_name: row.get(9)?,
+        account_email: row.get(10)?,
+    })
+}
+
+impl Database {
+    pub fn administration_request(&self, user_id: &str) -> Result<Option<Request>> {
+        let found = self.one(&format!("{REQUEST} WHERE r.user_id = ?1"), &[&user_id], asked)?;
+        Ok(found.map(|asked| asked.request))
+    }
+
+    /// Takes the place of an earlier one that was answered.
+    pub fn ask_for_administration(&self, id: &str, draft: &Draft, now: i64) -> Result<Sent> {
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        let waiting: u32 = tx.query_row(
+            "SELECT COUNT(*) FROM administration_requests WHERE state = 'new'",
+            [],
+            |row| row.get(0),
+        )?;
+        if waiting >= MOST_WAITING {
+            return Ok(Sent::Full);
+        }
+        // One statement decides: whoever asks twice at once has one request.
+        let added = tx.execute(
+            "INSERT INTO administration_requests
+               (user_id, organisation, position, email, reason, created_at, state)
+             SELECT id, ?2, ?3, ?4, ?5, ?6, 'new' FROM users
+             WHERE id = ?1 AND kind IN ('user', 'merchant')
+             ON CONFLICT (user_id) DO UPDATE SET organisation = excluded.organisation,
+               position = excluded.position, email = excluded.email, reason = excluded.reason,
+               created_at = excluded.created_at, state = 'new', decided_at = NULL, answer = ''
+             WHERE state <> 'new'",
+            params![id, draft.organisation, draft.position, draft.email, draft.reason, now],
+        )?;
+        tx.commit()?;
+        Ok(if added == 1 { Sent::Done } else { Sent::Refused })
+    }
+
+    /// Only while nobody has answered.
+    pub fn withdraw_administration_request(&self, user_id: &str) -> Result<bool> {
+        let sql = "DELETE FROM administration_requests WHERE user_id = ?1 AND state = 'new'";
+        Ok(self.write().execute(sql, [user_id])? == 1)
+    }
+
+    /// Those that wait come first, the oldest before the others.
+    pub fn administration_requests(
+        &self,
+        state: Option<State>,
+        (offset, limit): (u32, u32),
+    ) -> Result<Vec<Asked>> {
+        self.list(
+            &format!(
+                "{REQUEST} WHERE ?1 IS NULL OR r.state = ?1
+                 ORDER BY r.state <> 'new', ifnull(-r.decided_at, r.created_at), r.user_id
+                 LIMIT ?3 OFFSET ?2"
+            ),
+            &[&state.map(State::as_str), &offset, &limit],
+            asked,
+        )
+    }
+
+    pub fn waiting_administration_requests(&self) -> Result<u32> {
+        let sql = "SELECT COUNT(*) FROM administration_requests WHERE state = 'new'";
+        Ok(self.one(sql, &[], |row| row.get(0))?.unwrap_or(0))
+    }
+
+    /// Answers, gives the kind and writes the log, or nothing of it. `false` when
+    /// there is nothing to answer.
+    pub fn decide_administration_request(
+        &self,
+        user_id: &str,
+        state: State,
+        act: &Act,
+    ) -> Result<bool> {
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        let answered = tx.execute(
+            "UPDATE administration_requests SET state = ?2, decided_at = ?3, answer = ?4
+             WHERE user_id = ?1 AND state = 'new'",
+            params![user_id, state.as_str(), act.at, act.reason],
+        )?;
+        if answered == 0 {
+            return Ok(false);
+        }
+        if state == State::Accepted {
+            // An admin who asked before being one stays an admin.
+            tx.execute(
+                "UPDATE users SET kind = 'administration'
+                 WHERE id = ?1 AND kind IN ('user', 'merchant')",
+                [user_id],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO admin_log (at, admin, account, action, reason) VALUES (?1, ?2, ?3, ?4, '')",
+            params![act.at, act.admin, user_id, format!("request:{}", state.as_str())],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// What an administration wrote stays as long as it is one.
+    pub fn purge_administration_requests(&self, now: i64) -> Result<()> {
+        self.write().execute(
+            "DELETE FROM administration_requests WHERE ifnull(decided_at, created_at) < ?1
+             AND NOT (state = 'accepted' AND EXISTS (SELECT 1 FROM users u
+               WHERE u.id = administration_requests.user_id AND u.kind = 'administration'))",
+            [now - DAYS_KEPT * DAY_SECONDS],
+        )?;
+        Ok(())
+    }
+}

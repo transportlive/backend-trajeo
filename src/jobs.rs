@@ -13,15 +13,15 @@ use tracing::{info, warn};
 use crate::app::App;
 use crate::core::clock::real_now;
 use crate::core::config::TrafficMode;
-use crate::core::database::{Database, Result as StoreResult};
+use crate::core::database::{Database, Result as StoreResult, StoreError};
 use crate::core::time::local_day;
-use crate::modules::api_tokens;
 use crate::modules::notifications::notify;
 use crate::modules::open_data;
 use crate::modules::photos::images;
 use crate::modules::photos::service::delete_files;
 use crate::modules::reports::service::settle_points;
 use crate::modules::traffic::service as traffic;
+use crate::modules::{admin, api_tokens};
 
 fn interval(seconds: u64) -> tokio::time::Interval {
     let mut interval = tokio::time::interval(Duration::from_secs(seconds));
@@ -133,13 +133,18 @@ async fn purge(steps: &mut Steps) {
 
     let now = real_now();
     let today = local_day(now);
-    let purges: [(&'static str, Purge); 6] = [
+    let purges: [(&'static str, Purge); 9] = [
         ("purge of the sessions", |s, now, today| s.purge_accounts(now, today)),
         ("purge of the API tokens", |s, now, today| s.purge_api_access(now, today)),
         ("purge of the notifications", |s, _, today| s.purge_notifications(today)),
         ("purge of the confirmations", |s, _, today| s.purge_confirmations(today)),
         ("purge of the moderation log", |s, now, _| s.purge_moderation_log(now)),
         ("purge of the requests to take part", |s, now, _| s.purge_contributions(now)),
+        ("purge of the requests of administrations", |s, now, _| {
+            s.purge_administration_requests(now)
+        }),
+        ("purge of the display links", |s, now, today| s.purge_board_links(now, today)),
+        ("purge of the log of the admins", |s, now, today| s.purge_admin(now, today)),
     ];
     for (name, work) in purges {
         steps.run(name, move |_, store| Ok(work(store, now, today)?)).await;
@@ -152,7 +157,11 @@ async fn purge(steps: &mut Steps) {
             let inactive = app.config.inactive_account_days;
             if inactive > 0 {
                 for id in store.inactive_users(today - inactive as i32)? {
-                    photos.extend(store.delete_user(&id)?);
+                    match store.delete_user(&id) {
+                        // The last admin stays: nobody could manage the accounts.
+                        Err(StoreError::Conflict) => {}
+                        deleted => photos.extend(deleted?),
+                    }
                 }
             }
             Ok(photos)
@@ -178,6 +187,7 @@ async fn save(steps: &mut Steps) {
         .run("statistics", |app, _| if app.config.is_demo() { Ok(()) } else { app.stats.flush() })
         .await;
     steps.run("use of the API", |app, s| Ok(api_tokens::service::settle(app, s, false)?)).await;
+    steps.run("totals of the day", |app, s| Ok(admin::service::settle(app, s)?)).await;
     steps.run("habits of the lines", move |app, _| app.detours.flush(now, false)).await;
     steps.run("usual speeds of the road", |app, _| app.traffic.save()).await;
     steps.run("punctuality", |app, store| Ok(app.punctuality.flush(store)?)).await;

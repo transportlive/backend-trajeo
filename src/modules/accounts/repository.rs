@@ -1,9 +1,9 @@
 //! Accounts, sessions and remembered devices.
 
-use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params};
 
-use super::model::{Activity, Changes, MAX_KNOWN_DEVICES, Rotation, User};
-use crate::core::database::{Database, Result, unique};
+use super::model::{Act, Acted, Activity, Changes, Kind, MAX_KNOWN_DEVICES, Rotation, User};
+use crate::core::database::{Database, Result, StoreError, unique};
 use crate::core::time::{Day, local_day};
 
 const KNOWN_DEVICE_DAYS: Day = 180;
@@ -20,18 +20,39 @@ fn user_row(row: &Row) -> rusqlite::Result<User> {
         terms_accepted_at: row.get(7)?,
         gamification: row.get(8)?,
         trust: row.get(9)?,
+        kind: Kind::parse(&row.get::<_, String>(10)?),
+        suspended_at: row.get(11)?,
     })
 }
 
 const USER: &str = "SELECT id, email, password, display_name, moderator, created_at, terms_version,
-    terms_accepted_at, gamification, trust FROM users";
+    terms_accepted_at, gamification, trust, kind, suspended_at FROM users";
+
+/// Would the service have no working admin without this account?
+fn is_last_admin(tx: &Transaction, id: &str) -> rusqlite::Result<bool> {
+    tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND kind = 'admin'
+             AND suspended_at IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM users WHERE id <> ?1 AND kind = 'admin'
+             AND suspended_at IS NULL)",
+        [id],
+        |row| row.get(0),
+    )
+}
+
+fn write_log(tx: &Transaction, act: &Act, account: &str, action: &str) -> rusqlite::Result<usize> {
+    tx.execute(
+        "INSERT INTO admin_log (at, admin, account, action, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![act.at, act.admin, account, action, act.reason],
+    )
+}
 
 impl Database {
     pub fn create_user(&self, user: &User, today: Day) -> Result<()> {
         unique(self.write().execute(
             "INSERT INTO users (id, email, password, display_name, moderator, created_at,
-             terms_version, terms_accepted_at, gamification, trust, last_active_day)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             terms_version, terms_accepted_at, gamification, trust, last_active_day, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 user.id,
                 user.email,
@@ -43,7 +64,8 @@ impl Database {
                 user.terms_accepted_at,
                 user.gamification,
                 user.trust,
-                today
+                today,
+                user.kind.as_str()
             ],
         ))
     }
@@ -56,10 +78,10 @@ impl Database {
         self.one(&format!("{USER} WHERE id = ?1"), &[&id], user_row)
     }
 
-    /// The user, if this session of theirs is still open.
+    /// The user, if this session of theirs is still open and nobody suspended them.
     pub fn session_user(&self, id: &str, session: &str, now: i64) -> Result<Option<User>> {
         let sql = format!(
-            "{USER} WHERE id = ?1 AND EXISTS (SELECT 1 FROM refresh_tokens t
+            "{USER} WHERE id = ?1 AND suspended_at IS NULL AND EXISTS (SELECT 1 FROM refresh_tokens t
              WHERE t.family = ?2 AND t.user_id = ?1 AND t.expires_at > ?3)"
         );
         self.one(&sql, &[&id, &session, &now], user_row)
@@ -116,16 +138,101 @@ impl Database {
         Ok(changed == 1)
     }
 
-    /// Returns the ids of the photos whose files must be deleted.
-    pub fn delete_user(&self, id: &str) -> Result<Vec<String>> {
+    /// Between the two kinds that everyone may choose. `false` when the account has
+    /// another one, whatever the request says, or boards that nobody would see.
+    pub fn choose_kind(&self, id: &str, kind: Kind) -> Result<bool> {
+        let changed = self.write().execute(
+            "UPDATE users SET kind = ?2 WHERE id = ?1 AND kind IN ('user', 'merchant')
+             AND ?2 IN ('user', 'merchant')
+             AND (?2 = 'merchant' OR NOT EXISTS (SELECT 1 FROM boards WHERE user_id = ?1))",
+            [id, kind.as_str()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// By an admin or a command.
+    pub fn set_kind(&self, id: &str, kind: Kind, act: &Act) -> Result<Acted> {
+        self.act(id, act, &format!("kind:{}", kind.as_str()), |tx, user| {
+            if user.kind == kind {
+                return Ok(Acted::Same);
+            }
+            if is_last_admin(tx, id)? {
+                return Ok(Acted::LastAdmin);
+            }
+            tx.execute("UPDATE users SET kind = ?2 WHERE id = ?1", [id, kind.as_str()])?;
+            Ok(Acted::Done)
+        })
+    }
+
+    /// Ends the sessions, with their phones, and the API tokens. The display links
+    /// ask for the state of their owner each time: they stop too.
+    pub fn suspend(&self, id: &str, act: &Act) -> Result<Acted> {
+        self.act(id, act, "suspended", |tx, user| {
+            if user.suspended_at.is_some() {
+                return Ok(Acted::Same);
+            }
+            if is_last_admin(tx, id)? {
+                return Ok(Acted::LastAdmin);
+            }
+            tx.execute("UPDATE users SET suspended_at = ?2 WHERE id = ?1", params![id, act.at])?;
+            tx.execute("DELETE FROM refresh_tokens WHERE user_id = ?1", [id])?;
+            tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [id])?;
+            Ok(Acted::Done)
+        })
+    }
+
+    pub fn reactivate(&self, id: &str, act: &Act) -> Result<Acted> {
+        self.act(id, act, "reactivated", |tx, user| {
+            if user.suspended_at.is_none() {
+                return Ok(Acted::Same);
+            }
+            tx.execute("UPDATE users SET suspended_at = NULL WHERE id = ?1", [id])?;
+            Ok(Acted::Done)
+        })
+    }
+
+    /// Does it and writes it down, or neither.
+    fn act(
+        &self,
+        id: &str,
+        act: &Act,
+        action: &str,
+        work: impl FnOnce(&Transaction, &User) -> Result<Acted>,
+    ) -> Result<Acted> {
         let mut db = self.write();
         let tx = db.transaction()?;
+        let user = tx.query_row(&format!("{USER} WHERE id = ?1"), [id], user_row).optional()?;
+        let Some(user) = user else { return Ok(Acted::Unknown) };
+        let outcome = work(&tx, &user)?;
+        if outcome == Acted::Done {
+            write_log(&tx, act, id, action)?;
+            tx.commit()?;
+        }
+        Ok(outcome)
+    }
+
+    /// Returns the ids of the photos whose files must be deleted. `Conflict` for the
+    /// last admin.
+    pub fn delete_user(&self, id: &str) -> Result<Vec<String>> {
+        self.erase_user(id, None)
+    }
+
+    /// The same, written in the log when it is not the person who asks.
+    pub fn erase_user(&self, id: &str, act: Option<&Act>) -> Result<Vec<String>> {
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        if is_last_admin(&tx, id)? {
+            return Err(StoreError::Conflict);
+        }
         let photos = tx
             .prepare("SELECT id FROM photos WHERE user_id = ?1")?
             .query_map([id], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         // Everything else follows through ON DELETE CASCADE.
-        tx.execute("DELETE FROM users WHERE id = ?1", [id])?;
+        let deleted = tx.execute("DELETE FROM users WHERE id = ?1", [id])?;
+        if let Some(act) = act.filter(|_| deleted == 1) {
+            write_log(&tx, act, id, "deleted")?;
+        }
         tx.commit()?;
         Ok(photos)
     }

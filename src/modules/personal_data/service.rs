@@ -1,18 +1,18 @@
 //! The copy of a user's data, and their deletion.
 
 use serde::Serialize;
-use tracing::warn;
 
 use super::model::Holdings;
-use super::response::Export;
+use super::response::{Export, Parts};
 use crate::app::App;
 use crate::core::clock::real_now;
+use crate::core::database::StoreError;
 use crate::core::http::extract::Client;
 use crate::core::http::{ApiError, ApiResult};
 use crate::modules::accounts::model::User;
 use crate::modules::accounts::service::confirm;
 use crate::modules::photos::service::{all_of, delete_files};
-use crate::modules::{api_tokens, commutes, favorites, zones};
+use crate::modules::{admin, api_tokens, boards, commutes, favorites, organisations, zones};
 
 /// Everything held about the user (GDPR articles 15 and 20).
 pub async fn export(app: &App, user: User) -> ApiResult<impl Serialize + use<>> {
@@ -31,11 +31,16 @@ pub async fn export(app: &App, user: User) -> ApiResult<impl Serialize + use<>> 
                 decisions: s.decisions_of(&id)?,
                 user,
             };
-            let favorites = favorites::service::exported(s, &id)?;
-            let zones = zones::service::exported(s, &id)?;
-            let commutes = commutes::service::exported(s, &id)?;
-            let access = api_tokens::service::exported(s, &id)?;
-            Ok(Export::new(real_now(), holdings, favorites, zones, commutes, access))
+            let parts = Parts {
+                favorites: favorites::service::exported(s, &id)?,
+                zones: zones::service::exported(s, &id)?,
+                commutes: commutes::service::exported(s, &id)?,
+                api_access: api_tokens::service::exported(s, &id)?,
+                boards: boards::service::exported(s, &id)?,
+                administration_request: organisations::service::exported(s, &id)?,
+                account_decisions: admin::service::exported(s, &id)?,
+            };
+            Ok(Export::new(real_now(), holdings, parts))
         })
         .await?;
     Ok(export)
@@ -51,14 +56,16 @@ pub async fn delete(
     let photos = app
         .store(move |s| {
             let photos = s.delete_user(&user.id)?;
-            // The account is gone all the same; the hourly pass tries again.
-            match s.compact() {
-                Ok(true) => {}
-                Ok(false) => warn!("deleted rows stay in the journal of the database for now"),
-                Err(error) => warn!(%error, "database not compacted"),
-            }
+            s.compact_or_warn();
             Ok(photos)
         })
-        .await?;
+        .await;
+    let photos = match photos {
+        Err(StoreError::Conflict) => {
+            let text = "the service needs one admin: name another one first";
+            return Err(ApiError::conflict("last_admin", text));
+        }
+        done => done?,
+    };
     delete_files(app, photos).await.map_err(ApiError::internal)
 }

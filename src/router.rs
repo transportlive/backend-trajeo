@@ -38,8 +38,10 @@ pub fn router(app: Arc<App>) -> Router {
     let api = [
         accounts::controller::routes(),
         addresses::controller::routes(),
+        admin::controller::routes(),
         alerts::controller::routes(),
         api_tokens::controller::routes(),
+        boards::controller::routes(),
         carriers::controller::routes(),
         commutes::controller::routes(),
         contributions::controller::routes(),
@@ -54,6 +56,7 @@ pub fn router(app: Arc<App>) -> Router {
         network_statistics::controller::routes(),
         notifications::controller::routes(),
         open_data::controller::routes(),
+        organisations::controller::routes(),
         pages::controller::routes(),
         personal_data::controller::routes(),
         photos::controller::routes(),

@@ -51,7 +51,8 @@ impl Database {
     /// Whose token it is, if it still works.
     pub fn api_access(&self, hash: &[u8], now: i64) -> Result<Option<DataAccess>> {
         let sql = "SELECT id, user_id, last_used_day FROM api_tokens
-                   WHERE hash = ?1 AND expires_at > ?2";
+                   WHERE hash = ?1 AND expires_at > ?2 AND EXISTS
+                     (SELECT 1 FROM users WHERE id = user_id AND suspended_at IS NULL)";
         self.one(sql, &[&hash, &now], |r| {
             Ok(DataAccess { token_id: r.get(0)?, user_id: r.get(1)?, last_used: r.get(2)? })
         })

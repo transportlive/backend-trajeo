@@ -1,9 +1,66 @@
 //! Accounts and their sessions.
 
+use serde::{Deserialize, Serialize};
+
 use crate::core::time::Day;
 
 /// Accounts younger than this count like riders without an account.
 pub const ESTABLISHED_SECONDS: i64 = 7 * 86_400;
+
+/// What an account may do. Being a moderator is something else, and goes with any
+/// of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    /// Most people: the app, and nothing more.
+    User,
+    /// Screens with the next departures.
+    Merchant,
+    /// Those, and boards about a network or a depot. Given by an admin only.
+    Administration,
+    /// Manages the accounts. Given by a command on the server only.
+    Admin,
+}
+
+impl Kind {
+    pub const ALL: [Self; 4] = [Self::User, Self::Merchant, Self::Administration, Self::Admin];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Merchant => "merchant",
+            Self::Administration => "administration",
+            Self::Admin => "admin",
+        }
+    }
+
+    /// Unknown words are those of a later version: they open nothing.
+    pub fn parse(word: &str) -> Self {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == word).unwrap_or(Self::User)
+    }
+}
+
+/// What was done to an account by an admin.
+#[derive(Clone, Debug)]
+pub struct Act {
+    pub at: i64,
+    /// Id of an account, or `OPERATOR`.
+    pub admin: String,
+    pub reason: String,
+}
+
+/// Whoever runs a command on the server.
+pub const OPERATOR: &str = "operator";
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Acted {
+    Done,
+    /// It already was so.
+    Same,
+    Unknown,
+    /// The service would have no admin left.
+    LastAdmin,
+}
 
 #[derive(Clone, Debug)]
 pub struct User {
@@ -12,6 +69,9 @@ pub struct User {
     pub password: String,
     pub display_name: String,
     pub moderator: bool,
+    pub kind: Kind,
+    /// Set by an admin. The data stays, and nothing opens.
+    pub suspended_at: Option<i64>,
     pub created_at: i64,
     pub terms_version: String,
     pub terms_accepted_at: i64,

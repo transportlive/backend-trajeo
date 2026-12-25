@@ -1,5 +1,5 @@
 use super::*;
-use crate::modules::accounts::model::{Rotation, User};
+use crate::modules::accounts::model::{Kind, Rotation, User};
 use crate::modules::notifications::model::{Device, Sending};
 use crate::modules::open_data::model::{Punctuality, PunctualityKey};
 use crate::modules::reports::model::Report;
@@ -18,6 +18,8 @@ fn user(id: &str) -> User {
         password: String::new(),
         display_name: id.into(),
         moderator: false,
+        kind: Kind::User,
+        suspended_at: None,
         created_at: 0,
         terms_version: "1".into(),
         terms_accepted_at: 0,
@@ -74,7 +76,7 @@ fn structure(db: &Connection) -> Vec<String> {
          FROM sqlite_master m JOIN pragma_table_info(m.name) c ORDER BY 1",
     )
     .into_iter()
-    .chain(list("SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY 1"))
+    .chain(list("SELECT name FROM sqlite_master WHERE type IN ('index', 'trigger') ORDER BY 1"))
     .collect()
 }
 
@@ -106,8 +108,55 @@ fn a_database_of_the_first_version_is_migrated() {
     }
 }
 
+/// The accounts of the version 8 stay as they are: plain ones, signed in, and the
+/// moderators still moderators.
+#[test]
+fn accounts_of_the_version_8_become_plain_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.db");
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(include_str!("../../../tests/fixtures/schema_v8.sql")).unwrap();
+    old.pragma_update(None, "user_version", 8).unwrap();
+    old.execute_batch(
+        "INSERT INTO users (id, email, password, display_name, moderator, created_at,
+                            terms_version, terms_accepted_at, last_active_day)
+         VALUES ('u', 'u@example.org', 'h', 'u', 0, 5, '1', 5, 20000),
+                ('m', 'm@example.org', 'h', 'm', 1, 6, '1', 6, 20001);
+         INSERT INTO refresh_tokens (hash, user_id, family, expires_at) VALUES (x'01', 'u', 'f', 100);
+         INSERT INTO api_tokens (id, user_id, name, prefix, hash, created_at, expires_at)
+         VALUES ('t', 'u', 'script', 'trj_abc', x'02', 0, 100);",
+    )
+    .unwrap();
+    drop(old);
+    for _ in 0..2 {
+        let store = Database::open(&path).unwrap();
+        for (id, moderator, created_at) in [("u", false, 5), ("m", true, 6)] {
+            let user = store.user(id).unwrap().unwrap();
+            assert_eq!((user.kind, user.suspended_at), (Kind::User, None));
+            assert_eq!((user.moderator, user.created_at), (moderator, created_at));
+        }
+        let count = |table: &str| -> i64 {
+            let sql = format!("SELECT COUNT(*) FROM {table}");
+            store.write().query_row(&sql, [], |r| r.get(0)).unwrap()
+        };
+        // Nothing is invented for the days before.
+        assert_eq!(["refresh_tokens", "api_tokens"].map(count), [1, 1]);
+        assert_eq!(["admin_log", "boards", "usage_days"].map(count), [0, 0, 0]);
+        let (_dir, new) = self::store();
+        assert_eq!(structure(&store.write()), structure(&new.write()));
+    }
+    let store = Database::open(&path).unwrap();
+    let rotated = store.rotate_refresh_token(&[1], b"b", 100, 1).unwrap();
+    assert!(matches!(rotated, Rotation::Done { .. }), "still signed in");
+}
+
 /// What the versions after 5 added: gone from a database made older again.
-const LATER_TABLES: &str = "DROP TABLE contributions; DROP TABLE api_tokens; DROP TABLE api_usage;
+const LATER_TABLES: &str = "DROP TRIGGER accounts_are_counted;
+     DROP TRIGGER active_accounts_are_counted; DROP INDEX users_kind;
+     DROP TABLE usage_days; DROP TABLE boards; DROP TABLE administration_requests;
+     DROP TABLE admin_log; ALTER TABLE users DROP COLUMN kind;
+     ALTER TABLE users DROP COLUMN suspended_at;
+     DROP TABLE contributions; DROP TABLE api_tokens; DROP TABLE api_usage;
      DROP TRIGGER devices_leave_with_session; ALTER TABLE devices DROP COLUMN session;";
 
 /// Before the version 4 there was one carrier, and its ids had no prefix.

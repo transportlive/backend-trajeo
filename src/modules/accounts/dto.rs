@@ -2,12 +2,39 @@
 
 use serde::Deserialize;
 
+use super::model::Kind;
 use super::passwords::is_common;
 use crate::core::http::{ApiError, ApiResult};
+
+/// The kinds that a person may choose alone. The others are not even words here:
+/// a request that asks for them is refused.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OwnKind {
+    #[default]
+    User,
+    Merchant,
+}
+
+impl From<OwnKind> for Kind {
+    fn from(kind: OwnKind) -> Self {
+        match kind {
+            OwnKind::User => Self::User,
+            OwnKind::Merchant => Self::Merchant,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct KindBody {
+    pub kind: OwnKind,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Registration {
+    #[serde(default)]
+    pub kind: OwnKind,
     pub email: String,
     pub password: String,
     pub display_name: String,

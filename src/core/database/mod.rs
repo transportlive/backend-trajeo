@@ -11,8 +11,9 @@ use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior};
+use tracing::warn;
 
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 
 const READERS: usize = 3;
 pub const DAY_SECONDS: i64 = 86_400;
@@ -120,15 +121,17 @@ impl Database {
         const TO_6: &str = include_str!("migrate_6.sql");
         const TO_7: &str = include_str!("migrate_7.sql");
         const TO_8: &str = include_str!("migrate_8.sql");
+        const TO_9: &str = include_str!("migrate_9.sql");
         let scripts: &[&str] = match version {
             0 => &[include_str!("schema.sql")],
-            1 => &[TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8],
-            2 => &[TO_3, TO_4, TO_5, TO_6, TO_7, TO_8],
-            3 => &[TO_4, TO_5, TO_6, TO_7, TO_8],
-            4 => &[TO_5, TO_6, TO_7, TO_8],
-            5 => &[TO_6, TO_7, TO_8],
-            6 => &[TO_7, TO_8],
-            7 => &[TO_8],
+            1 => &[TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9],
+            2 => &[TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9],
+            3 => &[TO_4, TO_5, TO_6, TO_7, TO_8, TO_9],
+            4 => &[TO_5, TO_6, TO_7, TO_8, TO_9],
+            5 => &[TO_6, TO_7, TO_8, TO_9],
+            6 => &[TO_7, TO_8, TO_9],
+            7 => &[TO_8, TO_9],
+            8 => &[TO_9],
             SCHEMA_VERSION => &[],
             other => return Err(anyhow::anyhow!("unknown database version {other}").into()),
         };
@@ -175,6 +178,16 @@ impl Database {
         map: fn(&Row) -> rusqlite::Result<T>,
     ) -> Result<Option<T>> {
         Ok(self.read().prepare_cached(sql)?.query_row(values, map).optional()?)
+    }
+
+    /// The same after an account was erased: it is gone all the same, and the hourly
+    /// pass tries again.
+    pub fn compact_or_warn(&self) {
+        match self.compact() {
+            Ok(true) => {}
+            Ok(false) => warn!("deleted rows stay in the journal of the database for now"),
+            Err(error) => warn!(%error, "database not compacted"),
+        }
     }
 
     /// Makes deletions final on the disk. `false` when a reader was in the way: to

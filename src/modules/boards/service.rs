@@ -1,0 +1,181 @@
+//! Boards of an account, their display links, and what the screens receive.
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use serde_json::value::RawValue;
+use sha2::{Digest, Sha256};
+
+use super::figures::compute;
+use super::model::{Board, Content, LENGTH, PREFIX, most_boards};
+use super::response::{BoardList, BoardView, NewLink, Shown};
+use super::scope;
+use crate::app::App;
+use crate::core::clock::real_now;
+use crate::core::database::{Database, Result as StoreResult};
+use crate::core::http::{ApiError, ApiResult, PATIENCE};
+use crate::core::limits::rate::Rule;
+use crate::core::random::{random_id, random_token};
+use crate::core::time::local_day;
+use crate::modules::accounts::model::User;
+
+/// Screens ask every 15 seconds: two that show the same share one computation.
+const FRESH: Duration = Duration::from_secs(10);
+
+fn missing() -> ApiError {
+    ApiError::not_found("no such board")
+}
+
+fn view(app: &App, board: Board) -> BoardView {
+    let on = app.displays.is_on(&board.id, real_now());
+    BoardView::new(board, on)
+}
+
+fn allow(user: &User, content: &Content) -> ApiResult<()> {
+    let is_allowed = content.is_for(user.kind);
+    is_allowed.then_some(()).ok_or_else(|| ApiError::forbidden("not for this kind of account"))
+}
+
+fn limit(app: &App, user: &User) -> ApiResult<()> {
+    app.limiter.check(Rule::Boards, &user.id).map_err(ApiError::rate_limited)
+}
+
+pub async fn list(app: &App, user: User) -> ApiResult<BoardList> {
+    let limit = most_boards(user.kind);
+    let found = app.store(move |s| s.boards(&user.id)).await?;
+    Ok(BoardList { items: found.into_iter().map(|board| view(app, board)).collect(), limit })
+}
+
+async fn board(app: &App, user_id: String, id: String) -> ApiResult<Board> {
+    app.store(move |s| s.board(&user_id, &id)).await?.ok_or_else(missing)
+}
+
+pub async fn read(app: &App, user: User, id: String) -> ApiResult<BoardView> {
+    Ok(view(app, board(app, user.id, id).await?))
+}
+
+pub async fn create(
+    app: &App,
+    user: User,
+    (name, content): (String, Content),
+) -> ApiResult<BoardView> {
+    limit(app, &user)?;
+    allow(&user, &content)?;
+    scope::check(&app.state().timetable, &app.carriers, &content)?;
+    let now = real_now();
+    let board = Board {
+        id: random_id(),
+        name,
+        content,
+        created_at: now,
+        updated_at: now,
+        link_created_at: None,
+        link_used: None,
+    };
+    let (row, most) = (board.clone(), most_boards(user.kind));
+    if !app.store(move |s| s.add_board(&user.id, &row, most)).await? {
+        return Err(ApiError::quota(format!("at most {most} boards")));
+    }
+    Ok(view(app, board))
+}
+
+pub async fn change(
+    app: &App,
+    user: User,
+    id: String,
+    (name, content): (String, Content),
+) -> ApiResult<BoardView> {
+    limit(app, &user)?;
+    allow(&user, &content)?;
+    scope::check(&app.state().timetable, &app.carriers, &content)?;
+    let (owner, wanted) = (user.id.clone(), id.clone());
+    let work = move |s: &Database| s.change_board(&owner, &wanted, (&name, &content), real_now());
+    if !app.store(work).await? {
+        return Err(missing());
+    }
+    read(app, user, id).await
+}
+
+pub async fn delete(app: &App, user: User, id: String) -> ApiResult<()> {
+    let is_gone = app.store(move |s| s.delete_board(&user.id, &id)).await?;
+    is_gone.then_some(()).ok_or_else(missing)
+}
+
+/// The secrets are random, so a plain hash is enough to store them.
+fn secret_hash(secret: &str) -> [u8; 32] {
+    Sha256::digest(secret.as_bytes()).into()
+}
+
+/// Makes a link, or another one: the screens that have the old one stop.
+pub async fn make_link(app: &App, user: User, id: String) -> ApiResult<NewLink> {
+    limit(app, &user)?;
+    allow(&user, &board(app, user.id.clone(), id.clone()).await?.content)?;
+    let secret = format!("{PREFIX}{}", random_token());
+    let (hash, owner, wanted) = (secret_hash(&secret), user.id.clone(), id.clone());
+    let work = move |s: &Database| s.set_board_link(&owner, &wanted, Some(&hash), real_now());
+    if !app.store(work).await? {
+        return Err(missing());
+    }
+    Ok(NewLink { secret, board: read(app, user, id).await? })
+}
+
+pub async fn revoke_link(app: &App, user: User, id: String) -> ApiResult<()> {
+    let done = app.store(move |s| s.set_board_link(&user.id, &id, None, real_now())).await?;
+    done.then_some(()).ok_or_else(missing)
+}
+
+/// The figures, computed once for all those that ask the same at the same time.
+async fn figures(app: &Arc<App>, content: &Content) -> ApiResult<Arc<RawValue>> {
+    let question = content.question();
+    let key = serde_json::to_string(&question).map_err(ApiError::internal)?;
+    let place = app.board_answers.place(&key, FRESH);
+    let shared = app.clone();
+    let work = || async {
+        let work = move |stop: &AtomicBool| compute(&shared, &question, stop);
+        app.board_slots.try_run(PATIENCE, work).await?.ok_or_else(ApiError::busy)?
+    };
+    place.get_or_try_init(work).await.cloned()
+}
+
+pub async fn preview(app: &Arc<App>, user: User, content: Content) -> ApiResult<Arc<RawValue>> {
+    limit(app, &user)?;
+    allow(&user, &content)?;
+    scope::check(&app.state().timetable, &app.carriers, &content)?;
+    figures(app, &content).await
+}
+
+/// For a screen that only has the secret of a link. Whatever is wrong, the answer
+/// is the same: it does not tell why a board is not shown any more.
+pub async fn display(app: &Arc<App>, secret: Option<&str>) -> ApiResult<Shown> {
+    let ended = || ApiError::unauthorized().coded("link_ended", "this link opens no board");
+    let is_plausible = |secret: &&str| {
+        secret.len() == LENGTH
+            && secret.starts_with(PREFIX)
+            && secret.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    let hash = secret_hash(secret.filter(is_plausible).ok_or_else(ended)?);
+    let now = real_now();
+    let work = move |s: &Database| {
+        let found = s.displayed_board(&hash)?;
+        let is_allowed =
+            |shown: &super::model::Displayed| shown.board.content.is_for(shown.owner_kind);
+        let Some(shown) = found.filter(is_allowed) else { return Ok(None) };
+        if shown.board.link_used != Some(local_day(now)) {
+            s.touch_board_link(&shown.board.id, &shown.owner, local_day(now))?;
+        }
+        Ok(Some(shown.board))
+    };
+    let board = app.store(work).await?.ok_or_else(ended)?;
+    // One screen asks four times a minute, and a shop may have some with the same
+    // link; one that was spread is held here.
+    app.limiter.check(Rule::Display, &board.id).map_err(ApiError::rate_limited)?;
+    app.displays.note(&board.id, now);
+    let data = figures(app, &board.content).await?;
+    let (Content::Departures { theme, .. } | Content::Watch { theme, .. }) = board.content;
+    Ok(Shown { name: board.name, theme, data })
+}
+
+pub fn exported(store: &Database, user_id: &str) -> StoreResult<Vec<BoardView>> {
+    Ok(store.boards(user_id)?.into_iter().map(|board| BoardView::new(board, false)).collect())
+}

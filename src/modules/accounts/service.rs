@@ -4,8 +4,10 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::credentials::{REFRESH_SECONDS, hash_password, token_hash, verify_password};
-use super::dto::{Credentials, Registration, UserPatch, check_password, clean_email, clean_name};
-use super::model::{Changes, Rotation, User};
+use super::dto::{
+    Credentials, OwnKind, Registration, UserPatch, check_password, clean_email, clean_name,
+};
+use super::model::{Changes, Kind, Rotation, User};
 use super::response::{Session, UpdatedUser, UserView};
 use crate::app::App;
 use crate::core::clock::real_now;
@@ -16,6 +18,11 @@ use crate::core::http::{ApiError, ApiResult, PATIENCE};
 use crate::core::limits::rate::Rule;
 use crate::core::random::{random_id, random_token};
 use crate::core::time::{age_on, local_day, parse_iso_date};
+
+/// An address in its usual form, for the other modules.
+pub fn clean_address(text: &str) -> Option<String> {
+    clean_email(text)
+}
 
 async fn hash(app: &App, password: String) -> ApiResult<String> {
     let work = move |_: &AtomicBool| hash_password(&password);
@@ -114,6 +121,8 @@ pub async fn register(
         password: hash(app, body.password).await?,
         display_name,
         moderator: false,
+        kind: body.kind.into(),
+        suspended_at: None,
         created_at: now,
         terms_version: body.terms_version,
         terms_accepted_at: now,
@@ -180,6 +189,10 @@ pub async fn login(
         app.limiter.refund(Rule::AccountTotal, &email);
     }
     let user = user.ok_or_else(ApiError::wrong_credentials)?;
+    // Only to who knows the password: a guess learns nothing.
+    if user.suspended_at.is_some() {
+        return Err(ApiError::denied("suspended", "this account is suspended"));
+    }
     remember_device(app, &user, device).await?;
     open_session(app, &user).await
 }
@@ -193,7 +206,8 @@ pub async fn refresh(app: &App, client: &Client, token: &str) -> ApiResult<Sessi
     let found = app
         .store(move |s| match s.rotate_refresh_token(&old, &new, now + REFRESH_SECONDS, now)? {
             Rotation::Done { user_id, session } => {
-                Ok(s.user(&user_id)?.map(|user| (user, session)))
+                let user = s.user(&user_id)?.filter(|user| user.suspended_at.is_none());
+                Ok(user.map(|user| (user, session)))
             }
             Rotation::Reused => {
                 tracing::warn!("a refresh token was used twice: session revoked");
@@ -251,4 +265,20 @@ pub async fn update(
     // The one who knew the password stays signed in, with new tokens.
     let session = if is_new_password { Some(open_session(app, &user).await?) } else { None };
     Ok(UpdatedUser { user: UserView::from(&user), session })
+}
+
+/// A person goes from one to the other of the kinds that need nobody. The boards of
+/// a merchant must be deleted first: they would stay without anyone to see them.
+pub async fn choose_kind(app: &App, user: User, kind: OwnKind) -> ApiResult<UserView> {
+    let (id, kind) = (user.id.clone(), Kind::from(kind));
+    let is_changed = app.store(move |s| s.choose_kind(&id, kind)).await?;
+    if !is_changed {
+        return Err(match user.kind {
+            Kind::User | Kind::Merchant => {
+                ApiError::conflict("boards_left", "delete the boards of the account first")
+            }
+            _ => ApiError::forbidden("only an admin changes this kind of account"),
+        });
+    }
+    Ok(UserView::from(&User { kind, ..user }))
 }

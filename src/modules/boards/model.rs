@@ -1,0 +1,148 @@
+//! What a board shows. Only places, lines and figures of the network: never one
+//! vehicle, and nothing about who drives it.
+
+use serde::{Deserialize, Serialize};
+
+use crate::core::time::Day;
+use crate::modules::accounts::model::Kind;
+
+/// Makes the secret of a display link easy to recognise.
+pub const PREFIX: &str = "dsp_";
+/// The prefix, then 32 random bytes in URL-safe base64.
+pub const LENGTH: usize = PREFIX.len() + 43;
+/// A link that no screen has used for this long is removed.
+pub const UNUSED_DAYS: Day = 365;
+
+pub const MAX_STOPS: usize = 8;
+pub const MAX_LINES: usize = 60;
+/// Departures sent; a screen shows as many as it has room for.
+pub const DEPARTURES: usize = 20;
+/// Around a place, only so many platforms: the nearest.
+pub const MAX_PLATFORMS: usize = 40;
+/// Nobody walks further to a stop because of a screen.
+pub const MAX_WALK: f64 = 1_000.0;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "type")]
+pub enum Content {
+    /// The next departures, for the customers of a shop.
+    Departures {
+        place: Place,
+        /// Empty: every line there.
+        #[serde(default)]
+        route_ids: Vec<String>,
+        #[serde(default)]
+        kinds: Vec<String>,
+        #[serde(default)]
+        theme: Theme,
+    },
+    /// The state of a network, of some lines or of a depot.
+    Watch {
+        #[serde(default)]
+        carriers: Vec<String>,
+        #[serde(default)]
+        route_ids: Vec<String>,
+        /// Where the next departures are shown.
+        #[serde(default)]
+        stop_ids: Vec<String>,
+        #[serde(default)]
+        area: Option<Area>,
+        widgets: Vec<Widget>,
+        #[serde(default)]
+        theme: Theme,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "type")]
+pub enum Place {
+    Stops { stop_ids: Vec<String> },
+    Area(Area),
+}
+
+/// A depot is one of these: the open data of the operators do not tell which lines
+/// or vehicles belong to a depot, so the person names a place and picks the lines.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Area {
+    #[serde(default)]
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub radius_meters: f64,
+}
+
+/// `Auto` follows the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Theme {
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Widget {
+    Vehicles,
+    Delays,
+    Cancelled,
+    Detours,
+    Alerts,
+    Departures,
+    Punctuality,
+}
+
+impl Widget {
+    pub const COUNT: usize = 7;
+}
+
+impl Content {
+    /// May this kind of account have this board?
+    pub fn is_for(&self, kind: Kind) -> bool {
+        match kind {
+            Kind::Administration => true,
+            Kind::Merchant => matches!(self, Self::Departures { .. }),
+            Kind::User | Kind::Admin => false,
+        }
+    }
+
+    /// The question alone: boards that only look different share their answer.
+    pub fn question(&self) -> Self {
+        let mut question = self.clone();
+        match &mut question {
+            Self::Departures { theme, .. } | Self::Watch { theme, .. } => *theme = Theme::Auto,
+        }
+        question
+    }
+}
+
+/// How many boards an account may have.
+pub fn most_boards(kind: Kind) -> u32 {
+    match kind {
+        Kind::Merchant => 5,
+        Kind::Administration => 20,
+        Kind::User | Kind::Admin => 0,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Board {
+    pub id: String,
+    pub name: String,
+    pub content: Content,
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// When its display link was made, if there is one.
+    pub link_created_at: Option<i64>,
+    pub link_used: Option<Day>,
+}
+
+/// A board found by the secret of its link.
+#[derive(Debug)]
+pub struct Displayed {
+    pub board: Board,
+    pub owner: String,
+    pub owner_kind: Kind,
+}

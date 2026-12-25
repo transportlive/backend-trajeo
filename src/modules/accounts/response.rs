@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 use super::credentials::ACCESS_SECONDS;
-use super::model::User;
+use super::model::{Kind, User};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -11,7 +11,9 @@ pub struct UserView {
     id: String,
     email: String,
     display_name: String,
+    /// Being a moderator goes with any kind.
     role: &'static str,
+    kind: Kind,
     created_at: i64,
     terms_version: String,
     gamification: bool,
@@ -24,6 +26,7 @@ impl From<&User> for UserView {
             email: user.email.clone(),
             display_name: user.display_name.clone(),
             role: if user.moderator { "moderator" } else { "user" },
+            kind: user.kind,
             created_at: user.created_at,
             terms_version: user.terms_version.clone(),
             gamification: user.gamification,

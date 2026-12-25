@@ -6,7 +6,7 @@ use axum::extract::FromRequestParts;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 
-use super::model::User;
+use super::model::{Kind, User};
 use crate::app::App;
 use crate::core::clock::real_now;
 use crate::core::http::ApiError;
@@ -70,5 +70,38 @@ impl FromRequestParts<Arc<App>> for Moderator {
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, ApiError> {
         let Auth(user) = Auth::from_request_parts(parts, app).await?;
         if user.moderator { Ok(Self(user)) } else { Err(ApiError::forbidden("moderators only")) }
+    }
+}
+
+/// Manages the accounts.
+pub struct Admin(pub User);
+
+impl FromRequestParts<Arc<App>> for Admin {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, ApiError> {
+        let Auth(user) = Auth::from_request_parts(parts, app).await?;
+        if user.kind == Kind::Admin {
+            Ok(Self(user))
+        } else {
+            Err(ApiError::forbidden("admins only"))
+        }
+    }
+}
+
+/// A merchant or an administration: the kinds that have boards.
+pub struct BoardOwner(pub User);
+
+impl FromRequestParts<Arc<App>> for BoardOwner {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, ApiError> {
+        let Auth(user) = Auth::from_request_parts(parts, app).await?;
+        match user.kind {
+            Kind::Merchant | Kind::Administration => Ok(Self(user)),
+            Kind::User | Kind::Admin => {
+                Err(ApiError::forbidden("merchants and administrations only"))
+            }
+        }
     }
 }
