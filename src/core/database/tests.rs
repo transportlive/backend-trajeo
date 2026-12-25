@@ -179,7 +179,8 @@ fn the_log_and_the_requests_of_the_version_9_stay() {
 }
 
 /// What the versions after 5 added: gone from a database made older again.
-const LATER_TABLES: &str = "DROP TRIGGER accounts_are_counted;
+const LATER_TABLES: &str =
+    "DROP TABLE commute_news; DROP TABLE commute_rules; DROP TRIGGER accounts_are_counted;
      DROP TRIGGER active_accounts_are_counted; DROP INDEX users_kind;
      DROP TABLE usage_days; DROP TABLE boards; DROP TABLE administration_requests;
      DROP TABLE admin_log; DROP TABLE admin_reads; ALTER TABLE users DROP COLUMN kind;

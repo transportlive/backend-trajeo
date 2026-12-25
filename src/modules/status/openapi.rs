@@ -24,6 +24,10 @@ enum Access {
 }
 use Access::{Admin, Link, Moderator, Owner, Public, Token, User};
 
+mod commute_alerts;
+
+use commute_alerts::COMMUTE_ALERTS;
+
 struct Operation {
     method: &'static str,
     path: &'static str,
@@ -147,8 +151,22 @@ const OPERATIONS: &[Operation] = &[
     op("get", "/v1/me/favorites/{kind}/{id}", User, "One favourite", "", ""),
     op("put", "/v1/me/favorites/{kind}/{id}", User, "Add or change a favourite", "", "notify"),
     op("delete", "/v1/me/favorites/{kind}/{id}", User, "Remove a favourite", "", ""),
-    op("post", "/v1/me/devices", User, "Register a push token", "", "!pushToken !platform"),
-    op("delete", "/v1/me/devices", User, "Forget a push token", "", "!pushToken"),
+    op(
+        "post",
+        "/v1/me/devices",
+        User,
+        "Register a phone or a browser",
+        "",
+        "!platform pushToken subscription",
+    ),
+    op(
+        "delete",
+        "/v1/me/devices",
+        User,
+        "Forget a phone or a browser",
+        "",
+        "pushToken subscription",
+    ),
     op("get", "/v1/me/progress", User, "Points, level and badges", "", ""),
     op("get", "/v1/me/photos", User, "Own photos with their status", "cursor limit", ""),
     op("get", "/v1/me/zones", User, "Saved zones", "", ""),
@@ -438,7 +456,7 @@ fn describe(operation: &Operation) -> Value {
 
 static DOCUMENT: LazyLock<String> = LazyLock::new(|| {
     let mut paths = serde_json::Map::new();
-    for operation in OPERATIONS {
+    for operation in OPERATIONS.iter().chain(&COMMUTE_ALERTS) {
         paths.entry(operation.path).or_insert_with(|| json!({}))[operation.method] =
             describe(operation);
     }

@@ -43,6 +43,7 @@ pub fn router(app: Arc<App>) -> Router {
         api_tokens::controller::routes(),
         boards::controller::routes(),
         carriers::controller::routes(),
+        commute_alerts::controller::routes(),
         commutes::controller::routes(),
         contributions::controller::routes(),
         dashboard::controller::routes(),

@@ -21,7 +21,7 @@ use crate::modules::photos::images;
 use crate::modules::photos::service::delete_files;
 use crate::modules::reports::service::settle_points;
 use crate::modules::traffic::service as traffic;
-use crate::modules::{admin, api_tokens};
+use crate::modules::{admin, api_tokens, commute_alerts};
 
 fn interval(seconds: u64) -> tokio::time::Interval {
     let mut interval = tokio::time::interval(Duration::from_secs(seconds));
@@ -39,6 +39,10 @@ pub fn start(app: &Arc<App>) -> JoinSet<()> {
         loop {
             ticks.tick().await;
             notifier.planners.rest();
+            // First: it says more than a favourite about the same trip.
+            if let Err(error) = commute_alerts::round::tick(&notifier).await {
+                warn!(%error, "commutes not watched");
+            }
             if let Err(error) = notify::tick(&notifier).await {
                 warn!(%error, "notifications not sent");
             }
@@ -133,10 +137,11 @@ async fn purge(steps: &mut Steps) {
 
     let now = real_now();
     let today = local_day(now);
-    let purges: [(&'static str, Purge); 9] = [
+    let purges: [(&'static str, Purge); 10] = [
         ("purge of the sessions", |s, now, today| s.purge_accounts(now, today)),
         ("purge of the API tokens", |s, now, today| s.purge_api_access(now, today)),
         ("purge of the notifications", |s, _, today| s.purge_notifications(today)),
+        ("purge of the commute alerts", |s, now, _| s.purge_commute_news(now)),
         ("purge of the confirmations", |s, _, today| s.purge_confirmations(today)),
         ("purge of the moderation log", |s, now, _| s.purge_moderation_log(now)),
         ("purge of the requests to take part", |s, now, _| s.purge_contributions(now)),
