@@ -1,6 +1,10 @@
 //! From a request to complete itineraries: access walks, several departures,
 //! dominated results removed, legs described for the app.
 
+mod way;
+
+pub use way::{first_way, ride_alone};
+
 use super::model::{Position, Request};
 use super::raptor::{Query, Ride, solve, walk_seconds};
 use super::response::{Call, Itinerary, Leg, Place};
@@ -81,6 +85,12 @@ fn undominated(found: Vec<Candidate>) -> Vec<Candidate> {
 }
 
 pub fn plan(state: &LiveState, request: &Request, scratch: &mut Scratch) -> Vec<Itinerary> {
+    let found = find(state, request, scratch);
+    found.into_iter().map(|c| describe(state, request, c)).collect()
+}
+
+/// The best journeys, in the order of the answer.
+fn find(state: &LiveState, request: &Request, scratch: &mut Scratch) -> Vec<Candidate> {
     let t = &state.timetable;
     let origins = stops_near(state, request.from, request.max_walk_meters);
     let destinations = stops_near(state, request.to, request.max_walk_meters);
@@ -206,7 +216,7 @@ pub fn plan(state: &LiveState, request: &Request, scratch: &mut Scratch) -> Vec<
         kept.sort_by_key(|c| (c.arrival, c.rides.len()));
     }
     kept.truncate(MAX_RESULTS);
-    kept.into_iter().map(|c| describe(state, request, c)).collect()
+    kept
 }
 
 /// A stop with its platform: a walk of no length is a change of platform.

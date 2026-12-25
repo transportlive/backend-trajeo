@@ -94,7 +94,8 @@ pub async fn guard(State(core): State<Arc<Core>>, mut request: Request, next: Ne
         || route.starts_with("/v1/auth")
         || route.starts_with("/v1/moderation")
         || route.starts_with("/v1/admin")
-        || route.starts_with("/v1/display");
+        || route.starts_with("/v1/display")
+        || route.starts_with("/v1/televisions");
 
     let mut response = match check_limits(&core, &client, &route) {
         Ok(()) => {

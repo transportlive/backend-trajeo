@@ -14,7 +14,11 @@ CREATE TABLE users (
   kind TEXT NOT NULL DEFAULT 'user'
     CHECK (kind IN ('user', 'merchant', 'administration', 'admin')),
   -- NULL unless an admin suspended it.
-  suspended_at INTEGER
+  suspended_at INTEGER,
+  -- Of the e-mails, set by the app.
+  language TEXT NOT NULL DEFAULT 'fr' CHECK (language IN ('fr', 'nl', 'en')),
+  -- When its owner opened a link sent to the address. NULL: nobody proved it.
+  email_verified_at INTEGER
 ) STRICT;
 
 -- Only hashes. All tokens of one sign-in share a family.
@@ -313,6 +317,21 @@ CREATE TABLE boards (
 ) STRICT;
 CREATE INDEX boards_user ON boards(user_id);
 
+-- Televisions connected to a board with a code that they showed.
+CREATE TABLE televisions (
+  id TEXT PRIMARY KEY,
+  board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  -- SHA-256 of the secret that it had while it waited, until it has used the next one.
+  waiting_hash BLOB UNIQUE,
+  -- SHA-256 of the secret with which it shows the board, once it came for it.
+  hash BLOB UNIQUE,
+  created_at INTEGER NOT NULL,
+  -- A day, not a time.
+  used_day INTEGER
+) STRICT;
+CREATE INDEX televisions_board ON televisions(board_id);
+
 -- Totals of a day for the whole service. Nothing about an account.
 CREATE TABLE usage_days (
   day INTEGER NOT NULL,
@@ -335,3 +354,92 @@ BEGIN
   INSERT INTO usage_days VALUES (NEW.last_active_day, 'active_accounts', 1)
     ON CONFLICT DO UPDATE SET value = value + 1;
 END;
+
+-- Is the service sending e-mails, and the last day on which the admins were reminded of
+-- the requests that wait. One row, written at each start.
+CREATE TABLE mail_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  is_on INTEGER NOT NULL DEFAULT 0,
+  reminded_day INTEGER NOT NULL DEFAULT 0
+) STRICT;
+INSERT INTO mail_state (id) VALUES (1);
+
+-- E-mails that wait. The text and the secret of a link are made when the message
+-- leaves: neither is ever here. A row goes away as soon as its message is sent.
+CREATE TABLE mails (
+  id INTEGER PRIMARY KEY,
+  -- The same at each attempt, so that a server can tell a message sent twice.
+  message_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  -- NULL for a forgotten password, which may be about no account, and for an account
+  -- that an admin deleted.
+  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  address TEXT NOT NULL,
+  language TEXT NOT NULL,
+  -- What the text needs, in JSON: a reason, a number.
+  content TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_at INTEGER NOT NULL,
+  -- Of no use afterwards.
+  expires_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX mails_next ON mails(next_at);
+CREATE INDEX mails_user ON mails(user_id);
+
+-- What left in the last 24 hours, for the limits. Of the mailbox, a keyed hash.
+CREATE TABLE mail_sendings (
+  id INTEGER PRIMARY KEY,
+  at INTEGER NOT NULL,
+  mailbox BLOB NOT NULL,
+  kind TEXT NOT NULL
+) STRICT;
+CREATE INDEX mail_sendings_at ON mail_sendings(at);
+CREATE INDEX mail_sendings_mailbox ON mail_sendings(mailbox, at);
+
+-- Links sent by e-mail, each good once. Only the hash of their secret.
+CREATE TABLE mail_links (
+  hash BLOB PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose TEXT NOT NULL CHECK (purpose IN ('password', 'address')),
+  expires_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX mail_links_user ON mail_links(user_id, purpose);
+
+-- Switch of a commute: its owner is told when the usual departure is cancelled.
+CREATE TABLE commute_rules (
+  commute_id TEXT PRIMARY KEY REFERENCES commutes(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  minutes_before INTEGER NOT NULL,
+  -- Usual time, minutes since midnight. NULL = the start of the commute.
+  departure INTEGER,
+  quiet_from INTEGER,
+  quiet_to INTEGER,
+  show_places INTEGER NOT NULL,
+  language TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX commute_rules_user ON commute_rules(user_id);
+
+-- What was found about the departure of a day. Purged after 48 hours, and gone when the
+-- switch is turned off.
+CREATE TABLE commute_news (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  commute_id TEXT NOT NULL REFERENCES commute_rules(commute_id) ON DELETE CASCADE,
+  day INTEGER NOT NULL,
+  leaves INTEGER NOT NULL,
+  arrives INTEGER NOT NULL,
+  -- Until when it can still change.
+  ends INTEGER NOT NULL,
+  -- Bits: what was told, and what is to be told.
+  said INTEGER NOT NULL,
+  waiting INTEGER NOT NULL,
+  is_hidden INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  -- JSON: the trip, and the next departure.
+  story TEXT NOT NULL,
+  UNIQUE (commute_id, day)
+) STRICT;
+CREATE INDEX commute_news_user ON commute_news(user_id);
+CREATE INDEX commute_news_ends ON commute_news(ends);

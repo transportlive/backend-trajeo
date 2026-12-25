@@ -11,6 +11,7 @@ pub mod geo;
 pub mod http;
 pub mod json;
 pub mod limits;
+pub mod mail;
 pub mod names;
 pub mod random;
 pub mod server;

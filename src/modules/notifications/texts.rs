@@ -1,24 +1,8 @@
 //! Sentences of the notifications, in each language of the app.
 
-/// French for a language that has no sentences here.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Language {
-    #[default]
-    Fr,
-    Nl,
-    En,
-}
+use crate::modules::mail::model::Language;
 
 impl Language {
-    /// Also what the operators call it, for their own words.
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::Fr => "fr",
-            Self::Nl => "nl",
-            Self::En => "en",
-        }
-    }
-
     pub fn late(self, minutes: i64) -> String {
         match self {
             Self::Fr => format!("retard {minutes} min"),

@@ -7,6 +7,7 @@ use serde::{Serialize, Serializer};
 use serde_json::value::RawValue;
 
 use super::model::{Board, Content, Language, Theme};
+use super::televisions::response::TelevisionView;
 use crate::core::time::format_day;
 
 /// The JSON as it was written once for all.
@@ -32,10 +33,11 @@ pub struct BoardView {
     created_at: i64,
     updated_at: i64,
     link: Option<LinkView>,
+    televisions: Vec<TelevisionView>,
 }
 
 impl BoardView {
-    pub fn new(board: Board, on: bool) -> Self {
+    pub fn new(board: Board, on: bool, televisions: Vec<TelevisionView>) -> Self {
         let last_used_date = board.link_used.map(format_day);
         Self {
             id: board.id,
@@ -44,6 +46,7 @@ impl BoardView {
             created_at: board.created_at,
             updated_at: board.updated_at,
             link: board.link_created_at.map(|at| LinkView { created_at: at, last_used_date, on }),
+            televisions,
         }
     }
 }

@@ -15,13 +15,14 @@ use crate::core::clock::real_now;
 use crate::core::config::TrafficMode;
 use crate::core::database::{Database, Result as StoreResult, StoreError};
 use crate::core::time::local_day;
+use crate::modules::mail::service as mail;
 use crate::modules::notifications::notify;
 use crate::modules::open_data;
 use crate::modules::photos::images;
 use crate::modules::photos::service::delete_files;
 use crate::modules::reports::service::settle_points;
 use crate::modules::traffic::service as traffic;
-use crate::modules::{admin, api_tokens};
+use crate::modules::{admin, api_tokens, commute_alerts, organisations};
 
 fn interval(seconds: u64) -> tokio::time::Interval {
     let mut interval = tokio::time::interval(Duration::from_secs(seconds));
@@ -39,6 +40,10 @@ pub fn start(app: &Arc<App>) -> JoinSet<()> {
         loop {
             ticks.tick().await;
             notifier.planners.rest();
+            // First: it says more than a favourite about the same trip.
+            if let Err(error) = commute_alerts::round::tick(&notifier).await {
+                warn!(%error, "commutes not watched");
+            }
             if let Err(error) = notify::tick(&notifier).await {
                 warn!(%error, "notifications not sent");
             }
@@ -46,6 +51,9 @@ pub fn start(app: &Arc<App>) -> JoinSet<()> {
     });
     if app.config.traffic != TrafficMode::Off {
         tasks.spawn(traffic::follow(app.clone()));
+    }
+    if app.post.is_on() {
+        tasks.spawn(mail::deliver(app.clone()));
     }
     let keeper = app.clone();
     tasks.spawn(async move {
@@ -106,6 +114,7 @@ pub async fn save_network_statistics(app: &Arc<App>) -> Result<()> {
 /// the error names those that failed.
 pub async fn maintain(app: &Arc<App>) -> Result<()> {
     app.limiter.purge();
+    app.television_codes.sweep(real_now());
     let mut steps = Steps { app: app.clone(), failed: Vec::new() };
     // What must disappear goes first: it also makes room on a full disk.
     purge(&mut steps).await;
@@ -133,10 +142,11 @@ async fn purge(steps: &mut Steps) {
 
     let now = real_now();
     let today = local_day(now);
-    let purges: [(&'static str, Purge); 9] = [
+    let purges: [(&'static str, Purge); 12] = [
         ("purge of the sessions", |s, now, today| s.purge_accounts(now, today)),
         ("purge of the API tokens", |s, now, today| s.purge_api_access(now, today)),
         ("purge of the notifications", |s, _, today| s.purge_notifications(today)),
+        ("purge of the commute alerts", |s, now, _| s.purge_commute_news(now)),
         ("purge of the confirmations", |s, _, today| s.purge_confirmations(today)),
         ("purge of the moderation log", |s, now, _| s.purge_moderation_log(now)),
         ("purge of the requests to take part", |s, now, _| s.purge_contributions(now)),
@@ -144,6 +154,8 @@ async fn purge(steps: &mut Steps) {
             s.purge_administration_requests(now)
         }),
         ("purge of the display links", |s, now, today| s.purge_board_links(now, today)),
+        ("purge of the televisions", |s, now, today| s.purge_televisions(now, today)),
+        ("purge of the e-mails", |s, now, _| s.purge_mail(now)),
         ("purge of the log of the admins", |s, now, today| s.purge_admin(now, today)),
     ];
     for (name, work) in purges {
@@ -188,6 +200,9 @@ async fn save(steps: &mut Steps) {
         .await;
     steps.run("use of the API", |app, s| Ok(api_tokens::service::settle(app, s, false)?)).await;
     steps.run("totals of the day", |app, s| Ok(admin::service::settle(app, s)?)).await;
+    steps
+        .run("reminder of the requests", |_, s| Ok(organisations::service::remind(s, real_now())?))
+        .await;
     steps.run("habits of the lines", move |app, _| app.detours.flush(now, false)).await;
     steps.run("usual speeds of the road", |app, _| app.traffic.save()).await;
     steps.run("punctuality", |app, store| Ok(app.punctuality.flush(store)?)).await;

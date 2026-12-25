@@ -203,7 +203,12 @@ async fn every_route_of_the_code_is_documented() {
         document["paths"].as_object().unwrap().keys().cloned().collect();
     let mut found = BTreeSet::from(["/v1/mcp".to_owned()]);
     let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/modules");
-    for folder in fs::read_dir(modules).unwrap().map(|e| e.unwrap().path()) {
+    let folders = |of: &Path| fs::read_dir(of).unwrap().map(|e| e.unwrap().path());
+    let nested = |of: std::path::PathBuf| {
+        let inside: Vec<_> = folders(&of).filter(|path| path.is_dir()).collect();
+        [of].into_iter().chain(inside)
+    };
+    for folder in folders(&modules).filter(|path| path.is_dir()).flat_map(nested) {
         let file = folder.join("controller.rs");
         let Ok(text) = fs::read_to_string(file) else { continue };
         for part in text.split(".route(").skip(1) {

@@ -387,6 +387,8 @@ async fn a_failing_step_does_not_stop_the_purges() {
                 terms_accepted_at: 0,
                 gamification: true,
                 trust: 1.0,
+                language: bus_backend::modules::mail::model::Language::Fr,
+                verified_at: None,
                 session: None,
             };
             s.create_user(&user, 20_000)?;

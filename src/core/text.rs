@@ -38,7 +38,7 @@ pub fn shown_line(text: &str) -> Cow<'_, str> {
 
 /// An address, enough to recognise one and not enough to write to it.
 pub fn masked_email(email: &str) -> String {
-    let (name, domain) = email.split_once('@').unwrap_or_default();
+    let Some((name, domain)) = email.split_once('@') else { return String::new() };
     let shown = (name.chars().count() / 2).min(2);
     format!("{}***@{}", name.chars().take(shown).collect::<String>(), shown_line(domain))
 }

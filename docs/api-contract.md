@@ -31,13 +31,16 @@ A request over a limit gets 429 `rate_limited` with `Retry-After`. "30, then 40 
 | `history/zone` | 30, then 40 per minute | |
 | `me/dashboard/data` | 60, then 120 per minute | 10, then 20 per minute |
 | `Statistics` (`/v1/statistics/*`) | 60, then 120 per minute | |
-| Sign-in and sign-up | 20, then 10 per minute | see "Accounts" |
+| Sign-in, sign-up and the links of the e-mails | 20, then 10 per minute | see "Accounts" |
+| Asking for an e-mail (`password/forgotten`, `me/email/send`) | 10, then 1 every 5 minutes | `me/email/send`: 3, then 1 every 20 minutes. A mailbox has its own count, see "E-mails" |
 | Reports | 60, then 60 per minute | 6, then 1 per minute |
 | Photos | 20, then 5 per minute | 5, then 1 every 2 minutes |
 | Notices about photos | 5, then 1 every 2 minutes | |
 | Open data files | 10, then 5 per minute | |
 | `/v1/me/boards`, its preview and its links | 30, then 30 per minute | |
 | `GET /v1/display` | 60, then 120 per minute for the same link: about thirty screens in one building | 1,200, then 2,400 per minute for one link, all addresses together |
+| `POST /v1/televisions` | 20, then 3 per minute; at most 20 televisions waiting behind an address, 200 behind an IPv4 /24 or an IPv6 /48, 10,000 in all | |
+| Codes typed that no television shows (`me/televisions/code`, `me/boards/{id}/televisions`) | 30, then 5 per minute | 10, then 1 per minute. A right code costs nothing |
 | Asking for an administration account | 5, then 1 every 20 minutes | 3, then 1 every 50 minutes |
 
 - An IPv6 /48 has four times the allowance of an address on every line except the first, where it has 3,000, then 9,000 per minute: a provider gives a /48 to one client, who would otherwise have 65,536 allowances. IPv4 has no such second level, because one IPv4 address is often a whole school or mobile operator already. The figures are chosen for that: a class of 30 can open a zone or a dashboard at the same moment.
@@ -305,16 +308,37 @@ It is a POST so that coordinates never end up in URLs or access logs. They are n
 
 ## Accounts
 
-- `POST /v1/auth/register` `{email,password,displayName,birthDate,termsVersion,kind?}` (`kind`: `user`, the default, or `merchant`; any other is refused with 400; `birthDate` is checked against the minimum age of 13, then discarded; the accepted terms version and date are stored), `POST /v1/auth/login`, `POST /v1/auth/refresh`, `POST /v1/auth/logout`
+- `POST /v1/auth/register` `{email,password,displayName,birthDate,termsVersion,kind?,language?}` (`language`: `fr`, the default, `nl` or `en`; `kind`: `user`, the default, or `merchant`; any other is refused with 400; `birthDate` is checked against the minimum age of 13, then discarded; the accepted terms version and date are stored), `POST /v1/auth/login`, `POST /v1/auth/refresh`, `POST /v1/auth/logout`
 - `X-Device-Id` (random UUID made by the app, kept in its secure storage) should be sent with `register` and `login`: a device that already signed in is not slowed down while someone else guesses the password.
 - `PATCH /v1/me` with `email` or `newPassword` needs `currentPassword`. A password change ends every session at once, access tokens included; the answer then holds a new `session` (same shape as `login`), which the app must store. `DELETE /v1/me` needs the body `{currentPassword}`. A wrong or missing current password gives **403** `invalid_credentials`, not 401: the access token is still good and must not be renewed. Wrong ones are counted per account and address (5, then 1 per minute), and per account from anywhere (20, then 1 every 5 minutes): the one that uses up this last count also ends its session. Signing in is not concerned, so nobody can shut the owner out.
 - An access token belongs to its session: after `logout`, a password change or the reuse of a refresh token, it gives 401 at once.
 - Wrong passwords are counted per account and address or /48 (5, then 1 per minute) and apart for each known device (10, then 2 per minute). Good ones are not counted. Past 100 failures for one account, all addresses together, a **new** device is not refused but waits 3 seconds for its answer: keep the button in its loading state.
 - `weak_password` also covers common passwords (`password123`, `azertyuiop`, dates).
-- `GET|PATCH|DELETE /v1/me`, `GET /v1/me/export` (data portability; also holds `lastActiveDate`, `knownDevices:[{lastSignInDate}]`, `sessions:[{expiresAt}]`, `notifications:[{key,subject,date,delayMinutes}]`, `recentConfirmations:[date]`, `zones:[Zone]`, `commutes:[Commute]`, `dashboard:[Widget]` or null, `moderationDecisions`, `boards`, `administrationRequest`, `accountDecisions`, and `adminActions`, what an admin did, without saying to whom)
+- `GET|PATCH|DELETE /v1/me`, `GET /v1/me/export` (data portability; also holds `lastActiveDate`, `knownDevices:[{lastSignInDate}]`, `sessions:[{expiresAt}]`, `notifications:[{key,subject,date,delayMinutes}]`, `recentConfirmations:[date]`, `zones:[Zone]`, `commutes:[Commute]`, `dashboard:[Widget]` or null, `moderationDecisions`, `boards`, `administrationRequest`, `commuteRules`, `commuteAlerts`, `accountDecisions`, `waitingEmails:[{kind,content,keptUntil}]`, and `adminActions`, what an admin did, without saying to whom)
 - A suspended account: sign-in with the right password gives 403 `suspended`, everything else 401. `DELETE /v1/me` gives 409 `last_admin` to the last admin.
 - `GET|PUT|DELETE /v1/me/favorites/{kind}/{id}` with `kind` = `route` or `stop`; `PUT` body `{notify:{alerts,delayMinutes,days,from,to}}`. When `from` equals `to`, the window lasts 24 hours from that time. With `alerts`, a favourite stop also announces a departure that will not serve it, within the hour (push data `{type:"skipped",routeId}`).
 - `POST|DELETE /v1/me/devices` `{pushToken,platform}`. A phone belongs to the session that registered it and leaves with it: logout, revocation, expiry and password change remove it, so the app needs no `DELETE` at logout. **After a password change the app must `POST` its token again** with the new session. A token already known moves to the session that sends it.
+
+### E-mails (v1.7)
+
+`mailEnabled` of `GET /v1/config` tells whether the service sends e-mails. When it does not, the two routes that ask for one give 404 `feature_disabled`, no address can be confirmed, and nothing asks for it.
+
+| Route | |
+|---|---|
+| `POST /v1/auth/password/forgotten` `{email}` | 202 without a body, whether an account has this address or not: the service looks for it later, when it sends. 503 `unavailable` when too many questions wait |
+| `POST /v1/auth/password/link` `{token}` | `{gives:"password"\|"address"}`; does not use the link |
+| `POST /v1/auth/password/reset` `{token,newPassword}` | a session, as `login`. Ends every other session and deletes the API tokens. 400 `weak_password` leaves the link usable; 409 `address_unproven` when the link gives `address` only |
+| `POST /v1/auth/password/take-back` `{token}` | 204: the account that used this address has none any more, and the address is free |
+| `POST /v1/me/email/send` | 202: sends the link of the address again. 409 `already_verified`, 429 when the mailbox received enough |
+| `POST /v1/me/email/verify` `{token}` | `User`. Only with a session of the account that the link was sent for |
+
+- A link is `<SITE_URL>/account/reset#<secret>` (30 minutes) or `<SITE_URL>/account/confirm#<secret>` (24 hours). What follows the `#` reaches no server, hence no log; the page puts it in the body of a POST and takes it out of the address. It works once. 404 `link_expired` answers a link that never was, was used, or is too old.
+- `User.emailVerified`: false for every account made before this version, and after a change of address. Those accounts keep working. Only a request for an administration account needs a confirmed address.
+- **An address registered by somebody else.** `gives` is `address` when nobody ever confirmed the address and `X-Device-Id` is not that of a device that signed in to the account: the service cannot tell who made it, so the link never opens it. The holder of the mailbox takes the address back, then signs up. The account stays with whoever made it, with an empty `email`, until they give another one.
+- Send `X-Device-Id` with `forgotten`, `link` and `reset`, as with `login`. A device that signed in to the account has its own count of messages, which strangers cannot use up.
+- One mailbox receives at most, whoever asks: a new password 3 an hour and 5 a day (as many again for known devices), a confirmation 3 an hour and 6 a day, never two of a kind within 50 seconds, and other notices 6 an hour and 10 a day. What is beyond is dropped without a word.
+- Also sent: a notice to the present address when the password or the address changes, the answer to a request for an administration account, a suspension, a reactivation and a deletion by an admin, and to the admins, once a day at most, the number of requests that wait. The reason of an admin is written only to a confirmed address.
+- `User.language` (`fr`, `nl`, `en`): language of the e-mails and of the notifications, set with `PATCH /v1/me` `{language}`. The alerts of its commutes change with it.
 
 ### Kinds of accounts (v1.6)
 
@@ -328,18 +352,18 @@ It is a POST so that coordinates never end up in URLs or access logs. They are n
 | `/v1/admin/*` | 403 | 403 | 403 | yes |
 
 - `PUT /v1/me/kind` `{kind:"user"|"merchant"}` -> `User`. 403 for an administration or an admin, 409 `boards_left` when going back to `user` with boards left.
-- `GET /v1/me/administration-request` -> `{request:AdministrationRequest|null,openFrom?}`; `openFrom` is the time from which the account may ask, three days after it was made: 403 `account_too_new` before. `PUT` `{organisation,position,email,reason}` (120, 120, an e-mail, 1,000 characters) -> the same, 409 `request_waiting` while one waits, 503 when 200 wait; `DELETE` -> 204. The e-mail is not verified and nothing is sent to it. Decided requests are deleted after 180 days, and so are those that nobody answered.
+- `GET /v1/me/administration-request` -> `{request:AdministrationRequest|null,openFrom?}`; `openFrom` is the time from which the account may ask, three days after it was made: 403 `account_too_new` before. `PUT` `{organisation,position,email,reason}` (120, 120, an e-mail, 1,000 characters) -> the same, 409 `request_waiting` while one waits, 503 when 200 wait, 403 `email_unverified` when the service sends e-mails and the address of the account is not confirmed; `DELETE` -> 204. The answer is sent to the address of the account. The e-mail of the form is not verified and nothing is sent to it. Decided requests are deleted after 180 days, and so are those that nobody answered.
 - `AdministrationRequest` = `{organisation,position,email,reason,createdAt,state:"new"|"accepted"|"refused",decidedAt?,answer}`.
 
 ### Boards and displays (v1.6)
 
-A board is shown by a television through a link that opens it and nothing else.
+A board is shown by a television connected with a short code (v1.7, next section), or through a link that opens it and nothing else. `Board` = `{id,name,content,createdAt,updatedAt,link?,televisions:[Television]}`.
 
 - `GET /v1/me/boards` -> `{items:[Board],limit}`. `limit` 0: this kind has no boards; those it had are still listed and can be deleted, and their links show nothing.
 - `POST /v1/me/boards` `{name,content}` -> 201 `Board`; `GET|PUT|DELETE /v1/me/boards/{id}`. 403 when the kind may not have this content, 409 `conflict` past the limit (also for the link of a board above it: an account that lost its kind only shows its oldest boards), 404 `unknown_line`, `unknown_stop`. Another person's board: 404.
 - `POST /v1/me/boards/preview` `{content}` -> `{data:BoardData}`, nothing is saved.
 - `POST /v1/me/boards/{id}/link` -> 201 `{secret,board}`: `dsp_` + 43 characters, given this once, kept as a hash. It replaces the former one, which stops at once. `DELETE` -> 204. A link that no screen used for 365 days is removed.
-- `GET /v1/display` with `Authorization: Bearer <secret>` -> `{name,theme,language,data:BoardData}`. 401 `link_ended`: unknown, replaced, cut, or its owner is suspended or may not have it any more. The page of the app takes the secret after the `#` of its address, which no browser sends to a server: it is in no address of a request, hence in no log. Ask every 15 seconds.
+- `GET /v1/display` with `Authorization: Bearer <secret>` -> `{name,theme,language,data:BoardData}`. The secret is the one of a link (`dsp_`) or of a television (`tvd_`). 401 `link_ended`: unknown, replaced, cut, or its owner is suspended or may not have it any more. The page of the app takes the secret after the `#` of its address, which no browser sends to a server: it is in no address of a request, hence in no log. Ask every 15 seconds.
 - `content` is one of
   - `{type:"departures",place,routeIds,kinds,theme}` with `place` = `{type:"stops",stopIds}` (1 to 8) or `{type:"area",name,lat,lon,radiusMeters}` (100 to 1,000 m, the 40 nearest platforms);
   - `{type:"watch",carriers,routeIds,stopIds,area?,widgets,theme}`: at least one carrier, line, stop or area; `area` 100 to 5,000 m; `widgets` 1 to 7 of `vehicles`, `delays`, `cancelled`, `detours`, `alerts`, `departures`, `punctuality`.
@@ -354,6 +378,19 @@ A board is shown by a television through a link that opens it and nothing else.
   - `punctuality:[{carrierId?,routeId?,from,to,onTimeShare?,medianDelay?}]`: the last 7 days counted, for the lines chosen (10 at most) or else the carriers.
   - No vehicle, no block and no driver: a board gives totals and lines.
 
+### Televisions connected with a code (v1.7)
+
+The television shows a code; the owner of a board types it, signed in elsewhere. The code opens nothing by itself: the secret of the display only goes to the television that asked for the code.
+
+- `POST /v1/televisions` -> 201 `{code,secret,expiresIn}`. `code`: 8 characters among `23456789CFHJKMNPRTVWXY`, good for 10 minutes and one connection, to show in two groups of four. `secret`: `tvw_` + 43 characters, never to show. 503 when too many wait. After a restart of the server the codes are gone: `code_ended`, then another one.
+- `GET /v1/televisions` with `Authorization: Bearer <tvw_…>` -> `{secret:null}` while nobody typed the code, then `{secret:"tvd_…"}`. Ask every 5 seconds. The answer can be lost: asking again gives another secret and ends the former one, until the first `GET /v1/display`, or for a day. 401 `code_ended`: ask for another code.
+- `DELETE /v1/televisions` with the `tvd_` secret -> 204: the television lets go of its board.
+- `POST /v1/me/televisions/code` `{code}` -> `{code,waitingSince,sameNetwork}`; connects nothing. `sameNetwork`: the television and the person have the same public address. To show before the person confirms, with the name of the board. Capitals, spaces and hyphens do not matter; `Z S G B U` are read as `2 5 6 8 V`. 404 `unknown_code`, the same answer for a code that never was, ran out or was used.
+- `POST /v1/me/boards/{id}/televisions` `{code,name}` (name: 1 to 60 characters) -> 201 `Television`. 404 `unknown_code`; 409 `conflict` past the limit, and the code is still good. `DELETE …/{television}` -> 204.
+- `Television` = `{id,name,createdAt,lastUsedDate?,on}`; `on`: it asked for its board less than a minute ago.
+- A merchant has 10 televisions at most, an administration 60, all boards together. After a change of kind the oldest ones are shown.
+- Each television has a secret of its own: replacing or cutting the link of the board changes nothing for the televisions, and disconnecting one changes nothing for the others. All stop with the board, the suspension of the account (they come back when it is lifted) and its deletion. A television that shows nothing for 365 days is removed.
+
 ### Administration of the accounts (v1.6)
 
 Kind `admin` only. An admin never receives a password, a token, a favourite, a place, a commute or the content of a board.
@@ -363,7 +400,7 @@ Kind `admin` only. An admin never receives a password, a token, a favourite, a p
 - `PUT …/{id}/kind` `{kind,reason,currentPassword}` (`user`, `merchant`, `administration`), `PUT …/{id}/suspension` `{reason,currentPassword}`, `DELETE …/{id}/suspension` `{currentPassword}` -> the same; `DELETE …/{id}` `{reason,currentPassword}` -> 204. `currentPassword` is the password of the admin. 409 `last_admin`: the last working admin cannot be demoted, suspended or deleted, by himself neither. 403 `other_admin`: an admin does nothing to another one; only `set-admin <id> --revoke` on the server does, after which the account is a plain one. The admin is checked again where the change is written: a suspended one finishes nothing.
 - Suspension ends at once the sessions, the phones, the API tokens (deleted) and the displays (their links work again after reactivation). `/v1/live` needs no account and is therefore not tied to one.
 - `GET /v1/admin/requests?state=&cursor=&limit=` -> `{items:[AskedRequest],nextCursor,waiting}`; `POST …/{id}` `{decision:"accepted"|"refused",requestId,answer?,currentPassword?}` -> 204; `answer` is required to refuse, `currentPassword` to accept. `requestId` comes from the list: 409 `request_changed` when the person sent another request since. `POST /v1/admin/refusals` `{requestIds,answer}` (1 to 100) -> `{refused}`, the same answer to several; those that changed are left out.
-- `GET /v1/admin/statistics?days=1..90` -> `{accounts:{total,byKind,suspended,moderators},waitingRequests,boards,displayLinks,apiTokens,liveConnections,displays,days:[{date,newAccounts,activeAccounts,requests,errors,mostLiveConnections,mostDisplays}]}`. Totals only, kept 731 days, counted since the update to this version. The two last ones are read every 10 minutes. `activeAccounts` is null for today: watched as it moves, it would tell when somebody comes.
+- `GET /v1/admin/statistics?days=1..90` -> `{accounts:{total,byKind,suspended,moderators},waitingRequests,boards,displayLinks,televisions,apiTokens,liveConnections,displays,days:[{date,newAccounts,activeAccounts,requests,errors,mostLiveConnections,mostDisplays}]}`. Totals only, kept 731 days, counted since the update to this version. The two last ones are read every 10 minutes. `activeAccounts` is null for today: watched as it moves, it would tell when somebody comes.
 - `GET /v1/admin/log?cursor=` -> `{items:[LogEntry],nextCursor}`. No route changes it, and the database refuses to change a line; lines leave after 365 days.
 - `AccountSummary` = `{id,email,displayName,kind,moderator,createdAt,suspendedAt?,boards}`; `LogEntry` = `{at,admin,adminName?,account,accountName?,action,reason}`; `admin` is `operator` for the command of the server, `adminName` the name the admin had at that time. `action`: `kind:…`, `suspended`, `reactivated`, `deleted`, `request:accepted`, `request:refused`, `password:refused` (a wrong password typed in a session of this admin), `opened:<number>`.
 - The first admin: `bus-backend set-admin <account id> --confirm` on the server, for an account that exists. `--revoke` takes the kind away from an admin, and refuses any other account.
@@ -394,6 +431,32 @@ Account required; only the owner can read them (404 `not_found` for anyone else)
 - **What is measured.** Delays given by the operator at each stop, in seconds, rounded to 30 s. A trip counts once for its route: at its first measure from the middle of its way on. "On time" is less than 3 minutes late and less than 1 minute early, on the exact delay. Same threshold and quantiles as for zones.
 - **`commute`** `{usualDelay?,cancelledShare?,departureFor90?,arriveBy,departureRouteId?,departureSample?,departureOnTimeShare?,departureDate?}`. `departureFor90` ("HH:MM") is the last direct departure inside `between` that reached the arrival stop by `arriveBy` (the end of `between`) at least 9 times out of 10, cancellations counting as failures. It is judged on the last 30 days whatever the period, on the chosen weekdays, from the arrivals of the same line at the same scheduled minute; `departureSample` is their number, at least 10, otherwise the departure is not proposed. Null = no departure is proven that reliable. `departureDate` is the day whose timetable was read: the next day of the commute, today only while one of its departures can still be taken; a day whose timetable was measured less than half as much as that of another day ahead, as on a holiday, is passed over. `usualDelay` is the median at arrival over all the departures of the window.
 - **How long.** The counters of each day, and the detail by scheduled time that `commute` needs, are kept as long as the positions (30 days). After that a month is one block, kept 25 months: by line, by stop and by hour, without the cells of fewer than 5 passages, plus the daily total of each line and of the network. So no counter that describes one single passage is older than the positions, except in a month that is not over yet for all its days: at most 61 days. In `12m`, small lines can therefore show fewer passages than they had. No trip or vehicle id is kept, but a line, a stop and a scheduled minute are enough to tell which trip it was: the detail is never published.
+
+## Cancelled journey alerts
+
+"Your 07:42 bus is not running", with the next departure. The switch belongs to a commute; there is no other object to create. Account required, only the owner can read them, off until the person turns it on.
+
+- `GET /v1/me/commute-alerts` -> `{demo,rules:[CommuteRule],items:[CommuteAlert]}`: the switches that are on, and the alerts of the last 48 hours, the latest first.
+- `PUT /v1/me/commutes/{id}/alert` `{minutesBefore?,departure?,quiet?,showPlaces?,language?}` -> `CommuteRule`. Turns it on, or changes it: what is left out takes its default. `minutesBefore`: 10 to 120, default 30. `departure`: usual time, inside `between`, by default its start. `quiet`: `["22:00","06:30"]`, may cross midnight, null = none. `showPlaces`: the names of the two stops may be in the text of the notification, default false. `language`: `fr` (default), `nl` or `en`, for the text of the notification. `DELETE` turns it off and forgets its alerts: 204.
+- `GET /v1/me/commute-alerts/{id}` -> `CommuteAlert`, its next departure searched now if it was not yet. `DELETE`: 204. Alerts leave by themselves after 48 hours.
+
+What is watched: the first **direct** departure between the two stops at or after `departure`, on the chosen lines, in the timetable of that day (a holiday has its own). From `minutesBefore` until it leaves, the server looks at what the operator says of this trip:
+
+- `cancelled`: the operator cancels the trip, or says that it does not serve one of the two stops (`reason`). Nothing else counts: a trip that disappears from the feed is not cancelled.
+- `restored`: the operator speaks of the trip again and it runs. Silence is not enough either.
+- When the last trip updates of the carrier are too old, nothing is told and nothing changes; `fresh` is then false.
+- `next`: the journey that arrives first when leaving at the time of the cancelled departure or later, whatever the line and the carrier, changes and walks included, within three hours. `nextState`: `found`, `none` (nothing else was found), `pending` (not searched yet: ask for the alert alone). `next.unconfirmed`: carriers that do not say, or not now, whether a trip is cancelled.
+- One notification for a journey and a day, then at most one of each kind: the next departure is cancelled too, the trip runs after all, it is cancelled again. During the quiet hours nothing is sent; the alert is in the list, and is sent when they end if the bus has not left.
+
+`watch` of a rule: `on`; `silent`, the carrier usually says it but its feed is old at the moment; `notPublished`, this carrier never says which trips are cancelled (the STIB today); `noDirect`, no direct departure in the coming week.
+
+Push data: `{type:"commute",alertId}`.
+
+### Notifications in a browser
+
+- `webPushKey` in `GET /v1/config`: public key to give to `pushManager.subscribe`, null when the server sends none.
+- `POST /v1/me/devices` `{platform:"web",subscription:{endpoint,keys:{p256dh,auth}}}`, the JSON of the `PushSubscription`; `DELETE` with the same body. Only the push services of the browsers are accepted (Google, Mozilla, Apple, Microsoft), otherwise 400; 404 `feature_disabled` without a key. Same rules as a phone: at most 10 with the phones, leaves with its session. A session that nobody renews ends after 30 days, and its notifications too.
+- What the service worker receives, encrypted: `{title,body,data}`, `data` as for a phone. Favourites are told the same way.
 
 ## Contributions
 
@@ -505,7 +568,8 @@ Alert      {id,header,description,url?,cause,effect,active,periods:[{start?,end?
             cause/effect are GTFS-realtime numbers; end null = no known end
 Vehicle    {handle,routeId?,tripId,headsign?,lat,lon,bearing?,speedKmh?,delay?,crowding,atStop,stale,positionTime}
             in GET /v1/vehicles, crowding is the level number
-User       {id,email,displayName,role:"user"|"moderator",kind:"user"|"merchant"|"administration"|"admin",createdAt,termsVersion,gamification}
+User       {id,email,displayName,role:"user"|"moderator",kind:"user"|"merchant"|"administration"|"admin",createdAt,termsVersion,gamification,
+            emailVerified:bool,language:"fr"|"nl"|"en"}      email is empty when its owner took it back
 Notify     {alerts:bool,delayMinutes:int|null,days:[1..7],from:"HH:MM"|null,to:"HH:MM"|null}
             days: 1 = Monday; from/to in Europe/Brussels, may cross midnight
 Place      {kind:"address"|"street"|"place"|"stop",label,municipality?,postalCode?,lat,lon,stopId?}
@@ -521,12 +585,18 @@ Zone       {id,name,center:{lat,lon},radiusMeters}     stored to 5 decimals and 
 Commute    {id,name,fromStopId,toStopId,routeIds:[id],days:[1..7],between:["HH:MM","HH:MM"]}
             routeIds empty = every line, at most 200, otherwise 400; those that do not serve both
             stops in this order are kept but count for nothing; a station stands for all its platforms
+CommuteRule {commuteId,minutesBefore,departure:"HH:MM",quiet:["HH:MM","HH:MM"]?,showPlaces,language,watch:"on"|"silent"|"notPublished"|"noDirect",
+            next?:{departure,arrival,kind,carrierId,routeId,line,headsign}}     next: the coming departure that is watched
+CommuteAlert {id,commuteId,state:"cancelled"|"restored",reason:"trip"|"boarding"|"alighting",departure,arrival,kind,carrierId,routeId,line,
+            headsign,from,to,fresh,nextState:"found"|"none"|"pending",next?:Way,createdAt,updatedAt}     from and to: names of the stops
+Way        {departure,arrival,transfers,walkMeters,unconfirmed:[carrierId],rides:[{kind,carrierId,routeId,tripId,line,headsign,departure,arrival,
+            from:{stopId,name,platform?},to:{stopId,name,platform?}}]}
 Photo      {id,routeId,vehicleModel?,month:"YYYY-MM",credit,url,thumbUrl}
 ```
 
 | Endpoint | Response |
 |---|---|
-| `GET /v1/config` | `{serverTime,feedMode:"live"\|"replay",photosEnabled,trafficEnabled,history:{retentionDays,stepSeconds,delayMinutes},termsVersion,photoLicenseVersion,minimumAge,mapStyleUrl?,attribution:{text,url,license,datasetDate},attributions:[{id,text,url,license,datasetDate?}],timetable:{version,from,to}}` |
+| `GET /v1/config` | `{serverTime,feedMode:"live"\|"replay",photosEnabled,trafficEnabled,mailEnabled,history:{retentionDays,stepSeconds,delayMinutes},termsVersion,photoLicenseVersion,minimumAge,mapStyleUrl?,webPushKey?,attribution:{text,url,license,datasetDate},attributions:[{id,text,url,license,datasetDate?}],timetable:{version,from,to}}` |
 | `GET /v1/vehicles` | `{feedTime,items:[Vehicle]}` |
 | `GET /v1/vehicles/{handle}` | the fields of the section above, plus `directionId`, `startDate`, `positionTime`, `stale`, `atStop`, `shape?`; `nextStops[].{lat,lon}` |
 | `GET /v1/routes/{id}` | `{feedTime,route:Route,directions:[{directionId,headsign,shape?,stops:[Stop + sequence]}],alerts:[Alert],liveVehicles}`. One entry per direction: the variant with the most trips. |
@@ -537,7 +607,7 @@ Photo      {id,routeId,vehicleModel?,month:"YYYY-MM",credit,url,thumbUrl}
 | `GET /v1/alerts/{id}` | `Alert` |
 | `POST /v1/plan` leg `from`/`to` | `{name?,stopId?,lat,lon}`; `stops`: `[{stopId,name,lat,lon,scheduled,expected?}]`, empty for a walk; `shape?` encoded polyline, null when the carrier publishes none; `delay?`; `scheduledDeparture`/`scheduledArrival` for a ride. `maxWalkMeters` defaults to 1000, at most 3000; `time` defaults to now |
 | `POST /v1/auth/register` (201), `login`, `refresh` | `{accessToken,refreshToken,expiresIn,user:User}`; `refresh` and `logout` take `{refreshToken}` |
-| `PATCH /v1/me` | `{displayName,gamification,email,currentPassword,newPassword}`, all optional -> `User`, plus `session` after a password change |
+| `PATCH /v1/me` | `{displayName,gamification,language,email,currentPassword,newPassword}`, all optional -> `User`, plus `session` after a password change |
 | `DELETE /v1/me` | body `{currentPassword}` -> 204 |
 | `GET /v1/me/favorites` | `{items:[{kind,id,notify:Notify,createdAt}]}`; `PUT` returns one item |
 | `POST /v1/reports/crowding` | `{vehicleHandle,crowding:{level,reports,updatedAt?,mixed,fullToConfirm},positionChecked}`; `mixed` = riders disagree |
@@ -555,4 +625,4 @@ Refresh tokens rotate: each one works once. Using one twice revokes the whole se
 
 `conflict` (409) also answers a favourite past the 100th, a phone past the 10th, and a decision of a moderator that was already taken.
 
-Error codes: `bad_request`, `unauthorized`, `invalid_credentials`, `forbidden`, `not_found`, `conflict`, `too_many_pending`, `email_taken`, `underage`, `weak_password`, `terms_required`, `too_far`, `no_vehicle`, `feature_disabled`, `suspended`, `last_admin`, `other_admin`, `account_too_new`, `request_changed`, `boards_left`, `request_waiting`, `invalid_field`, `unknown_line`, `unknown_stop`, `link_ended`, `payload_too_large`, `unsupported_media`, `rate_limited` (with `Retry-After`), `unavailable`, `internal`.
+Error codes: `bad_request`, `unauthorized`, `invalid_credentials`, `forbidden`, `not_found`, `conflict`, `too_many_pending`, `email_taken`, `underage`, `weak_password`, `terms_required`, `too_far`, `no_vehicle`, `feature_disabled`, `suspended`, `last_admin`, `other_admin`, `account_too_new`, `email_unverified`, `already_verified`, `address_unproven`, `link_expired`, `request_changed`, `boards_left`, `request_waiting`, `invalid_field`, `unknown_line`, `unknown_stop`, `unknown_code`, `code_ended`, `link_ended`, `payload_too_large`, `unsupported_media`, `rate_limited` (with `Retry-After`), `unavailable`, `internal`.

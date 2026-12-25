@@ -11,6 +11,9 @@ use super::figures::compute;
 use super::model::{Board, Content, Displayed, LENGTH, PREFIX, most_boards};
 use super::response::{BoardList, BoardView, NewLink, Shown};
 use super::scope;
+use super::televisions::model as television;
+use super::televisions::response::TelevisionView;
+use super::televisions::service::{screen_key, view as television_view};
 use crate::app::App;
 use crate::core::clock::real_now;
 use crate::core::database::{Database, Result as StoreResult};
@@ -24,16 +27,17 @@ use crate::modules::accounts::model::User;
 /// Screens ask every 15 seconds: two that show the same share one computation.
 const FRESH: Duration = Duration::from_secs(10);
 
-fn missing() -> ApiError {
+pub(super) fn missing() -> ApiError {
     ApiError::not_found("no such board")
 }
 
-fn view(app: &App, board: Board) -> BoardView {
+fn view(app: &App, mut board: Board) -> BoardView {
     let on = app.displays.is_on(&board.id, real_now());
-    BoardView::new(board, on)
+    let televisions = std::mem::take(&mut board.televisions).into_iter();
+    BoardView::new(board, on, televisions.map(|one| television_view(app, one)).collect())
 }
 
-fn allow(user: &User, content: &Content) -> ApiResult<()> {
+pub(super) fn allow(user: &User, content: &Content) -> ApiResult<()> {
     let is_allowed = content.is_for(user.kind);
     is_allowed.then_some(()).ok_or_else(|| ApiError::forbidden("not for this kind of account"))
 }
@@ -48,7 +52,7 @@ pub async fn list(app: &App, user: User) -> ApiResult<BoardList> {
     Ok(BoardList { items: found.into_iter().map(|board| view(app, board)).collect(), limit })
 }
 
-async fn board(app: &App, user_id: String, id: String) -> ApiResult<Board> {
+pub(super) async fn board(app: &App, user_id: String, id: String) -> ApiResult<Board> {
     app.store(move |s| s.board(&user_id, &id)).await?.ok_or_else(missing)
 }
 
@@ -73,6 +77,7 @@ pub async fn create(
         updated_at: now,
         link_created_at: None,
         link_used: None,
+        televisions: Vec::new(),
     };
     let (row, most) = (board.clone(), most_boards(user.kind));
     if !app.store(move |s| s.add_board(&user.id, &row, most)).await? {
@@ -104,11 +109,22 @@ pub async fn delete(app: &App, user: User, id: String) -> ApiResult<()> {
 }
 
 /// The secrets are random, so a plain hash is enough to store them.
-fn secret_hash(secret: &str) -> [u8; 32] {
+pub(super) fn secret_hash(secret: &str) -> [u8; 32] {
     Sha256::digest(secret.as_bytes()).into()
 }
 
-/// Makes a link, or another one: the screens that have the old one stop.
+/// The hash of a secret, if it looks like one of ours.
+pub(super) fn plausible_hash(secret: Option<&str>, prefix: &str) -> Option<[u8; 32]> {
+    let is_plausible = |secret: &&str| {
+        secret.len() == LENGTH
+            && secret.starts_with(prefix)
+            && secret.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    secret.filter(is_plausible).map(secret_hash)
+}
+
+/// Makes a link, or another one: the screens that have the old one stop. The televisions
+/// connected with a code have a secret of their own, and go on.
 pub async fn make_link(app: &App, user: User, id: String) -> ApiResult<NewLink> {
     limit(app, &user)?;
     allow(&user, &board(app, user.id.clone(), id.clone()).await?.content)?;
@@ -155,32 +171,44 @@ pub async fn preview(app: &Arc<App>, user: User, content: Content) -> ApiResult<
     figures(app, &content).await
 }
 
-/// For a screen that only has the secret of a link. Whatever is wrong, the answer
-/// is the same: it does not tell why a board is not shown any more.
+/// For a screen that only has the secret of a link, or its own. Whatever is wrong, the
+/// answer is the same: it does not tell why a board is not shown any more.
 pub async fn display(app: &Arc<App>, client: &Client, secret: Option<&str>) -> ApiResult<Shown> {
     let ended = || ApiError::unauthorized().coded("link_ended", "this link opens no board");
-    let is_plausible = |secret: &&str| {
-        secret.len() == LENGTH
-            && secret.starts_with(PREFIX)
-            && secret.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    };
-    let hash = secret_hash(secret.filter(is_plausible).ok_or_else(ended)?);
+    let link = plausible_hash(secret, PREFIX);
+    let own = plausible_hash(secret, television::PREFIX);
     let now = real_now();
     let work = move |s: &Database| {
-        let found = s.displayed_board(&hash)?;
+        let found = match (link, own) {
+            (Some(hash), _) => s.displayed_board(&hash)?,
+            (_, Some(hash)) => s.television_board(&hash)?,
+            _ => None,
+        };
         let Some(shown) = found.filter(Displayed::is_allowed) else { return Ok(None) };
-        if shown.board.link_used != Some(local_day(now)) {
-            s.touch_board_link(&shown.board.id, &shown.owner, local_day(now))?;
-        }
-        Ok(Some(shown.board))
+        let (today, board) = (local_day(now), shown.board);
+        let screen = match shown.television {
+            Some(own) => {
+                if own.used != Some(today) {
+                    s.touch_television(&own.id, &shown.owner, today)?;
+                }
+                screen_key(&own.id)
+            }
+            None => {
+                if board.link_used != Some(today) {
+                    s.touch_board_link(&board.id, &shown.owner, today)?;
+                }
+                board.id.clone()
+            }
+        };
+        Ok(Some((board, screen)))
     };
-    let board = app.store(work).await?.ok_or_else(ended)?;
+    let (board, screen) = app.store(work).await?.ok_or_else(ended)?;
     // One screen asks four times a minute, and a shop may have some with the same
     // link. Whoever else has it uses up an allowance of his own, unless many join in.
-    let place = format!("{}|{}", board.id, client.network);
+    let place = format!("{screen}|{}", client.network);
     app.limiter.check(Rule::Display, &place).map_err(ApiError::rate_limited)?;
-    app.limiter.check(Rule::DisplayTotal, &board.id).map_err(ApiError::rate_limited)?;
-    app.displays.note(&board.id, now);
+    app.limiter.check(Rule::DisplayTotal, &screen).map_err(ApiError::rate_limited)?;
+    app.displays.note(&screen, now);
     let data = figures(app, &board.content).await?;
     let (Content::Departures { theme, language, .. } | Content::Watch { theme, language, .. }) =
         board.content;
@@ -188,5 +216,10 @@ pub async fn display(app: &Arc<App>, client: &Client, secret: Option<&str>) -> A
 }
 
 pub fn exported(store: &Database, user_id: &str) -> StoreResult<Vec<BoardView>> {
-    Ok(store.boards(user_id)?.into_iter().map(|board| BoardView::new(board, false)).collect())
+    let boards = store.boards(user_id)?.into_iter().map(|mut board| {
+        let televisions = std::mem::take(&mut board.televisions).into_iter();
+        let copies = televisions.map(|one| TelevisionView::new(one, false)).collect();
+        BoardView::new(board, false, copies)
+    });
+    Ok(boards.collect())
 }

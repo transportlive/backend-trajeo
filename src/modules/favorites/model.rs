@@ -1,5 +1,7 @@
 //! What a user follows.
 
+use crate::modules::mail::model::Language;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FavoriteKind {
     Route,
@@ -35,6 +37,8 @@ pub struct Favorite {
     pub from_minute: Option<u16>,
     pub to_minute: Option<u16>,
     pub created_at: i64,
+    /// Of the account, for the notifications.
+    pub language: Language,
 }
 
 pub const MAX_FAVORITES: u32 = 100;

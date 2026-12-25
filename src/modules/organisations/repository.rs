@@ -7,6 +7,8 @@ use crate::core::database::{DAY_SECONDS, Database, Result};
 use crate::core::random::random_id;
 use crate::modules::accounts::model::Act;
 use crate::modules::accounts::service::{may_act, write_log};
+use crate::modules::mail::model::{Content, Kind as Mail, Letter};
+use crate::modules::mail::service::put;
 
 const REQUEST: &str = "SELECT r.user_id, r.organisation, r.position, r.email, r.reason,
     r.created_at, r.state, r.decided_at, r.answer, u.display_name, u.email, r.request_id
@@ -33,6 +35,19 @@ fn asked(row: &Row) -> rusqlite::Result<Asked> {
     })
 }
 
+/// The person reads it by e-mail too.
+fn write_to(tx: &Transaction, user_id: &str, state: State, act: &Act) -> Result<()> {
+    let kind = if state == State::Accepted { Mail::RequestAccepted } else { Mail::RequestRefused };
+    let organisation = tx.query_row(
+        "SELECT organisation FROM administration_requests WHERE user_id = ?1",
+        [user_id],
+        |row| row.get(0),
+    )?;
+    let Letter { kind, content } = Letter::because(kind, &act.reason);
+    let content = Content { organisation: Some(organisation), ..content };
+    put(tx, user_id, act.at, &Letter { kind, content })
+}
+
 fn answer(tx: &Transaction, user_id: &str, state: State, act: &Act) -> Result<()> {
     tx.execute(
         "UPDATE administration_requests SET state = ?2, decided_at = ?3, answer = ?4
@@ -47,6 +62,7 @@ fn answer(tx: &Transaction, user_id: &str, state: State, act: &Act) -> Result<()
             [user_id],
         )?;
     }
+    write_to(tx, user_id, state, act)?;
     // The answer stays with the request, and leaves with it.
     let act = Act { reason: String::new(), ..act.clone() };
     write_log(tx, &act, user_id, &format!("request:{}", state.as_str()))?;

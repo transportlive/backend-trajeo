@@ -12,7 +12,9 @@ use crate::core::http::{ApiError, ApiResult};
 use crate::modules::accounts::model::User;
 use crate::modules::accounts::service::confirm;
 use crate::modules::photos::service::{all_of, delete_files};
-use crate::modules::{admin, api_tokens, boards, commutes, favorites, organisations, zones};
+use crate::modules::{
+    admin, api_tokens, boards, commute_alerts, commutes, favorites, organisations, zones,
+};
 
 /// Everything held about the user (GDPR articles 15 and 20).
 pub async fn export(app: &App, user: User) -> ApiResult<impl Serialize + use<>> {
@@ -29,9 +31,13 @@ pub async fn export(app: &App, user: User) -> ApiResult<impl Serialize + use<>> 
                 photos: all_of(s, &id)?,
                 dashboard: s.dashboard(&id)?,
                 decisions: s.decisions_of(&id)?,
+                mails: s.waiting_mails(&id)?,
                 user,
             };
+            let (commute_rules, commute_alerts) = commute_alerts::service::exported(s, &id)?;
             let parts = Parts {
+                commute_rules,
+                commute_alerts,
                 favorites: favorites::service::exported(s, &id)?,
                 zones: zones::service::exported(s, &id)?,
                 commutes: commutes::service::exported(s, &id)?,

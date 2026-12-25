@@ -6,6 +6,7 @@ use super::model::Kind;
 use super::passwords::is_common;
 use crate::core::http::{ApiError, ApiResult};
 use crate::core::text::is_deceptive;
+use crate::modules::mail::model::Language;
 
 /// The kinds that a person may choose alone. The others are not even words here:
 /// a request that asks for them is refused.
@@ -41,6 +42,8 @@ pub struct Registration {
     pub display_name: String,
     pub birth_date: String,
     pub terms_version: String,
+    #[serde(default)]
+    pub language: Language,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +63,7 @@ pub struct RefreshBody {
 pub struct UserPatch {
     pub display_name: Option<String>,
     pub gamification: Option<bool>,
+    pub language: Option<Language>,
     pub email: Option<String>,
     pub current_password: Option<String>,
     pub new_password: Option<String>,

@@ -4,6 +4,7 @@ use rusqlite::{OptionalExtension, Row, params};
 
 use super::model::{Favorite, FavoriteKind, MAX_FAVORITES};
 use crate::core::database::{Database, Result};
+use crate::modules::mail::model::Language;
 
 fn favorite_row(row: &Row) -> rusqlite::Result<Favorite> {
     let kind: String = row.get(1)?;
@@ -17,11 +18,12 @@ fn favorite_row(row: &Row) -> rusqlite::Result<Favorite> {
         from_minute: row.get(6)?,
         to_minute: row.get(7)?,
         created_at: row.get(8)?,
+        language: Language::parse(&row.get::<_, String>(9)?),
     })
 }
 
 const FAVORITE: &str = "SELECT user_id, kind, id, alerts, delay_minutes, days, from_minute,
-    to_minute, created_at FROM favorites";
+    to_minute, created_at, (SELECT language FROM users WHERE users.id = user_id) FROM favorites";
 
 impl Database {
     pub fn favorites(&self, user_id: &str) -> Result<Vec<Favorite>> {

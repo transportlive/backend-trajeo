@@ -11,6 +11,8 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
+use super::web::sender::WebSender;
+use super::web::subscription::is_web;
 use crate::core::config::{Config, Secret};
 
 #[derive(Clone, Serialize, PartialEq)]
@@ -19,6 +21,8 @@ pub struct PushMessage {
     pub title: String,
     pub body: String,
     pub data: serde_json::Value,
+    /// Seconds during which it is still of use to a phone that is off.
+    pub ttl: u32,
 }
 
 impl std::fmt::Debug for PushMessage {
@@ -44,6 +48,46 @@ pub type SendFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<Outcome>>> + Se
 pub trait PushSender: Send + Sync {
     /// One outcome per message, in order.
     fn send<'a>(&'a self, messages: &'a [PushMessage]) -> SendFuture<'a>;
+
+    /// Public key that a browser needs to subscribe. `None`: browsers get nothing.
+    fn web_key(&self) -> Option<&str> {
+        None
+    }
+}
+
+/// The phones go one way and the browsers another.
+pub struct AllSenders {
+    pub phones: Box<dyn PushSender>,
+    pub browsers: Option<WebSender>,
+}
+
+impl PushSender for AllSenders {
+    fn send<'a>(&'a self, messages: &'a [PushMessage]) -> SendFuture<'a> {
+        Box::pin(async move {
+            let (web, phones): (Vec<usize>, Vec<usize>) =
+                (0..messages.len()).partition(|&i| is_web(&messages[i].to));
+            let mut outcomes = vec![Outcome::Failed; messages.len()];
+            let browsers = self.browsers.as_ref().map(|b| b as &dyn PushSender);
+            for (own, sender) in [(phones, Some(&*self.phones)), (web, browsers)] {
+                let Some(sender) = sender.filter(|_| !own.is_empty()) else { continue };
+                let list: Vec<PushMessage> = own.iter().map(|&i| messages[i].clone()).collect();
+                let sent = match sender.send(&list).await {
+                    Ok(sent) => sent,
+                    // The others keep what was sent to them.
+                    Err(error) => {
+                        warn!(%error, "push service not usable");
+                        vec![Outcome::Unsent; own.len()]
+                    }
+                };
+                own.into_iter().zip(sent).for_each(|(i, outcome)| outcomes[i] = outcome);
+            }
+            Ok(outcomes)
+        })
+    }
+
+    fn web_key(&self) -> Option<&str> {
+        self.browsers.as_ref()?.web_key()
+    }
 }
 
 pub struct LogSender;
@@ -321,6 +365,7 @@ mod tests {
                 title: String::new(),
                 body: String::new(),
                 data: Value::Null,
+                ttl: 60,
             })
             .collect();
         for (i, name) in special {

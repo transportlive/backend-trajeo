@@ -8,6 +8,8 @@ use super::model::{
 };
 use crate::core::database::{Database, Result, StoreError, unique};
 use crate::core::time::{Day, local_day};
+use crate::modules::mail::model::{Kind as Mail, Language, Letter};
+use crate::modules::mail::service::{forget_links, put};
 
 const KNOWN_DEVICE_DAYS: Day = 180;
 
@@ -25,12 +27,15 @@ fn user_row(row: &Row) -> rusqlite::Result<User> {
         trust: row.get(9)?,
         kind: Kind::parse(&row.get::<_, String>(10)?),
         suspended_at: row.get(11)?,
+        language: Language::parse(&row.get::<_, String>(12)?),
+        verified_at: row.get(13)?,
         session: None,
     })
 }
 
 const USER: &str = "SELECT id, email, password, display_name, moderator, created_at, terms_version,
-    terms_accepted_at, gamification, trust, kind, suspended_at FROM users";
+    terms_accepted_at, gamification, trust, kind, suspended_at, language,
+    email_verified_at FROM users";
 
 /// Would the service have no working admin without this account?
 fn is_last_admin(tx: &Transaction, id: &str) -> rusqlite::Result<bool> {
@@ -86,11 +91,15 @@ fn refusal(tx: &Transaction, act: &Act, user: &User) -> rusqlite::Result<Option<
 }
 
 impl Database {
+    /// Asks at once whether the address is theirs.
     pub fn create_user(&self, user: &User, today: Day) -> Result<()> {
-        unique(self.write().execute(
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        unique(tx.execute(
             "INSERT INTO users (id, email, password, display_name, moderator, created_at,
-             terms_version, terms_accepted_at, gamification, trust, last_active_day, kind)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             terms_version, terms_accepted_at, gamification, trust, last_active_day, kind,
+             language)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 user.id,
                 user.email,
@@ -103,9 +112,12 @@ impl Database {
                 user.gamification,
                 user.trust,
                 today,
-                user.kind.as_str()
+                user.kind.as_str(),
+                user.language.as_str()
             ],
-        ))
+        ))?;
+        put(&tx, &user.id, user.created_at, &Letter::plain(Mail::Address))?;
+        Ok(tx.commit()?)
     }
 
     pub fn user_by_email(&self, email: &str) -> Result<Option<User>> {
@@ -128,20 +140,45 @@ impl Database {
 
     /// Changes everything or nothing. A new password also ends every session,
     /// with their phones, and every API token. `Conflict` when another account has the new address.
-    /// Returns the account as it is then, `None` when it is gone.
-    pub fn update_user(&self, id: &str, changes: &Changes) -> Result<Option<User>> {
+    /// Returns the account as it is then, `None` when it is gone. The address that the
+    /// account had hears of it; a new one has to be proved.
+    pub fn update_user(&self, id: &str, changes: &Changes, now: i64) -> Result<Option<User>> {
         let mut db = self.write();
         let tx = db.transaction()?;
+        if changes.password.is_some() {
+            put(&tx, id, now, &Letter::plain(Mail::PasswordChanged))?;
+        }
+        if changes.email.is_some() {
+            put(&tx, id, now, &Letter::plain(Mail::AddressChanged))?;
+        }
+        if changes.password.is_some() || changes.email.is_some() {
+            forget_links(&tx, id)?;
+        }
         unique(tx.execute(
             "UPDATE users SET email = ifnull(?2, email), display_name = ifnull(?3, display_name),
-             gamification = ifnull(?4, gamification) WHERE id = ?1",
-            params![id, changes.email, changes.display_name, changes.gamification],
+             gamification = ifnull(?4, gamification), language = ifnull(?5, language),
+             email_verified_at = CASE WHEN ?2 IS NULL THEN email_verified_at END WHERE id = ?1",
+            params![
+                id,
+                changes.email,
+                changes.display_name,
+                changes.gamification,
+                changes.language.map(Language::as_str)
+            ],
         ))?;
+        if let Some(language) = changes.language {
+            // The alerts of its commutes speak the same one.
+            let sql = "UPDATE commute_rules SET language = ?2 WHERE user_id = ?1";
+            tx.execute(sql, params![id, language.as_str()])?;
+        }
         if let Some(password) = &changes.password {
             tx.execute("UPDATE users SET password = ?2 WHERE id = ?1", params![id, password])?;
             tx.execute("DELETE FROM refresh_tokens WHERE user_id = ?1", [id])?;
             // Whoever knew the old password may have made some.
             tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [id])?;
+        }
+        if changes.email.is_some() {
+            put(&tx, id, now, &Letter::plain(Mail::Address))?;
         }
         let user = tx.query_row(&format!("{USER} WHERE id = ?1"), [id], user_row).optional()?;
         tx.commit()?;
@@ -216,6 +253,8 @@ impl Database {
             tx.execute("UPDATE users SET suspended_at = ?2 WHERE id = ?1", params![id, act.at])?;
             tx.execute("DELETE FROM refresh_tokens WHERE user_id = ?1", [id])?;
             tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [id])?;
+            forget_links(tx, id)?;
+            put(tx, id, act.at, &Letter::because(Mail::Suspended, &act.reason))?;
             Ok(Acted::Done)
         })
     }
@@ -226,6 +265,7 @@ impl Database {
                 return Ok(Acted::Same);
             }
             tx.execute("UPDATE users SET suspended_at = NULL WHERE id = ?1", [id])?;
+            put(tx, id, act.at, &Letter::plain(Mail::Reactivated))?;
             Ok(Acted::Done)
         })
     }
@@ -294,6 +334,11 @@ impl Database {
         // First the log: an admin who deletes his own account still has a name here.
         if let Some(act) = act {
             write_log(&tx, act, id, "deleted")?;
+        }
+        forget_links(&tx, id)?;
+        // Whoever deletes their own account knows it.
+        if let Some(act) = act.filter(|act| act.admin != id) {
+            put(&tx, id, act.at, &Letter::because(Mail::Deleted, &act.reason))?;
         }
         let photos = tx
             .prepare("SELECT id FROM photos WHERE user_id = ?1")?
