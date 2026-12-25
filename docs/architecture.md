@@ -36,12 +36,15 @@ src/
   carriers/   one module per operator, see 3
   modules/    vehicles, network (routes, stops, search), carriers, departures, detours, traffic, alerts, planner,
               addresses, history, zones, statistics, dashboard, accounts, favorites, commutes,
+              commute_alerts ("your bus is not running", with the next departure),
               personal_data, notifications, reports, photos, moderation, tickets, open_data, pages, status,
               contributions (requests to take part in the project),
               organisations (requests for an administration account), boards (screens and their links),
               admin (accounts, log, totals of use),
               api_tokens (tokens for the public data, their limits), mcp (tools for AI agents)
 ```
+
+**Messages to people.** `notifications::service::deliver` is the only way out: it takes letters (account, title, text, data, life) and says for each whether some device took it. Phones go through Expo, browsers through `notifications/web` (RFC 8030, 8188, 8291, 8292). Another channel, such as e-mail, is added there. The address of a browser comes from the browser: only the push services listed in `web/subscription.rs` are ever called, over https, without redirection, so that nobody can make the server ask an address inside the network. The encryption uses `aws-lc-rs`, which the TLS library already brings: no new code is compiled.
 
 The list of modules may change where the code shows a better cut; the six rules may not. `tests/structure.rs` checks the size of the files, the five files of each module, where SQL, JSON and `axum` may appear, who may use whom, and that there is no circle.
 
