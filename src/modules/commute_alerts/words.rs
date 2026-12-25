@@ -5,7 +5,7 @@ use super::model::{AlertRule, Language, News, Reason};
 use super::news::{NEXT_CANCELLED, RESTORED};
 use crate::core::time::local_minutes;
 use crate::modules::planner::model::Way;
-use crate::timetable::model::{LANGUAGES, Timetable};
+use crate::timetable::model::Timetable;
 
 fn clock(language: Language, at: i64) -> String {
     let (hour, minute) = (local_minutes(at) / 60, local_minutes(at) % 60);
@@ -100,13 +100,6 @@ fn next(language: Language, way: &Way) -> String {
     }
 }
 
-/// The name of a stop as the app shows it in this language.
-fn stop_name<'a>(t: &'a Timetable, language: Language, name: &'a str) -> &'a str {
-    let code = LANGUAGES.iter().position(|l| *l == language.code());
-    let mut others = t.names.iter().filter(|n| Some(n.language as usize) == code);
-    others.find(|n| t.text(n.from) == name).map_or(name, |n| t.text(n.to))
-}
-
 /// Title and text of a message. `is_demo`: the feeds are recordings.
 pub fn message(
     rule: &AlertRule,
@@ -138,7 +131,8 @@ pub fn message(
         (_, Language::English) => "Open the alert to see the next departure.".to_owned(),
     };
     if rule.settings.show_places {
-        let [from, to] = [&story.from, &story.to].map(|name| stop_name(t, language, name));
+        let [from, to] =
+            [&story.from, &story.to].map(|name| t.name_in(language.code(), name).unwrap_or(name));
         body = format!("{from} – {to}. {body}");
     }
     if is_demo {

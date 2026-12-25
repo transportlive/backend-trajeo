@@ -271,6 +271,13 @@ impl Timetable {
         self.strings.get(index)
     }
 
+    /// What the carriers call this place in another language, if they say it.
+    pub fn name_in(&self, language: &str, name: &str) -> Option<&str> {
+        let code = LANGUAGES.iter().position(|l| *l == language)?;
+        let mut names = self.names.iter().filter(|n| n.language as usize == code);
+        names.find(|n| self.text(n.from) == name).map(|n| self.text(n.to))
+    }
+
     pub fn find_route(&self, id: &str) -> Option<u32> {
         self.routes_by_id
             .binary_search_by(|&i| self.text(self.routes[i as usize].id).cmp(id))

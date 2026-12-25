@@ -96,3 +96,17 @@ Sources: [OpenAI](https://developers.openai.com/api/docs/bots), [Anthropic](http
 ## 8. Changing the texts
 
 `content/<language>/*.html`: title, short name, description and day of update, a line `---`, then HTML with `{{names}}` filled by `content.rs`. Change `updated` when the text says something new, and only then.
+
+## 9. Preview of a shared stop
+
+« Partager cet arrêt » gives the address of the app, `/stop/{id}`: it opens the next departures. Messaging apps do not run JavaScript, so this page needs its own title.
+
+`GET /pages/preview/stop/{id}` gives a few lines of `<head>`: title, description, `og:*`. The web server puts them in the page of the app (`deploy/image/preview.conf` there). Kept for an hour; an unknown stop, a late answer or no answer leaves the words of the app.
+
+| Other way | Why not |
+|---|---|
+| Share the page `/fr/arret/…` | Planned hours, no live departure: one more touch before what the reader came for. |
+| Another page for the robots of messaging apps, chosen by their name | Two versions of one address, a list of names to maintain, and search engines call it cloaking. |
+| A short address that redirects | One more thing to store or to explain, and robots stop at different steps. |
+
+The page keeps `noindex`: the one for search engines stays `/fr/arret/…`. The title is in the first language of the carrier, like that page; in Brussels, a stop of the STIB or a station has both its names, `Bourse / Beurs`, when the carrier gives them and they stay short. It holds no hour: messaging apps keep a preview for days.

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::{Sign, Source, Week, add, app_path, sign};
+use crate::app::App;
 use crate::carriers::model::Profile;
 use crate::carriers::selection::kind_names;
 use crate::core::time::Day;
@@ -154,8 +155,8 @@ fn near(source: &Source, stop: u32) -> Vec<Near> {
     all.into_iter().filter_map(view).take(MAX_NEAR).collect()
 }
 
-fn municipality(source: &Source, lat: f64, lon: f64) -> Option<String> {
-    let hit = source.app.addresses.get()?.reverse(lat, lon, 250.0).ok()??;
+pub fn municipality(app: &App, lat: f64, lon: f64) -> Option<String> {
+    let hit = app.addresses.get()?.reverse(lat, lon, 250.0).ok()??;
     (!hit.municipality.is_empty()).then_some(hit.municipality)
 }
 
@@ -194,7 +195,7 @@ pub fn read(source: &Source, place: &Place) -> Option<PlaceFacts> {
         rows,
         near: near(source, place.stop),
         town: around(lat, lon),
-        municipality: municipality(source, lat, lon),
+        municipality: municipality(source.app, lat, lon),
         dataset: t.parts[stop.part as usize].dataset_day,
     })
 }

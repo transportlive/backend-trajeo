@@ -36,7 +36,7 @@ static POLICY: LazyLock<String> = LazyLock::new(|| {
 });
 
 /// Cut at a word, for the results of a search.
-fn shortened(text: &str, most: usize) -> String {
+pub fn shortened(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
         return text.to_owned();
     }
