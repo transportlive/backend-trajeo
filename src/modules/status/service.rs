@@ -64,6 +64,7 @@ pub fn config(app: &App) -> ServerConfig {
         feed_mode: mode,
         photos_enabled: app.config.photos_enabled,
         traffic_enabled: app.config.traffic == TrafficMode::On,
+        mail_enabled: app.post.is_on(),
         history: HistoryView {
             retention_days: app.config.history_days,
             step_seconds: STEP_SECONDS,

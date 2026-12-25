@@ -8,6 +8,7 @@ use super::model::*;
 use crate::core::text::{masked_email, shown_line};
 use crate::core::time::{Day, format_day};
 use crate::modules::accounts::model::Kind;
+use crate::modules::mail::service::shown_address;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,7 +26,7 @@ pub struct AccountView {
 impl AccountView {
     /// For the page of this account.
     pub fn whole(account: Account) -> Self {
-        let email = shown_line(&account.email).into_owned();
+        let email = shown_line(shown_address(&account.email)).into_owned();
         Self::new(account, email)
     }
 

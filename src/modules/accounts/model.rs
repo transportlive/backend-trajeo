@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::core::time::Day;
+use crate::modules::mail::model::Language;
 
 /// Accounts younger than this count like riders without an account.
 pub const ESTABLISHED_SECONDS: i64 = 7 * 86_400;
@@ -85,6 +86,10 @@ pub struct User {
     pub gamification: bool,
     /// Reliability of past reports, 0 to 1. Internal: never shown.
     pub trust: f64,
+    /// Of the e-mails.
+    pub language: Language,
+    /// When its owner opened a link sent to the address. `None`: nobody proved it.
+    pub verified_at: Option<i64>,
     /// The session of the request that read this account, if it was one.
     pub session: Option<String>,
 }
@@ -126,6 +131,7 @@ pub struct Changes {
     pub email: Option<String>,
     pub display_name: Option<String>,
     pub gamification: Option<bool>,
+    pub language: Option<Language>,
     /// Its hash.
     pub password: Option<String>,
 }

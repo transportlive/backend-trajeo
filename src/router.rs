@@ -61,6 +61,7 @@ pub fn router(app: Arc<App>) -> Router {
         personal_data::controller::routes(),
         photos::controller::routes(),
         planner::controller::routes(),
+        recovery::controller::routes(),
         reports::controller::routes(),
         status::controller::routes(),
         tickets::controller::routes(),

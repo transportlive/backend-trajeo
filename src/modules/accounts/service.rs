@@ -4,9 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::credentials::{REFRESH_SECONDS, hash_password, token_hash, verify_password};
-use super::dto::{
-    Credentials, OwnKind, Registration, UserPatch, check_password, clean_email, clean_name,
-};
+use super::dto::{Credentials, OwnKind, Registration, UserPatch, clean_email, clean_name};
 use super::model::{Changes, Kind, Rotation, User};
 use super::response::{Session, UpdatedUser, UserView};
 use crate::app::App;
@@ -19,6 +17,8 @@ use crate::core::limits::rate::Rule;
 use crate::core::random::{random_id, random_token};
 use crate::core::time::{age_on, local_day, parse_iso_date};
 
+/// For the one that gives a new password by e-mail.
+pub use super::dto::check_password;
 /// For the modules whose changes are acts of an admin too.
 pub use super::repository::{may_act, write_log};
 
@@ -27,7 +27,7 @@ pub fn clean_address(text: &str) -> Option<String> {
     clean_email(text)
 }
 
-async fn hash(app: &App, password: String) -> ApiResult<String> {
+pub async fn hash(app: &App, password: String) -> ApiResult<String> {
     let work = move |_: &AtomicBool| hash_password(&password);
     let done = app.password_slots.try_run(PATIENCE, work).await?;
     done.ok_or_else(ApiError::busy)?.map_err(ApiError::internal)
@@ -92,7 +92,7 @@ fn session(app: &App, user: &User, id: &str, refresh: &str) -> ApiResult<Session
     Ok(Session::new(user, access, refresh))
 }
 
-async fn open_session(app: &App, user: &User) -> ApiResult<Session> {
+pub async fn open_session(app: &App, user: &User) -> ApiResult<Session> {
     let (refresh, session_id) = (random_token(), random_id());
     let (hash, id, family) = (token_hash(&refresh), user.id.clone(), session_id.clone());
     let now = real_now();
@@ -109,7 +109,7 @@ fn device_hash(app: &App, user: &User, device: &str) -> [u8; 16] {
 }
 
 /// This device will still be let in while others guess the password.
-async fn remember_device(app: &App, user: &User, device: DeviceId) -> ApiResult<()> {
+pub async fn remember_device(app: &App, user: &User, device: DeviceId) -> ApiResult<()> {
     let Some(device) = device.0 else { return Ok(()) };
     let (hash, id) = (device_hash(app, user, &device), user.id.clone());
     Ok(app.store(move |s| s.remember_device(&id, &hash, local_day(real_now()))).await?)
@@ -161,6 +161,8 @@ pub async fn register(
         terms_accepted_at: now,
         gamification: true,
         trust: 1.0,
+        language: body.language,
+        verified_at: None,
         session: None,
     };
     let row = user.clone();
@@ -289,9 +291,15 @@ pub async fn update(
     };
     let is_new_password = password.is_some();
     // Only what was asked for: another change can happen meanwhile.
-    let changes = Changes { email, display_name, gamification: body.gamification, password };
+    let changes = Changes {
+        email,
+        display_name,
+        gamification: body.gamification,
+        language: body.language,
+        password,
+    };
     let id = user.id;
-    let user = match app.store(move |s| s.update_user(&id, &changes)).await {
+    let user = match app.store(move |s| s.update_user(&id, &changes, real_now())).await {
         Ok(user) => user.ok_or_else(ApiError::unauthorized)?,
         Err(StoreError::Conflict) => return Err(email_taken(app, client)),
         Err(error) => return Err(error.into()),

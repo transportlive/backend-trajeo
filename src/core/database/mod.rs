@@ -14,7 +14,7 @@ use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior};
 use tracing::warn;
 
-const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 11;
 
 const READERS: usize = 3;
 pub const DAY_SECONDS: i64 = 86_400;
@@ -131,17 +131,19 @@ impl Database {
         const TO_8: &str = include_str!("migrate_8.sql");
         const TO_9: &str = include_str!("migrate_9.sql");
         const TO_10: &str = include_str!("migrate_10.sql");
+        const TO_11: &str = include_str!("migrate_11.sql");
         let scripts: &[&str] = match version {
             0 => &[include_str!("schema.sql")],
-            1 => &[TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10],
-            2 => &[TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10],
-            3 => &[TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10],
-            4 => &[TO_5, TO_6, TO_7, TO_8, TO_9, TO_10],
-            5 => &[TO_6, TO_7, TO_8, TO_9, TO_10],
-            6 => &[TO_7, TO_8, TO_9, TO_10],
-            7 => &[TO_8, TO_9, TO_10],
-            8 => &[TO_9, TO_10],
-            9 => &[TO_10],
+            1 => &[TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10, TO_11],
+            2 => &[TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10, TO_11],
+            3 => &[TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10, TO_11],
+            4 => &[TO_5, TO_6, TO_7, TO_8, TO_9, TO_10, TO_11],
+            5 => &[TO_6, TO_7, TO_8, TO_9, TO_10, TO_11],
+            6 => &[TO_7, TO_8, TO_9, TO_10, TO_11],
+            7 => &[TO_8, TO_9, TO_10, TO_11],
+            8 => &[TO_9, TO_10, TO_11],
+            9 => &[TO_10, TO_11],
+            10 => &[TO_11],
             SCHEMA_VERSION => &[],
             other => return Err(anyhow::anyhow!("unknown database version {other}").into()),
         };

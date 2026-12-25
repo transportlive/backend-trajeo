@@ -1,5 +1,6 @@
 use super::*;
 use crate::modules::accounts::model::{Kind, Rotation, User};
+use crate::modules::mail::model::Language;
 use crate::modules::notifications::model::{Device, Sending};
 use crate::modules::open_data::model::{Punctuality, PunctualityKey};
 use crate::modules::reports::model::Report;
@@ -26,6 +27,8 @@ fn user(id: &str) -> User {
         gamification: true,
         trust: 1.0,
         session: None,
+        language: Language::Fr,
+        verified_at: None,
     }
 }
 
@@ -178,8 +181,44 @@ fn the_log_and_the_requests_of_the_version_9_stay() {
     assert_eq!(structure(&store.write()), structure(&new.write()));
 }
 
+/// The accounts of the version 10 keep working: nobody proved their address yet, and
+/// nothing is sent to them.
+#[test]
+fn the_accounts_of_the_version_10_have_an_address_to_confirm() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.db");
+    let old = Connection::open(&path).unwrap();
+    for script in [
+        include_str!("../../../tests/fixtures/schema_v8.sql"),
+        include_str!("migrate_9.sql"),
+        include_str!("migrate_10.sql"),
+        "INSERT INTO users (id, email, password, display_name, moderator, created_at,
+                            terms_version, terms_accepted_at, last_active_day, kind)
+         VALUES ('a', 'a@b.org', 'h', 'a', 0, 0, '1', 0, 1, 'admin');
+         INSERT INTO refresh_tokens (hash, user_id, family, expires_at) VALUES (x'01', 'a', 'f', 100);",
+    ] {
+        old.execute_batch(script).unwrap();
+    }
+    old.pragma_update(None, "user_version", 10).unwrap();
+    drop(old);
+    for _ in 0..2 {
+        let store = Database::open(&path).unwrap();
+        let user = store.user("a").unwrap().unwrap();
+        assert_eq!((user.kind, user.password.as_str()), (Kind::Admin, "h"));
+        assert_eq!((user.language, user.verified_at), (Language::Fr, None));
+        assert!(store.session_user("a", "f", 1).unwrap().is_some(), "still signed in");
+        let waiting: i64 =
+            store.write().query_row("SELECT COUNT(*) FROM mails", [], |r| r.get(0)).unwrap();
+        assert_eq!(waiting, 0);
+        let (_dir, new) = self::store();
+        assert_eq!(structure(&store.write()), structure(&new.write()));
+    }
+}
+
 /// What the versions after 5 added: gone from a database made older again.
-const LATER_TABLES: &str = "DROP TRIGGER accounts_are_counted;
+const LATER_TABLES: &str = "DROP TABLE mails; DROP TABLE mail_state; DROP TABLE mail_sendings;
+     DROP TABLE mail_links; ALTER TABLE users DROP COLUMN language;
+     ALTER TABLE users DROP COLUMN email_verified_at; DROP TRIGGER accounts_are_counted;
      DROP TRIGGER active_accounts_are_counted; DROP INDEX users_kind;
      DROP TABLE usage_days; DROP TABLE boards; DROP TABLE administration_requests;
      DROP TABLE admin_log; DROP TABLE admin_reads; ALTER TABLE users DROP COLUMN kind;

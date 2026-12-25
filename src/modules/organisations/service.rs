@@ -9,6 +9,7 @@ use crate::core::database::{Database, Result as StoreResult};
 use crate::core::http::extract::Client;
 use crate::core::http::{ApiError, ApiResult};
 use crate::core::limits::rate::Rule;
+use crate::core::time::{local_day, local_hour};
 use crate::modules::accounts::model::{Act, User};
 use crate::modules::accounts::service::confirm;
 
@@ -26,6 +27,10 @@ pub async fn ask(app: &App, client: &Client, user: User, form: Form) -> ApiResul
     let draft = form.check()?;
     if open_from(&user).is_some() {
         return Err(ApiError::denied("account_too_new", "the account must be three days old"));
+    }
+    // The answer goes there, and an admin decides about whoever holds it.
+    if app.post.is_on() && user.verified_at.is_none() {
+        return Err(ApiError::denied("email_unverified", "confirm the address first"));
     }
     app.limiter.check(Rule::AdministrationRequest, &user.id).map_err(ApiError::rate_limited)?;
     client.check(app, Rule::AdministrationRequestNetwork)?;
@@ -94,6 +99,20 @@ pub async fn refuse(app: &App, admin: User, body: Refusals) -> ApiResult<u32> {
     let act = Act { at: real_now(), admin: admin.id, reason };
     let work = move |s: &Database| s.refuse_administration_requests(&requests, &act);
     app.store(work).await?.ok_or_else(not_admin)
+}
+
+/// From this hour on: nobody answers at night.
+const REMINDER_HOUR: u8 = 8;
+
+/// Once a day at most, tells the admins that requests wait.
+pub fn remind(store: &Database, now: i64) -> StoreResult<()> {
+    if local_hour(now) < REMINDER_HOUR {
+        return Ok(());
+    }
+    match store.waiting_administration_requests()? {
+        0 => Ok(()),
+        count => store.remind_admins(count, local_day(now), now),
+    }
 }
 
 pub fn exported(store: &Database, user_id: &str) -> StoreResult<Option<RequestView>> {
