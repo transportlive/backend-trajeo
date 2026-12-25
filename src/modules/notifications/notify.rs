@@ -11,6 +11,7 @@ use crate::core::time::{Day, iso_weekday, local_day, local_minutes};
 use crate::modules::favorites::model::{Favorite, FavoriteKind};
 use crate::modules::notifications::model::Sending;
 use crate::modules::notifications::push::{Outcome, PushMessage};
+use crate::modules::notifications::texts::Language;
 use crate::modules::vehicles::model::LiveState;
 
 /// A cancelled departure or a stop not served is announced this long before.
@@ -45,6 +46,11 @@ pub fn is_awake(favorite: &Favorite, now: i64) -> bool {
             on(today) && from.is_none_or(|f| minute >= f) && to.is_none_or(|t| minute < t)
         }
     }
+}
+
+/// French until the accounts tell their language: this is the only place to change.
+fn language_of(_: &Favorite) -> Language {
+    Language::default()
 }
 
 enum What {
@@ -92,6 +98,7 @@ pub fn evaluate(state: &LiveState, favorites: &[Favorite], now: i64) -> Vec<Cand
     }
     let mut out = Vec::new();
     for favorite in awake {
+        let words = language_of(favorite);
         // Stops served by this favourite: empty for a route.
         let stops: HashSet<u32> = match favorite.kind {
             FavoriteKind::Route => HashSet::new(),
@@ -138,15 +145,15 @@ pub fn evaluate(state: &LiveState, favorites: &[Favorite], now: i64) -> Vec<Cand
                     if !wanted || gone || is_skipped {
                         continue;
                     }
-                    (minutes, "delay", format!("retard {minutes} min"))
+                    (minutes, "delay", words.late(minutes))
                 }
                 What::Cancelled => {
                     let Some(clock) = soon() else { continue };
-                    (0, "cancelled", format!("départ de {clock} supprimé"))
+                    (0, "cancelled", words.cancelled(&clock))
                 }
                 What::Skipped => {
                     let Some(clock) = soon().filter(|_| is_skipped) else { continue };
-                    (0, "skipped", format!("départ de {clock}, arrêt non desservi"))
+                    (0, "skipped", words.skipped(&clock))
                 }
             };
             let line = &t.routes[*route as usize];
@@ -157,8 +164,8 @@ pub fn evaluate(state: &LiveState, favorites: &[Favorite], now: i64) -> Vec<Cand
                 key: format!("{kind}:{}:{}", t.trip_id(event.trip), event.day),
                 subject: format!("route:{route_id}"),
                 delay,
-                title: format!("Ligne {} : {headline}", t.text(line.short_name)),
-                body: format!("Vers {}", t.text(t.trips[event.trip as usize].headsign)),
+                title: words.line(t.text(line.short_name), &headline),
+                body: words.towards(t.text(t.trips[event.trip as usize].headsign)),
                 data: json!({"type": kind, "routeId": route_id}),
             });
         }
@@ -177,6 +184,7 @@ fn alerts(
     out: &mut Vec<Candidate>,
 ) {
     let t = &state.timetable;
+    let words = language_of(favorite);
     let stop_ids: HashSet<&str> = stops.iter().map(|&s| t.text(t.stops[s as usize].id)).collect();
     for alert in state.alerts.iter().filter(|a| a.is_active(now)) {
         let concerned = match favorite.kind {
@@ -191,8 +199,8 @@ fn alerts(
                 key: format!("alert:{}", alert.id),
                 subject: format!("{}:{}", favorite.kind.as_str(), favorite.id),
                 delay: 0,
-                title: "Trajeo : alerte sur vos suivis".into(),
-                body: plain_text(alert.header.get("fr"), 180),
+                title: words.alert().into(),
+                body: plain_text(alert.header.get(words.code()), 180),
                 data: json!({"type": "alert", "alertId": alert.id}),
             });
         }

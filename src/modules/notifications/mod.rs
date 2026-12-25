@@ -8,3 +8,4 @@ pub mod push;
 pub mod repository;
 pub mod response;
 pub mod service;
+pub mod texts;
