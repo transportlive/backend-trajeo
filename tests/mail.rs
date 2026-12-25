@@ -14,7 +14,7 @@ use common::mail_server::{MailServer, Mood};
 use common::people::{person, why};
 use common::{Bench, now};
 use lettre::message::header::{Headers, Subject};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn count(bench: &Bench, sql: &str) -> i64 {
     let db = rusqlite::Connection::open(bench.dir.path().join("bus.db")).unwrap();
@@ -230,19 +230,149 @@ async fn the_limit_of_the_day_keeps_room_for_forgotten_passwords() {
         bench.register(&format!("person{n}")).await;
     }
     assert_eq!(server.pass(&bench).await, Pass::Full);
-    assert_eq!(server.take().len(), 5, "first links have half of the day");
+    assert_eq!(server.take().len(), 3, "first links have their share");
+    // Two of them proved their address: the crowd that did not leaves them room.
+    bench.sql("UPDATE users SET email_verified_at = 1 WHERE display_name >= 'person6'", []);
     for n in 0..8 {
         let body = json!({"email": format!("person{n}@example.org")});
         bench.post("/v1/auth/password/forgotten", body).await.expect(202);
     }
-    assert_eq!(server.pass(&bench).await, Pass::Full);
+    server.pass(&bench).await;
     let links = server.take();
-    assert_eq!(links.len(), 5);
+    let to: Vec<_> = links.iter().map(|m| m.to.as_str()).collect();
+    assert_eq!(to.len(), 4, "{to:?}");
+    assert!(to.contains(&"person6@example.org"));
     assert!(links.iter().all(|m| m.header("Subject") == "Choisir un nouveau mot de passe"));
     // A day later.
     bench.sql("UPDATE mail_sendings SET at = at - 86401", []);
-    assert_eq!(server.pass(&bench).await, Pass::Empty);
-    assert_eq!(server.take().len(), 6);
+    server.pass(&bench).await;
+    assert_eq!(server.take().len(), 3);
+}
+
+/// The scenario of the review: one account that changes its address again and again, then
+/// many accounts that all forget their password. Limits as in production.
+#[tokio::test]
+async fn nobody_stops_the_e_mails_of_the_others() {
+    let server = MailServer::start(true).await;
+    let bench = server.bench_with(&[("RATE_FACTOR", "1"), ("TRUSTED_PROXIES", "1")]);
+    let from = |ip: String, method: Method, path: &str, token: Option<String>, body: Value| {
+        let mut request = axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("x-forwarded-for", ip);
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        bench.send(request.body(axum::body::Body::from(body.to_string())).unwrap())
+    };
+    let register = |name: String, ip: String| {
+        from(ip, Method::POST, "/v1/auth/register", None, common::registration(&name))
+    };
+    let token = |session: &Value| session["accessToken"].as_str().unwrap().to_owned();
+    let ann = register("ann".into(), "81.0.0.1".into()).await.expect(201);
+    let first = server.deliver(&bench).await.remove(0).secret();
+    let proof = json!({"token": first});
+    let path = "/v1/me/email/verify";
+    from("81.0.0.1".into(), Method::POST, path, Some(token(&ann)), proof).await.expect(200);
+
+    let session = register("changer".into(), "91.180.1.1".into()).await.expect(201);
+    let mut accepted = 0;
+    for n in 0..20 {
+        let body = json!({"email": format!("victim+{n}@example.org"),
+            "currentPassword": common::passphrase("changer")});
+        let ip = "91.180.1.1".to_owned();
+        let answer = from(ip, Method::PATCH, "/v1/me", Some(token(&session)), body).await;
+        accepted += usize::from(answer.status == 200);
+        assert!(answer.status == 200 || answer.status == 429, "{}", answer.code());
+        // As if the mailbox had rested: only the other limits count.
+        server.pass(&bench).await;
+        bench.sql("UPDATE mail_sendings SET at = at - 60", []);
+    }
+    assert_eq!(accepted, 3);
+    let mails = server.take();
+    assert_eq!(mails.iter().filter(|m| m.to.starts_with("victim")).count(), 3);
+    assert_eq!(mails.len(), 3, "and nothing to the addresses that nobody proved");
+
+    for n in 0..32 {
+        register(format!("filler{n}"), format!("77.1.{n}.1")).await.expect(201);
+    }
+    for n in 0..32 {
+        let body = json!({"email": format!("filler{n}@example.org")});
+        let ip = format!("91.180.2.{}", n / 8);
+        from(ip, Method::POST, "/v1/auth/password/forgotten", None, body).await.expect(202);
+    }
+    server.pass(&bench).await;
+    server.take();
+    for name in ["ann", "newcomer"] {
+        let ip = "81.0.0.9".to_owned();
+        if name == "newcomer" {
+            register(name.into(), ip.clone()).await.expect(201);
+        }
+        let body = json!({"email": format!("{name}@example.org")});
+        from(ip, Method::POST, "/v1/auth/password/forgotten", None, body).await.expect(202);
+        server.pass(&bench).await;
+        let mails = server.take();
+        assert!(mails.iter().any(|m| m.text().contains("/account/reset#")), "{name}");
+    }
+}
+
+/// Many accounts from one place: they are made, and only some of them are written to.
+#[tokio::test]
+async fn new_accounts_of_one_network_share_their_links() {
+    let server = MailServer::start(true).await;
+    let bench = server.bench_with(&[("RATE_FACTOR", "1")]);
+    let mut last = String::new();
+    for n in 0..14 {
+        last = bench.register(&format!("person{n}")).await["accessToken"].as_str().unwrap().into();
+    }
+    assert_eq!(server.deliver(&bench).await.len(), 10);
+    let again = bench.post_as(&last, "/v1/me/email/send", json!({})).await;
+    assert_eq!(again.status, 429, "and it is said");
+}
+
+/// `forget_links` drops the message that is leaving, and the notice that comes next must
+/// not be taken for it.
+#[tokio::test]
+async fn a_notice_written_during_a_sending_is_not_lost() {
+    let server = MailServer::start(true).await;
+    let bench = server.bench();
+    let root = person(&bench, "adam", Kind::Admin).await;
+    server.deliver(&bench).await;
+    let bob = person(&bench, "bob", Kind::User).await;
+    let limit = 150;
+    let taken = bench.app.store(move |s| s.take_mail(limit, real_now())).await.unwrap().0.unwrap();
+    let path = format!("/v1/admin/accounts/{}/suspension", bob.id);
+    bench.call(Method::PUT, &path, Some(&root.token), Some(why("adam"))).await.expect(200);
+    bench.app.store(move |s| s.end_mail(taken.id)).await.unwrap();
+    let mails = server.deliver(&bench).await;
+    assert_eq!(mails.len(), 1);
+    assert!(mails[0].text().contains("a suspendu votre compte"));
+}
+
+#[tokio::test]
+async fn admins_see_how_much_of_the_day_is_used() {
+    let server = MailServer::start(true).await;
+    let bench = server.bench_with(&[("MAIL_DAILY_LIMIT", "10")]);
+    let root = person(&bench, "adam", Kind::Admin).await;
+    for n in 0..4 {
+        bench.register(&format!("person{n}")).await;
+    }
+    server.pass(&bench).await;
+    let seen = bench.get_as(&root.token, "/v1/admin/statistics?days=1").await.expect(200);
+    assert_eq!(
+        seen["emails"],
+        json!([
+            {"name": "passwords", "sent": 0, "most": 5, "isNearlyFull": false},
+            {"name": "confirmations", "sent": 3, "most": 3, "isNearlyFull": true},
+            {"name": "notices", "sent": 0, "most": 2, "isNearlyFull": false},
+        ])
+    );
+    // Rather than a promise that is not kept.
+    let session = bench.register("late").await;
+    let token = session["accessToken"].as_str().unwrap();
+    bench.sql("UPDATE mail_sendings SET at = at - 60", []);
+    assert_eq!(bench.post_as(token, "/v1/me/email/send", json!({})).await.status, 503);
 }
 
 #[tokio::test]

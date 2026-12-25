@@ -391,7 +391,7 @@ async fn a_failing_step_does_not_stop_the_purges() {
                 verified_at: None,
                 session: None,
             };
-            s.create_user(&user, 20_000)?;
+            s.create_user(&user, 20_000, true)?;
             s.add_refresh_token(&[1], "someone", "f", real_now() - 1, real_now())
         })
         .await

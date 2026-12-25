@@ -20,6 +20,9 @@ pub enum Rule {
     /// Any request for a page of the site: the web server asks for all its visitors,
     /// from one address. The proxy in front limits each of them.
     Pages,
+    /// The same for the names of shared stops, which anyone can ask for at random: they
+    /// must not take the place of the pages.
+    Previews,
     Search,
     /// Next departures: a screen asks again for each of its stops.
     Departures,
@@ -63,10 +66,15 @@ pub enum Rule {
     /// Requests of an administration, per account, then per address.
     AdministrationRequest,
     AdministrationRequestNetwork,
-    /// Messages that somebody asks for (a forgotten password, a first link), per
-    /// address, then for an account. A mailbox has its own count, in `modules/mail`.
+    /// Messages that somebody asks for: a forgotten password per address, the link of an
+    /// address again per account. A mailbox has its own count, in `modules/mail`.
     Mail,
     MailAccount,
+    /// First links, for new accounts and new addresses, per address: many accounts made
+    /// from one place must not use up those of everybody.
+    MailProof,
+    /// Changes of address of one account.
+    AddressChange,
     /// Changes and previews of boards, per account.
     Boards,
     /// Screens with the same link: behind one address, then everywhere.
@@ -90,6 +98,7 @@ impl Rule {
             Self::General => (120.0, 300.0),
             Self::Site => (3_000.0, 9_000.0),
             Self::Pages => (600.0, 1_800.0),
+            Self::Previews => (300.0, 900.0),
             Self::Search | Self::Geocode => (30.0, 120.0),
             Self::Departures => (60.0, 150.0),
             Self::Plan => (10.0, 30.0),
@@ -115,8 +124,11 @@ impl Rule {
             Self::ContributionTotal => (30.0, 0.5),
             Self::AdministrationRequest => (3.0, 0.02),
             Self::AdministrationRequestNetwork => (5.0, 0.05),
-            Self::Mail => (10.0, 0.2),
+            Self::Mail => (10.0, 0.02),
             Self::MailAccount => (3.0, 0.05),
+            Self::MailProof => (10.0, 0.01),
+            // Three, then two a day.
+            Self::AddressChange => (3.0, 2.0 / 1_440.0),
             Self::Boards => (30.0, 30.0),
             Self::Display => (60.0, 120.0),
             Self::DisplayTotal => (1_200.0, 2_400.0),
@@ -310,6 +322,7 @@ const ALL: [Rule; RULES] = [
     Rule::General,
     Rule::Site,
     Rule::Pages,
+    Rule::Previews,
     Rule::Search,
     Rule::Departures,
     Rule::Geocode,
@@ -339,6 +352,8 @@ const ALL: [Rule; RULES] = [
     Rule::AdministrationRequestNetwork,
     Rule::Mail,
     Rule::MailAccount,
+    Rule::MailProof,
+    Rule::AddressChange,
     Rule::Boards,
     Rule::Display,
     Rule::DisplayTotal,

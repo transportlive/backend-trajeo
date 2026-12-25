@@ -43,6 +43,17 @@ fn rest(bench: &Bench) {
     bench.sql("UPDATE mail_sendings SET at = at - 3601", []);
 }
 
+/// Opens the link of an e-mail as the page does. Returns the answer and the new key.
+async fn open(bench: &Bench, device: Option<&str>, secret: &str) -> (Answer, String) {
+    let key = bus_backend::core::random::random_token();
+    let body = json!({"token": secret, "key": key});
+    let answer = match device {
+        Some(device) => from_device(bench, device, LOOK, body).await,
+        None => bench.post(LOOK, body).await,
+    };
+    (answer, key)
+}
+
 /// Signs up and confirms the address.
 async fn confirmed(server: &MailServer, bench: &Bench, name: &str) -> Value {
     let session = bench.register(name).await;
@@ -73,8 +84,8 @@ async fn a_forgotten_password_is_replaced_once() {
     let api = bench.post_as(&token, "/v1/me/api-tokens", body).await;
     assert!(api.status.is_success(), "{}", api.code());
     let secret = link(&server, &bench, " Ann@Example.org ").await;
-    let look = bench.post(LOOK, json!({"token": secret})).await.expect(200);
-    assert_eq!(look, json!({"gives": "password"}));
+    let (look, secret) = open(&bench, None, &secret).await;
+    assert_eq!(look.expect(200), json!({"gives": "password"}));
     // A weak password does not use the link.
     let weak = bench.post(RESET, json!({"token": secret, "newPassword": "short"})).await;
     assert_eq!(weak.code(), "weak_password");
@@ -90,7 +101,9 @@ async fn a_forgotten_password_is_replaced_once() {
     assert_eq!(login(&bench, "ann@example.org", &passphrase("ann")).await.status, 401);
     login(&bench, "ann@example.org", "a brand new sentence").await.expect(200);
     for path in [RESET, LOOK, TAKE_BACK] {
-        let again = bench.post(path, body.clone()).await;
+        let mut body = body.clone();
+        body["key"] = json!("k".repeat(43));
+        let again = bench.post(path, body).await;
         assert_eq!((again.status.as_u16(), again.code().as_str()), (404, "link_expired"));
     }
     let [notice] = &server.deliver(&bench).await[..] else { panic!("one notice") };
@@ -103,6 +116,7 @@ async fn a_link_used_twice_at_once_works_once() {
     let bench = server.bench();
     confirmed(&server, &bench, "ann").await;
     let secret = link(&server, &bench, "ann@example.org").await;
+    let (_, secret) = open(&bench, None, &secret).await;
     let tries = (0..6).map(|n| {
         let body = json!({"token": secret, "newPassword": format!("a brand new sentence {n}")});
         bench.post(RESET, body)
@@ -131,13 +145,13 @@ async fn links_end_with_time_and_with_every_change() {
     };
     assert!((1_700..=1_800).contains(&left(&db)), "{}", left(&db));
     bench.sql("UPDATE mail_links SET expires_at = expires_at - 1801", []);
-    assert_eq!(bench.post(LOOK, json!({"token": secret})).await.code(), "link_expired");
+    assert_eq!(open(&bench, None, &secret).await.0.code(), "link_expired");
     // Another address: the link sent to the first one opens nothing.
     let secret = link(&server, &bench, "ann@example.org").await;
     let body = json!({"email": "ann@town.example", "currentPassword": passphrase("ann")});
     let user = bench.call(Method::PATCH, "/v1/me", Some(&token), Some(body)).await.expect(200);
     assert_eq!(user["emailVerified"], false, "the new one is to be proved");
-    assert_eq!(bench.post(LOOK, json!({"token": secret})).await.code(), "link_expired");
+    assert_eq!(open(&bench, None, &secret).await.0.code(), "link_expired");
     let mails = server.deliver(&bench).await;
     let to: Vec<_> = mails.iter().map(|m| m.to.as_str()).collect();
     assert_eq!(to, ["ann@example.org", "ann@town.example"]);
@@ -149,6 +163,68 @@ async fn links_end_with_time_and_with_every_change() {
     let mails = server.deliver(&bench).await;
     assert_eq!(mails.len(), 1);
     assert!(!mails[0].text().contains("https://") && mails[0].text().contains("suspendu"));
+}
+
+/// The browser keeps the address of the page, with the secret of the e-mail: it opens
+/// nothing once the page was seen.
+#[tokio::test]
+async fn an_opened_link_is_dead_in_the_history() {
+    let server = MailServer::start(true).await;
+    let bench = server.bench();
+    confirmed(&server, &bench, "ann").await;
+    let secret = link(&server, &bench, "ann@example.org").await;
+    // Not a key of its own: the secret would live on.
+    for key in [secret.as_str(), "short", ""] {
+        let body = json!({"token": secret, "key": key});
+        assert_eq!(bench.post(LOOK, body).await.status, 400);
+    }
+    let (first, key) = open(&bench, None, &secret).await;
+    first.expect(200);
+    // The answer was lost on the way: the same page asks again.
+    bench.post(LOOK, json!({"token": secret, "key": key})).await.expect(200);
+    let (second, other) = open(&bench, None, &secret).await;
+    assert_eq!((second.status.as_u16(), second.code().as_str()), (409, "link_opened"));
+    for dead in [&secret, &other] {
+        let body = json!({"token": dead, "newPassword": "a brand new sentence"});
+        assert_eq!(bench.post(RESET, body.clone()).await.code(), "link_expired");
+        assert_eq!(bench.post(TAKE_BACK, body).await.code(), "link_expired");
+    }
+    let body = json!({"token": key, "newPassword": "a brand new sentence"});
+    bench.post(RESET, body).await.expect(200);
+}
+
+/// Whoever knew the old password is not let in more easily than others any more. The
+/// televisions go on, and the message says it.
+#[tokio::test]
+async fn a_new_password_forgets_the_devices_and_leaves_the_televisions() {
+    let server = MailServer::start(true).await;
+    let bench = server.bench();
+    let token = text(&confirmed(&server, &bench, "ann").await["accessToken"]);
+    let (intruder, own) = ("0123456789abcdef-intruder", "0123456789abcdef-of-ann");
+    let body = json!({"email": "ann@example.org", "password": passphrase("ann")});
+    from_device(&bench, intruder, "/v1/auth/login", body).await.expect(200);
+    let devices = || -> i64 {
+        let db = rusqlite::Connection::open(bench.dir.path().join("bus.db")).unwrap();
+        db.query_row("SELECT COUNT(*) FROM known_devices", [], |row| row.get(0)).unwrap()
+    };
+    assert_eq!(devices(), 1);
+    let change = json!({"currentPassword": passphrase("ann"), "newPassword": "a second sentence"});
+    let request = Request::patch("/v1/me")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header("x-device-id", own);
+    bench.send(request.body(Body::from(change.to_string())).unwrap()).await.expect(200);
+    assert_eq!(devices(), 1, "only the one that changed it");
+    let said = server.deliver(&bench).await[0].text();
+    assert!(said.contains("télévisions connectées"), "{said}");
+    let body = json!({"email": "ann@example.org", "password": "a second sentence"});
+    from_device(&bench, intruder, "/v1/auth/login", body).await.expect(200);
+    assert_eq!(devices(), 2);
+    let secret = link(&server, &bench, "ann@example.org").await;
+    let (_, key) = open(&bench, None, &secret).await;
+    let body = json!({"token": key, "newPassword": "a brand new sentence"});
+    from_device(&bench, own, RESET, body).await.expect(200);
+    assert_eq!(devices(), 1);
 }
 
 /// The same answer, the same work, and the same time.
@@ -199,7 +275,8 @@ async fn strangers_do_not_shut_the_owner_out() {
     let mails = server.deliver(&bench).await;
     assert_eq!(mails.len(), 1);
     // The account was never confirmed, but this device made it.
-    let body = json!({"token": mails[0].secret(), "newPassword": "a brand new sentence"});
+    let (_, key) = open(&bench, Some(device), &mails[0].secret()).await;
+    let body = json!({"token": key, "newPassword": "a brand new sentence"});
     let session = from_device(&bench, device, RESET, body).await.expect(200);
     assert_eq!(session["user"]["emailVerified"], true, "the link proves the address");
 }
@@ -216,8 +293,8 @@ async fn an_address_goes_back_to_its_owner() {
     // Ann cannot confirm his account by accident: that takes his session.
     assert_eq!(bench.post(VERIFY, json!({"token": first})).await.status, 401);
     let secret = link(&server, &bench, "ann@example.org").await;
-    let look = bench.post(LOOK, json!({"token": secret})).await.expect(200);
-    assert_eq!(look, json!({"gives": "address"}));
+    let (look, secret) = open(&bench, None, &secret).await;
+    assert_eq!(look.expect(200), json!({"gives": "address"}));
     let body = json!({"token": secret, "newPassword": "a brand new sentence"});
     let refused = bench.post(RESET, body).await;
     assert_eq!((refused.status.as_u16(), refused.code().as_str()), (409, "address_unproven"));

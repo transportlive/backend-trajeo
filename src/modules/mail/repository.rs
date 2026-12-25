@@ -4,8 +4,8 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use sha2::{Digest, Sha256};
 
 use super::model::{
-    Allowance, Content, Kind, LEASE, Language, Letter, MOST_ASKED, MOST_ATTEMPTS, MOST_LINKS,
-    PASSWORD_KNOWN, Pending, Ready, Waiting,
+    Content, Kind, LEASE, Language, Letter, MOST_ASKED, MOST_ATTEMPTS, MOST_LINKS, Part, Pending,
+    Ready, SHARES, ShareUse, Waiting,
 };
 use crate::core::database::{DAY_SECONDS, Database, Result};
 use crate::core::random::{random_id, random_token};
@@ -21,7 +21,7 @@ const HOUR_SECONDS: i64 = 3_600;
 /// e-mails are off, or when the account has no address any more.
 ///
 /// An address that nobody proved may be that of a stranger: they learn neither the reason
-/// nor the organisation.
+/// nor the organisation, and nothing at all when the account leaves for another address.
 pub fn put(db: &Connection, user_id: &str, now: i64, letter: &Letter) -> Result<()> {
     let bare = serde_json::to_string(&Content::default())?;
     // The account goes away with the transaction, and its message must not.
@@ -32,10 +32,12 @@ pub fn put(db: &Connection, user_id: &str, now: i64, letter: &Letter) -> Result<
     }
     db.prepare_cached(
         "INSERT INTO mails (message_id, kind, user_id, address, language, content, next_at,
-                            expires_at)
+                            expires_at, part)
          SELECT ?2, ?3, CASE WHEN ?4 THEN id END, email, language,
-                CASE WHEN email_verified_at IS NULL THEN ?5 ELSE ?6 END, ?7, ?8
+                CASE WHEN email_verified_at IS NULL THEN ?5 ELSE ?6 END, ?7, ?8,
+                CASE WHEN email_verified_at IS NULL THEN ?10 ELSE ?11 END
          FROM users WHERE id = ?1 AND substr(email, 1, 11) <> ?9
+           AND (?3 <> 'addressChanged' OR email_verified_at IS NOT NULL)
            AND EXISTS (SELECT 1 FROM mail_state WHERE is_on)",
     )?
     .execute(params![
@@ -48,6 +50,8 @@ pub fn put(db: &Connection, user_id: &str, now: i64, letter: &Letter) -> Result<
         now,
         now + letter.kind.worth(),
         TAKEN_BACK,
+        letter.kind.part(false).as_str(),
+        letter.kind.part(true).as_str(),
     ])?;
     Ok(())
 }
@@ -74,34 +78,47 @@ fn waiting(row: &Row) -> rusqlite::Result<(Option<Kind>, String, Waiting)> {
         language: Language::parse(&row.get::<_, String>(5)?),
         content: Content::default(),
         attempts: row.get::<_, u32>(7)? + 1,
+        part: Part::parse(&row.get::<_, String>(8)?),
     };
     Ok((kind, row.get(6)?, mail))
 }
 
-/// How many left since then, of this kind, to this mailbox.
-fn sent(
-    tx: &Transaction,
-    mailbox: Option<&[u8]>,
-    name: Option<&str>,
-    since: i64,
-) -> rusqlite::Result<u32> {
-    tx.prepare_cached(
-        "SELECT COUNT(*) FROM mail_sendings
-         WHERE at > ?3 AND (?1 IS NULL OR mailbox = ?1) AND (?2 IS NULL OR kind = ?2)",
-    )?
-    .query_row(params![mailbox, name, since], |row| row.get(0))
-}
-
+/// May this mailbox receive one more of this part, and may this account cause it?
 fn is_allowed(
     tx: &Transaction,
     mailbox: &[u8],
-    most: &Allowance,
+    account: Option<&[u8]>,
+    part: Part,
     now: i64,
 ) -> rusqlite::Result<bool> {
-    let count = |since| sent(tx, Some(mailbox), Some(most.name), since);
-    Ok((most.gap == 0 || count(now - most.gap)? == 0)
-        && count(now - HOUR_SECONDS)? < most.hour
-        && count(now - DAY_SECONDS)? < most.day)
+    let most = part.allowance();
+    let mut count = tx.prepare_cached(
+        "SELECT COUNT(*) FROM mail_sendings WHERE mailbox = ?1 AND part = ?2 AND at > ?3",
+    )?;
+    let mut since = |at: i64| -> rusqlite::Result<u32> {
+        count.query_row(params![mailbox, part.as_str(), at], |row| row.get(0))
+    };
+    let has_room = (most.gap == 0 || since(now - most.gap)? == 0)
+        && since(now - HOUR_SECONDS)? < most.hour
+        && since(now - DAY_SECONDS)? < most.day;
+    let caused: u32 = tx
+        .prepare_cached(
+            "SELECT COUNT(*) FROM mail_sendings WHERE account = ?1 AND part = ?2 AND at > ?3",
+        )?
+        .query_row(params![account, part.as_str(), now - DAY_SECONDS], |row| row.get(0))?;
+    Ok(has_room && caused < most.account)
+}
+
+/// How each share of the limit stands.
+fn shares(db: &Connection, daily_limit: u32, now: i64) -> rusqlite::Result<Vec<ShareUse>> {
+    let sent: Vec<(String, u32)> = db
+        .prepare_cached("SELECT part, COUNT(*) FROM mail_sendings WHERE at > ?1 GROUP BY part")?
+        .query_map([now - DAY_SECONDS], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let of = |part: Part| {
+        sent.iter().find(|(name, _)| name == part.as_str()).map_or(0, |(_, count)| *count)
+    };
+    Ok(SHARES.iter().map(|share| share.used(daily_limit, of)).collect())
 }
 
 /// The account that a message is about, as it is now.
@@ -109,6 +126,7 @@ struct Owner {
     id: String,
     language: Language,
     is_suspended: bool,
+    is_proved: bool,
 }
 
 fn owner(tx: &Transaction, mail: &Waiting) -> rusqlite::Result<Option<Owner>> {
@@ -117,11 +135,12 @@ fn owner(tx: &Transaction, mail: &Waiting) -> rusqlite::Result<Option<Owner>> {
             id: row.get(0)?,
             language: Language::parse(&row.get::<_, String>(1)?),
             is_suspended: row.get(2)?,
+            is_proved: row.get(3)?,
         })
     };
     // The link of an address is for the one that the account has at this moment.
     tx.query_row(
-        "SELECT id, language, suspended_at IS NOT NULL FROM users WHERE email = ?1
+        "SELECT id, language, suspended_at IS NOT NULL, email_verified_at IS NOT NULL FROM users WHERE email = ?1
            AND (?2 IS NULL OR (id = ?2 AND email_verified_at IS NULL AND suspended_at IS NULL))",
         params![mail.address, mail.user_id],
         read,
@@ -176,8 +195,9 @@ impl Database {
     pub fn ask_password(&self, address: &str, device: Option<String>, now: i64) -> Result<bool> {
         let content = Content { device, ..Content::default() };
         let added = self.write().execute(
-            "INSERT INTO mails (message_id, kind, address, language, content, next_at, expires_at)
-             SELECT ?1, ?2, ?3, 'fr', ?4, ?5, ?6
+            "INSERT INTO mails (message_id, kind, address, language, content, next_at, expires_at,
+                                part)
+             SELECT ?1, ?2, ?3, 'fr', ?4, ?5, ?6, ?8
              WHERE (SELECT COUNT(*) FROM mails WHERE kind = ?2) < ?7",
             params![
                 random_id(),
@@ -186,7 +206,8 @@ impl Database {
                 serde_json::to_string(&content)?,
                 now,
                 now + Kind::Password.worth(),
-                MOST_ASKED
+                MOST_ASKED,
+                Part::Password.as_str(),
             ],
         )?;
         Ok(added == 1)
@@ -219,7 +240,7 @@ impl Database {
     }
 
     /// Takes the next message: nobody else does before `LEASE`. With `true` when something
-    /// waits and the limit of the day is reached.
+    /// waits for room in its share of the day.
     pub fn take_mail(&self, daily_limit: u32, now: i64) -> Result<(Option<Waiting>, bool)> {
         let mut db = self.write();
         let tx = db.transaction()?;
@@ -227,19 +248,20 @@ impl Database {
             "DELETE FROM mails WHERE expires_at <= ?1 OR (attempts >= ?2 AND next_at <= ?1)",
             params![now, MOST_ATTEMPTS],
         )?;
-        let since = now - DAY_SECONDS;
-        let all = sent(&tx, None, None, since)?;
-        // Whoever makes many accounts must not keep the others from a new password: the
-        // first links have half of the day, and everything else leaves a fifth.
-        let first = sent(&tx, None, Some(Kind::Address.allowance().name), since)?;
-        let others = all < daily_limit - daily_limit / 5;
+        let shares = shares(&tx, daily_limit, now)?;
+        let is_open = |part: &Part| shares.iter().any(|share| share.is_open(*part));
+        let mut open: Vec<&str> =
+            Part::ALL.iter().filter(|p| is_open(p)).map(|p| p.as_str()).collect();
+        if is_open(&Part::PasswordKnown) {
+            // Which one it is appears when it is prepared.
+            open.push(Part::Password.as_str());
+        }
         let found = tx
             .query_row(
-                "SELECT id, message_id, kind, user_id, address, language, content, attempts
-                 FROM mails WHERE next_at <= ?1 AND (?2 OR kind <> 'address')
-                   AND (?3 OR kind = 'password') AND ?4
+                "SELECT id, message_id, kind, user_id, address, language, content, attempts, part
+                 FROM mails WHERE next_at <= ?1 AND part IN (SELECT value FROM json_each(?2))
                  ORDER BY kind <> 'password', next_at, id LIMIT 1",
-                params![now, first < daily_limit / 2, others, all < daily_limit],
+                params![now, serde_json::to_string(&open)?],
                 waiting,
             )
             .optional()?;
@@ -268,22 +290,25 @@ impl Database {
     }
 
     /// What this message says now, with its link, counted as sent. `None`, and no row left,
-    /// when there is nobody to write to or when the mailbox received enough.
+    /// when there is nobody to write to, when the mailbox received enough, when the account
+    /// caused enough, or when no room is left for such a question about a password.
     ///
-    /// `device`: what a device is called for an account, see `known_devices`.
+    /// `pseudonym`: what a device is called for an account, see `known_devices`, and an
+    /// account in the counts.
     pub fn prepare_mail(
         &self,
         mail: &Waiting,
         mailbox: &[u8],
-        device: impl Fn(&str, &str) -> [u8; 16],
+        pseudonym: impl Fn(&[&str]) -> [u8; 16],
+        daily_limit: u32,
         now: i64,
     ) -> Result<Option<Ready>> {
         let mut db = self.write();
         let tx = db.transaction()?;
         let mut kind = mail.kind;
-        let mut most = kind.allowance();
         let mut language = mail.language;
-        let mut account = None;
+        let mut account = mail.user_id.clone();
+        let mut part = mail.part;
         if kind.link().is_some() {
             let Some(owner) = owner(&tx, mail)? else { return forget(tx, mail.id) };
             language = owner.language;
@@ -291,19 +316,23 @@ impl Database {
                 if owner.is_suspended {
                     kind = Kind::PasswordSuspended;
                 }
-                let known = mail.content.device.as_ref().map(|name| device(&owner.id, name));
+                let known =
+                    mail.content.device.as_ref().map(|name| pseudonym(&["known", &owner.id, name]));
                 let is_known: bool = tx.query_row(
                     "SELECT EXISTS (SELECT 1 FROM known_devices WHERE user_id = ?1 AND hash = ?2)",
                     params![owner.id, known],
                     |row| row.get(0),
                 )?;
-                if is_known {
-                    most = PASSWORD_KNOWN;
+                part = if is_known { Part::PasswordKnown } else { kind.part(owner.is_proved) };
+                if !shares(&tx, daily_limit, now)?.iter().any(|share| share.is_open(part)) {
+                    return forget(tx, mail.id);
                 }
             }
             account = Some(owner.id);
         }
-        if !is_allowed(&tx, mailbox, &most, now)? {
+        let caused_by = account.as_ref().map(|id| pseudonym(&["mail", id]));
+        let caused_by = caused_by.as_ref().map(<[u8; 16]>::as_slice);
+        if !is_allowed(&tx, mailbox, caused_by, part, now)? {
             return forget(tx, mail.id);
         }
         let link = match (kind.link(), account) {
@@ -311,8 +340,8 @@ impl Database {
             _ => None,
         };
         tx.execute(
-            "INSERT INTO mail_sendings (at, mailbox, kind) VALUES (?1, ?2, ?3)",
-            params![now, mailbox, most.name],
+            "INSERT INTO mail_sendings (at, mailbox, account, part) VALUES (?1, ?2, ?3, ?4)",
+            params![now, mailbox, caused_by, part.as_str()],
         )?;
         let sending = tx.last_insert_rowid();
         tx.commit()?;
@@ -341,10 +370,14 @@ impl Database {
         Ok(())
     }
 
-    /// May this mailbox receive one more of this kind?
-    pub fn may_receive(&self, mailbox: &[u8], kind: Kind, now: i64) -> Result<bool> {
+    /// May this account ask for one more link to its address?
+    pub fn may_receive(&self, mailbox: &[u8], account: &[u8], now: i64) -> Result<bool> {
         let mut db = self.write();
-        Ok(is_allowed(&db.transaction()?, mailbox, &kind.allowance(), now)?)
+        Ok(is_allowed(&db.transaction()?, mailbox, Some(account), Part::Address, now)?)
+    }
+
+    pub fn mail_shares(&self, daily_limit: u32, now: i64) -> Result<Vec<ShareUse>> {
+        Ok(shares(&self.write(), daily_limit, now)?)
     }
 
     pub fn waiting_mails(&self, user_id: &str) -> Result<Vec<Pending>> {

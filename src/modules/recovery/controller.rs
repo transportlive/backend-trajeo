@@ -8,7 +8,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::post;
 
-use super::dto::{Forgotten, LinkBody, NewPassword};
+use super::dto::{Forgotten, LinkBody, NewPassword, OpenBody};
 use super::response::LinkView;
 use super::service;
 use crate::app::App;
@@ -42,7 +42,7 @@ async fn look(
     State(app): State<Arc<App>>,
     client: Client,
     device: DeviceId,
-    Json(body): Json<LinkBody>,
+    Json(body): Json<OpenBody>,
 ) -> ApiResult<Body<LinkView>> {
     Ok(Body(LinkView::new(service::look(&app, &client, device, body).await?)))
 }

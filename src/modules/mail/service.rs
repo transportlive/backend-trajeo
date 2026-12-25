@@ -1,5 +1,6 @@
 //! The task that sends what waits, and what the other modules ask of it.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -52,12 +53,16 @@ impl Post {
         self.settings.is_on()
     }
 
+    pub fn daily_limit(&self) -> u32 {
+        self.settings.daily_limit
+    }
+
     /// Stands for an address in the counts: means nothing without the secret of this
-    /// server.
+    /// server. The same for every spelling that arrives in one mailbox.
     pub fn mailbox(&self, address: &str) -> [u8; 32] {
         let mut hash = Sha256::new();
         hash.update(self.key);
-        hash.update(address.as_bytes());
+        hash.update(one_mailbox(address).as_bytes());
         hash.finalize().into()
     }
 
@@ -74,6 +79,25 @@ impl Post {
     }
 }
 
+/// Two providers that ignore some signs, with their other names.
+const GMAIL: [&str; 2] = ["gmail.com", "googlemail.com"];
+const PROTON: [&str; 3] = ["proton.me", "protonmail.com", "pm.me"];
+
+/// An address without what most providers ignore: `ann+shop@` arrives at `ann@`. Only for
+/// counting: somewhere else, `+` may be part of a name.
+fn one_mailbox(address: &str) -> String {
+    let address = address.to_lowercase();
+    let Some((name, domain)) = address.rsplit_once('@') else { return address };
+    let bare = name.split('+').next().filter(|bare| !bare.is_empty()).unwrap_or(name);
+    if GMAIL.contains(&domain) {
+        format!("{}@{}", bare.replace('.', ""), GMAIL[0])
+    } else if PROTON.contains(&domain) {
+        format!("{}@{}", bare.replace(['.', '-', '_'], ""), PROTON[0])
+    } else {
+        format!("{bare}@{domain}")
+    }
+}
+
 /// An address as it is shown: nothing for an account that lost its own.
 pub fn shown_address(address: &str) -> &str {
     if address.starts_with(TAKEN_BACK) { "" } else { address }
@@ -86,7 +110,7 @@ pub enum Pass {
     Empty,
     /// The server does not answer.
     Down,
-    /// The limit of the day is reached, and something waits.
+    /// Something waits for room in its share of the limit of the day.
     Full,
 }
 
@@ -139,10 +163,10 @@ async fn send_one(app: &App, mail: Waiting) -> StoreResult<Outcome> {
 
 async fn prepare(app: &App, mail: &Waiting) -> StoreResult<Option<Ready>> {
     let (mail, mailbox) = (mail.clone(), app.post.mailbox(&mail.address));
-    let tokens = app.tokens.clone();
+    let (tokens, limit) = (app.tokens.clone(), app.post.daily_limit());
     let work = move |s: &Database| {
-        let device = |user: &str, name: &str| tokens.pseudonym(&["known", user, name]);
-        s.prepare_mail(&mail, &mailbox, device, real_now())
+        let pseudonym = |parts: &[&str]| tokens.pseudonym(parts);
+        s.prepare_mail(&mail, &mailbox, pseudonym, limit, real_now())
     };
     app.store(work).await
 }
@@ -150,18 +174,15 @@ async fn prepare(app: &App, mail: &Waiting) -> StoreResult<Option<Ready>> {
 /// Sends as long as the service runs. Nothing here can stop it.
 pub async fn deliver(app: std::sync::Arc<App>) {
     let mut pause = FIRST_PAUSE;
-    let mut is_told = false;
+    let mut told = HashSet::new();
     loop {
         let rest = match send_due(&app).await {
             Ok(Pass::Empty) => {
-                (pause, is_told) = (FIRST_PAUSE, false);
+                pause = FIRST_PAUSE;
                 REST
             }
             Ok(Pass::Full) => {
-                if !is_told {
-                    warn!("MAIL_DAILY_LIMIT is reached: e-mails wait");
-                }
-                is_told = true;
+                pause = FIRST_PAUSE;
                 REST
             }
             Ok(Pass::Down) => {
@@ -174,11 +195,51 @@ pub async fn deliver(app: std::sync::Arc<App>) {
                 FIRST_PAUSE
             }
         };
+        warn_about_shares(&app, &mut told).await;
         tokio::time::sleep(rest).await;
+    }
+}
+
+/// Once each time that a share fills up: many sign-ups, or somebody who tries to stop the
+/// e-mails of the others.
+async fn warn_about_shares(app: &App, told: &mut HashSet<&'static str>) {
+    let limit = app.post.daily_limit();
+    let Ok(shares) = app.store(move |s| s.mail_shares(limit, real_now())).await else { return };
+    for share in shares {
+        if !share.is_nearly_full {
+            told.remove(share.name);
+        } else if told.insert(share.name) {
+            warn!(
+                share = share.name,
+                sent = share.sent,
+                most = share.most,
+                "e-mails of the day almost used: see MAIL_DAILY_LIMIT"
+            );
+        }
     }
 }
 
 /// Asks the owner of an account to prove its address.
 pub fn ask_for_proof(store: &Database, user_id: &str, now: i64) -> StoreResult<()> {
     store.put_mail(user_id, now, &Letter::plain(Kind::Address))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spellings_of_one_mailbox_count_together() {
+        for (address, mailbox) in [
+            ("ann+1@example.org", "ann@example.org"),
+            ("ann+a+b@example.org", "ann@example.org"),
+            ("a.nn@example.org", "a.nn@example.org"),
+            ("+@example.org", "+@example.org"),
+            ("A.n.n+x@googlemail.com", "ann@gmail.com"),
+            ("a.n-n_@pm.me", "ann@proton.me"),
+            ("taken", "taken"),
+        ] {
+            assert_eq!(one_mailbox(address), mailbox);
+        }
+    }
 }

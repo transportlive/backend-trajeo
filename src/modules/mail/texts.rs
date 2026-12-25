@@ -150,6 +150,11 @@ const PASSWORD_CHANGED: Words = [
     "Het wachtwoord van uw Trajeo-account is net gewijzigd. Alle toestellen zijn afgemeld en de toegangstokens verwijderd.",
     "The password of your Trajeo account has just been changed. Every device was signed out and the access tokens were deleted.",
 ];
+const PASSWORD_KEEPS: Words = [
+    "Les télévisions connectées à vos écrans continuent : elles n’ouvrent pas votre compte. Pour en déconnecter une, allez dans « Mes écrans ».",
+    "De televisies met uw schermen blijven werken: ze geven geen toegang tot uw account. Eén ervan afkoppelen doet u bij “Mijn schermen”.",
+    "The televisions connected to your screens go on: they do not open your account. To disconnect one, go to “My screens”.",
+];
 const ADDRESS_CHANGED: Words = [
     "Votre compte Trajeo utilise maintenant une autre adresse. Il n’enverra plus rien à celle-ci.",
     "Uw Trajeo-account gebruikt nu een ander adres. Naar dit adres sturen we niets meer.",
@@ -262,7 +267,7 @@ pub fn texts(ready: &Ready, settings: &MailSettings) -> Texts {
                 text(ADDRESS_NOT_MINE),
             ]
         }
-        Kind::PasswordChanged => vec![text(PASSWORD_CHANGED), text(NOT_ME)],
+        Kind::PasswordChanged => vec![text(PASSWORD_CHANGED), text(PASSWORD_KEEPS), text(NOT_ME)],
         Kind::AddressChanged => vec![text(ADDRESS_CHANGED), text(NOT_ME)],
         Kind::Suspended => decision(SUSPENDED),
         Kind::Reactivated => vec![text(REACTIVATED)],

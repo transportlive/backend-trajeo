@@ -12,6 +12,13 @@ pub struct LinkBody {
     pub token: String,
 }
 
+/// The page makes `key`, and uses it from then on instead of `token`.
+#[derive(Deserialize)]
+pub struct OpenBody {
+    pub token: String,
+    pub key: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewPassword {

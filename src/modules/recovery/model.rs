@@ -13,3 +13,12 @@ pub struct Opened {
     /// the address back, and never opens the account.
     pub is_theirs: bool,
 }
+
+/// What became of the first use of a link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opening {
+    Done,
+    /// Another page opened it before.
+    Elsewhere,
+    Unknown,
+}

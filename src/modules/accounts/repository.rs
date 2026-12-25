@@ -63,6 +63,15 @@ pub fn may_act(db: &Connection, admin: &str) -> rusqlite::Result<bool> {
     )
 }
 
+/// With a new password: whoever knew the old one may have signed in, made tokens, and
+/// have a device that is let in more easily. The televisions stay: they show a board and
+/// open nothing of the account.
+pub fn close_everything(db: &Connection, id: &str) -> rusqlite::Result<usize> {
+    db.execute("DELETE FROM refresh_tokens WHERE user_id = ?1", [id])?;
+    db.execute("DELETE FROM api_tokens WHERE user_id = ?1", [id])?;
+    db.execute("DELETE FROM known_devices WHERE user_id = ?1", [id])
+}
+
 /// With the name of the admin at this moment.
 pub fn write_log(
     db: &Connection,
@@ -91,8 +100,8 @@ fn refusal(tx: &Transaction, act: &Act, user: &User) -> rusqlite::Result<Option<
 }
 
 impl Database {
-    /// Asks at once whether the address is theirs.
-    pub fn create_user(&self, user: &User, today: Day) -> Result<()> {
+    /// `asks_proof`: asks at once whether the address is theirs.
+    pub fn create_user(&self, user: &User, today: Day, asks_proof: bool) -> Result<()> {
         let mut db = self.write();
         let tx = db.transaction()?;
         unique(tx.execute(
@@ -116,7 +125,9 @@ impl Database {
                 user.language.as_str()
             ],
         ))?;
-        put(&tx, &user.id, user.created_at, &Letter::plain(Mail::Address))?;
+        if asks_proof {
+            put(&tx, &user.id, user.created_at, &Letter::plain(Mail::Address))?;
+        }
         Ok(tx.commit()?)
     }
 
@@ -139,7 +150,7 @@ impl Database {
     }
 
     /// Changes everything or nothing. A new password also ends every session,
-    /// with their phones, and every API token. `Conflict` when another account has the new address.
+    /// with their phones, and every API token, and forgets the devices. `Conflict` when another account has the new address.
     /// Returns the account as it is then, `None` when it is gone. The address that the
     /// account had hears of it; a new one has to be proved.
     pub fn update_user(&self, id: &str, changes: &Changes, now: i64) -> Result<Option<User>> {
@@ -173,9 +184,7 @@ impl Database {
         }
         if let Some(password) = &changes.password {
             tx.execute("UPDATE users SET password = ?2 WHERE id = ?1", params![id, password])?;
-            tx.execute("DELETE FROM refresh_tokens WHERE user_id = ?1", [id])?;
-            // Whoever knew the old password may have made some.
-            tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [id])?;
+            close_everything(&tx, id)?;
         }
         if changes.email.is_some() {
             put(&tx, id, now, &Letter::plain(Mail::Address))?;

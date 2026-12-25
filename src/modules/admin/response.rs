@@ -8,6 +8,7 @@ use super::model::*;
 use crate::core::text::{masked_email, shown_line};
 use crate::core::time::{Day, format_day};
 use crate::modules::accounts::model::Kind;
+use crate::modules::mail::model::ShareUse;
 use crate::modules::mail::service::shown_address;
 
 #[derive(Serialize)]
@@ -132,12 +133,21 @@ pub struct Statistics {
     api_tokens: u32,
     live_connections: usize,
     displays: usize,
+    /// Of the last 24 hours, for each share of the limit. `None` when e-mails are off.
+    emails: Option<Vec<ShareUse>>,
     /// From the first day that was counted, without a hole.
     days: Vec<DayView>,
 }
 
 impl Statistics {
-    pub fn new(totals: Totals, found: &[Total], today: Day, live: usize, displays: usize) -> Self {
+    pub fn new(
+        totals: Totals,
+        found: &[Total],
+        today: Day,
+        live: usize,
+        displays: usize,
+        emails: Option<Vec<ShareUse>>,
+    ) -> Self {
         let first = found.first().map_or(today, |total| total.day);
         let days = (first..=today).map(|day| {
             let mut view = DayView {
@@ -180,6 +190,7 @@ impl Statistics {
             api_tokens: totals.api_tokens,
             live_connections: live,
             displays,
+            emails,
         }
     }
 }

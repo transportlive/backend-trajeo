@@ -367,10 +367,13 @@ INSERT INTO mail_state (id) VALUES (1);
 -- E-mails that wait. The text and the secret of a link are made when the message
 -- leaves: neither is ever here. A row goes away as soon as its message is sent.
 CREATE TABLE mails (
-  id INTEGER PRIMARY KEY,
+  -- Never given twice: the end of one message must not touch the next.
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   -- The same at each attempt, so that a server can tell a message sent twice.
   message_id TEXT NOT NULL,
   kind TEXT NOT NULL,
+  -- Which part of the limit of the day it uses, see `Share`.
+  part TEXT NOT NULL,
   -- NULL for a forgotten password, which may be about no account, and for an account
   -- that an admin deleted.
   user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
@@ -386,19 +389,26 @@ CREATE TABLE mails (
 CREATE INDEX mails_next ON mails(next_at);
 CREATE INDEX mails_user ON mails(user_id);
 
--- What left in the last 24 hours, for the limits. Of the mailbox, a keyed hash.
+-- What left in the last 24 hours, for the limits. Of the mailbox and of the account,
+-- keyed hashes.
 CREATE TABLE mail_sendings (
   id INTEGER PRIMARY KEY,
   at INTEGER NOT NULL,
   mailbox BLOB NOT NULL,
-  kind TEXT NOT NULL
+  -- NULL when the account is gone.
+  account BLOB,
+  part TEXT NOT NULL
 ) STRICT;
 CREATE INDEX mail_sendings_at ON mail_sendings(at);
 CREATE INDEX mail_sendings_mailbox ON mail_sendings(mailbox, at);
+CREATE INDEX mail_sendings_account ON mail_sendings(account, at);
 
 -- Links sent by e-mail, each good once. Only the hash of their secret.
 CREATE TABLE mail_links (
   hash BLOB PRIMARY KEY,
+  -- Hash of what replaced the secret when the link was opened: the browser keeps the
+  -- address of the page, which opens nothing any more.
+  opened BLOB UNIQUE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   purpose TEXT NOT NULL CHECK (purpose IN ('password', 'address')),
   expires_at INTEGER NOT NULL

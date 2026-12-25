@@ -156,10 +156,14 @@ pub fn settle(app: &App, store: &Database) -> StoreResult<()> {
 
 pub async fn statistics(app: &App, days: i32) -> ApiResult<Statistics> {
     let today = local_day(real_now());
-    let work = move |s: &Database| Ok((s.totals()?, s.usage_since(today - days + 1)?));
-    let (totals, found) = app.store(work).await?;
+    let limit = app.post.daily_limit();
+    let work = move |s: &Database| {
+        Ok((s.totals()?, s.usage_since(today - days + 1)?, s.mail_shares(limit, real_now())?))
+    };
+    let (totals, found, emails) = app.store(work).await?;
+    let emails = app.post.is_on().then_some(emails);
     let live = app.sockets.load(Ordering::Relaxed);
-    Ok(Statistics::new(totals, &found, today, live, app.displays.count(real_now())))
+    Ok(Statistics::new(totals, &found, today, live, app.displays.count(real_now()), emails))
 }
 
 /// What was done to the account of a person.

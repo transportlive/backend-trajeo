@@ -35,7 +35,7 @@ fn user(id: &str) -> User {
 #[test]
 fn reused_refresh_token_revokes_the_family() {
     let (_dir, store) = store();
-    store.create_user(&user("u"), 0).unwrap();
+    store.create_user(&user("u"), 0, true).unwrap();
     store.add_refresh_token(b"a", "u", "f", 100, 0).unwrap();
     store.add_refresh_token(b"other", "u", "g", 100, 0).unwrap();
     let done = |session: &str| Rotation::Done { user_id: "u".into(), session: session.into() };
@@ -50,8 +50,8 @@ fn reused_refresh_token_revokes_the_family() {
 #[test]
 fn deleting_a_user_deletes_everything() {
     let (_dir, store) = store();
-    store.create_user(&user("u"), 0).unwrap();
-    assert!(matches!(store.create_user(&user("u"), 0), Err(StoreError::Conflict)));
+    store.create_user(&user("u"), 0, true).unwrap();
+    assert!(matches!(store.create_user(&user("u"), 0, true), Err(StoreError::Conflict)));
     store.add_refresh_token(b"a", "u", "f", 100, 0).unwrap();
     let phone = Device { push_token: "t".into(), platform: "ios".into() };
     assert!(store.put_device("u", "f", &phone).unwrap());
@@ -361,7 +361,7 @@ fn counters_of_the_version_4_are_kept_by_hour() {
 #[test]
 fn notifications_are_not_repeated() {
     let (_dir, store) = store();
-    store.create_user(&user("u"), 0).unwrap();
+    store.create_user(&user("u"), 0, true).unwrap();
     let claim = |key: &str, delay| {
         store
             .claim_notification(&Sending { user_id: "u", key, subject: "route:R1", day: 1, delay })
@@ -394,7 +394,7 @@ fn punctuality_adds_up_and_hides_small_cells() {
 #[test]
 fn signing_in_counts_as_activity() {
     let (_dir, store) = store();
-    store.create_user(&user("u"), 0).unwrap();
+    store.create_user(&user("u"), 0, true).unwrap();
     store.add_refresh_token(b"a", "u", "f", 900 * DAY_SECONDS, 700 * DAY_SECONDS).unwrap();
     assert!(store.inactive_users(690).unwrap().is_empty());
     assert_eq!(store.inactive_users(701).unwrap(), ["u"]);
@@ -405,7 +405,7 @@ fn signing_in_counts_as_activity() {
 #[test]
 fn a_compaction_that_could_not_be_done_is_told() {
     let (_dir, store) = store();
-    store.create_user(&user("u"), 0).unwrap();
+    store.create_user(&user("u"), 0, true).unwrap();
     {
         store.write().pragma_update(None, "busy_timeout", 10).unwrap();
         let reader = store.read();
@@ -422,7 +422,7 @@ fn a_compaction_that_could_not_be_done_is_told() {
 #[test]
 fn phones_of_unknown_sessions_leave_first() {
     let (_dir, store) = store();
-    store.create_user(&user("u"), 0).unwrap();
+    store.create_user(&user("u"), 0, true).unwrap();
     for (hash, family) in [(b"a", "f"), (b"b", "g")] {
         store.add_refresh_token(hash, "u", family, 100, 0).unwrap();
     }

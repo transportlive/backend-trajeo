@@ -337,7 +337,7 @@ async fn every_network_is_heard_first() {
                 verified_at: None,
                 session: None,
             };
-            s.create_user(&user, 0)?;
+            s.create_user(&user, 0, true)?;
             s.add_photo(&Photo {
                 id: "p".into(),
                 user_id: "u".into(),

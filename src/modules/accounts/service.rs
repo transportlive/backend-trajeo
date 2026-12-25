@@ -20,7 +20,7 @@ use crate::core::time::{age_on, local_day, parse_iso_date};
 /// For the one that gives a new password by e-mail.
 pub use super::dto::check_password;
 /// For the modules whose changes are acts of an admin too.
-pub use super::repository::{may_act, write_log};
+pub use super::repository::{close_everything, may_act, write_log};
 
 /// An address in its usual form, for the other modules.
 pub fn clean_address(text: &str) -> Option<String> {
@@ -53,22 +53,27 @@ pub async fn confirm(
     // owner.
     let key = format!("{}|{}", user.id, client.site);
     app.limiter.check(Rule::Password, &key).map_err(ApiError::rate_limited)?;
-    // And from anywhere. Only who holds a session comes here: signing in has its own
-    // count, so nobody shuts the owner out.
-    app.limiter.check(Rule::PasswordTotal, &user.id).map_err(ApiError::rate_limited)?;
+    // And from anywhere, for this session: the failure that uses up the count ends it.
+    // The owner who signs in again has another one, which a thief cannot use up.
+    let total = attempts_key(user);
+    app.limiter.check(Rule::PasswordTotal, &total).map_err(ApiError::rate_limited)?;
     if !verify(app, password, Some(user.password.clone())).await? {
         note_refusal(app, user).await?;
         return Err(refused());
     }
     app.limiter.refund(Rule::Password, &key);
-    app.limiter.refund(Rule::PasswordTotal, &user.id);
+    app.limiter.refund(Rule::PasswordTotal, &total);
     Ok(())
+}
+
+fn attempts_key(user: &User) -> String {
+    format!("{}|{}", user.id, user.session.as_deref().unwrap_or_default())
 }
 
 /// The failure that uses up the count also ends its session: it is more likely a stolen
 /// one than its owner, who signs in again.
 async fn note_refusal(app: &App, user: &User) -> ApiResult<()> {
-    let is_last = app.limiter.ready(Rule::PasswordTotal, &user.id).is_err();
+    let is_last = app.limiter.ready(Rule::PasswordTotal, &attempts_key(user)).is_err();
     if is_last {
         tracing::warn!(account = user.id, "too many wrong passwords in a session: it is ended");
     }
@@ -166,7 +171,9 @@ pub async fn register(
         session: None,
     };
     let row = user.clone();
-    match app.store(move |s| s.create_user(&row, local_day(now))).await {
+    // Many accounts from one place: they are made, and their owners ask for the link.
+    let asks_proof = client.check(app, Rule::MailProof).is_ok();
+    match app.store(move |s| s.create_user(&row, local_day(now), asks_proof)).await {
         Ok(()) => {
             remember_device(app, &user, device).await?;
             open_session(app, &user).await
@@ -265,6 +272,7 @@ pub async fn logout(app: &App, client: &Client, token: &str) -> ApiResult<()> {
 pub async fn update(
     app: &App,
     client: &Client,
+    device: DeviceId,
     user: User,
     body: UserPatch,
 ) -> ApiResult<UpdatedUser> {
@@ -284,6 +292,9 @@ pub async fn update(
     }
     if email.is_some() {
         check_email_probes(app, client)?;
+        // Each one writes to an address that anybody may have typed.
+        client.check(app, Rule::MailProof)?;
+        app.limiter.check(Rule::AddressChange, &user.id).map_err(ApiError::rate_limited)?;
     }
     let password = match body.new_password {
         Some(password) => Some(hash(app, password).await?),
@@ -305,7 +316,12 @@ pub async fn update(
         Err(error) => return Err(error.into()),
     };
     // The one who knew the password stays signed in, with new tokens.
-    let session = if is_new_password { Some(open_session(app, &user).await?) } else { None };
+    let session = if is_new_password {
+        remember_device(app, &user, device).await?;
+        Some(open_session(app, &user).await?)
+    } else {
+        None
+    };
     Ok(UpdatedUser { user: UserView::from(&user), session })
 }
 

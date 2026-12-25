@@ -1,7 +1,7 @@
 //! Forgotten passwords, and the proof of an address.
 
-use super::dto::{Forgotten, LinkBody, NewPassword, is_token};
-use super::model::Opened;
+use super::dto::{Forgotten, LinkBody, NewPassword, OpenBody, is_token};
+use super::model::{Opened, Opening};
 use crate::app::App;
 use crate::core::clock::real_now;
 use crate::core::database::Database;
@@ -13,7 +13,7 @@ use crate::modules::accounts::response::{Session, UserView};
 use crate::modules::accounts::service::{
     check_password, clean_address, hash, open_session, remember_device,
 };
-use crate::modules::mail::model::Kind;
+use crate::modules::mail::model::Part;
 use crate::modules::mail::service::{ask_for_proof, link_hash};
 
 fn check_mail(app: &App) -> ApiResult<()> {
@@ -60,9 +60,28 @@ async fn open(app: &App, client: &Client, device: &DeviceId, token: &str) -> Api
     app.store(work).await?.ok_or_else(bad_link)
 }
 
-/// Does it work, and what for? Does not use it.
-pub async fn look(app: &App, client: &Client, device: DeviceId, body: LinkBody) -> ApiResult<bool> {
-    Ok(open(app, client, &device, &body.token).await?.is_theirs)
+/// First opening of a link: from now on only the key of this page works, since the
+/// browser keeps the address, with the secret of the e-mail, in its history. Says what
+/// the link gives, and does not use it.
+///
+/// A program that checks e-mails and follows links does not run the page: it opens
+/// nothing.
+pub async fn look(app: &App, client: &Client, device: DeviceId, body: OpenBody) -> ApiResult<bool> {
+    client.check(app, Rule::Credentials)?;
+    if !is_token(&body.token) {
+        return Err(bad_link());
+    }
+    if !is_token(&body.key) || body.key == body.token {
+        return Err(ApiError::bad_request("key must be new, and made like the secret of a link"));
+    }
+    let (link, key) = (link_hash(&body.token), link_hash(&body.key));
+    match app.store(move |s| s.open_link(&link, &key, real_now())).await? {
+        Opening::Done => Ok(open(app, client, &device, &body.key).await?.is_theirs),
+        Opening::Elsewhere => {
+            Err(ApiError::conflict("link_opened", "this link was opened before, in another page"))
+        }
+        Opening::Unknown => Err(bad_link()),
+    }
 }
 
 pub async fn reset(
@@ -109,18 +128,24 @@ pub async fn send_proof(app: &App, client: &Client, user: User) -> ApiResult<()>
         return Err(ApiError::conflict("already_verified", "this address is confirmed"));
     }
     app.limiter.check(Rule::MailAccount, &user.id).map_err(ApiError::rate_limited)?;
-    client.check(app, Rule::Mail)?;
+    client.check(app, Rule::MailProof)?;
     let mailbox = app.post.mailbox(&user.email);
+    let account = app.tokens.pseudonym(&["mail", &user.id]);
+    let limit = app.post.daily_limit();
     let work = move |s: &Database| {
         let now = real_now();
-        let is_open = s.may_receive(&mailbox, Kind::Address, now)?;
-        if is_open {
-            ask_for_proof(s, &user.id, now)?;
+        // Rather than promise a message that would wait for hours.
+        if !s.mail_shares(limit, now)?.iter().any(|share| share.is_open(Part::Address)) {
+            return Ok(Err(ApiError::unavailable("no confirmation leaves any more today")));
         }
-        Ok(is_open)
+        // The count of a mailbox: somebody else may have used it up.
+        if !s.may_receive(&mailbox, &account, now)? {
+            return Ok(Err(ApiError::rate_limited(3_600)));
+        }
+        ask_for_proof(s, &user.id, now)?;
+        Ok(Ok(()))
     };
-    // The count of a mailbox: somebody else may have used it up.
-    app.store(work).await?.then_some(()).ok_or_else(|| ApiError::rate_limited(3_600))
+    app.store(work).await?
 }
 
 /// With a session of the account: otherwise the owner of a mailbox could confirm, by

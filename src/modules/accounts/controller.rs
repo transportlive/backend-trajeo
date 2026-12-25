@@ -70,9 +70,10 @@ async fn update(
     State(app): State<Arc<App>>,
     Auth(user): Auth,
     client: Client,
+    device: DeviceId,
     Json(body): Json<UserPatch>,
 ) -> ApiResult<Body<UpdatedUser>> {
-    service::update(&app, &client, user, body).await.map(Body)
+    service::update(&app, &client, device, user, body).await.map(Body)
 }
 
 async fn choose_kind(

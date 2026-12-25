@@ -155,3 +155,26 @@ async fn a_thief_does_not_use_up_the_attempts_of_the_owner() {
     let own = erase_from(&bench, "198.51.100.1", &anna, &passphrase("anna")).await;
     assert_eq!(own.status, 204);
 }
+
+/// The thief uses up the count of his session, which ends. The owner signs in again, and
+/// his right password is taken at once.
+#[tokio::test]
+async fn the_owner_who_signs_in_again_has_attempts_of_his_own() {
+    let bench = Bench::with(
+        &[("TRUSTED_PROXIES", "1"), ("RATE_FACTOR", "1")],
+        bus_backend::core::clock::Clock::Fixed(common::now()),
+    );
+    let stolen = bench.token("anna").await;
+    let mut statuses = Vec::new();
+    for n in 0..24 {
+        let address = format!("192.0.2.{n}");
+        statuses.push(erase_from(&bench, &address, &stolen, "a wrong guess").await.status.as_u16());
+    }
+    assert_eq!(statuses.iter().filter(|status| **status == 403).count(), 20);
+    assert_eq!(statuses[20..], [401; 4], "the session is over");
+    let body = json!({"email": "anna@example.org", "password": passphrase("anna")});
+    let session = bench.post("/v1/auth/login", body).await.expect(200);
+    let own = session["accessToken"].as_str().unwrap();
+    let answer = erase_from(&bench, "198.51.100.1", own, &passphrase("anna")).await;
+    assert_eq!(answer.status, 204, "{}", answer.code());
+}
