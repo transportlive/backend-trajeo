@@ -138,7 +138,7 @@ async fn purge(steps: &mut Steps) {
 
     let now = real_now();
     let today = local_day(now);
-    let purges: [(&'static str, Purge); 10] = [
+    let purges: [(&'static str, Purge); 11] = [
         ("purge of the sessions", |s, now, today| s.purge_accounts(now, today)),
         ("purge of the API tokens", |s, now, today| s.purge_api_access(now, today)),
         ("purge of the notifications", |s, _, today| s.purge_notifications(today)),

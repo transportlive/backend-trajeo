@@ -136,8 +136,8 @@ impl Database {
         make_private(path)?;
         let mut db = connect(path)?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        let scripts = match version {
-            0 => &[include_str!("schema.sql")][..],
+        let scripts: &[&str] = match version {
+            0 => &[include_str!("schema.sql")],
             1..=SCHEMA_VERSION => &MIGRATIONS[version as usize - 1..],
             other => return Err(anyhow::anyhow!("unknown database version {other}").into()),
         };
