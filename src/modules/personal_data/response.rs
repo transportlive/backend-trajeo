@@ -95,9 +95,9 @@ struct DecisionCopy {
     reason: String,
 }
 
-/// Described by their own modules: a favourite, a zone, a commute, the access with
-/// tokens, a board, the request of an administration and what an admin did.
-pub struct Parts<F, Z, C, A, B, R, D> {
+/// Described by their own modules: a favourite, a zone, a commute with its
+/// switch and its alerts, the access with tokens, a board, the request of an administration and what an admin did.
+pub struct Parts<F, Z, C, A, B, R, D, S, N> {
     pub favorites: Vec<F>,
     pub zones: Vec<Z>,
     pub commutes: Vec<C>,
@@ -106,11 +106,13 @@ pub struct Parts<F, Z, C, A, B, R, D> {
     pub administration_request: Option<R>,
     pub account_decisions: Vec<D>,
     pub admin_actions: Vec<D>,
+    pub commute_rules: Vec<S>,
+    pub commute_alerts: Vec<N>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Export<F, Z, C, A, B, R, D> {
+pub struct Export<F, Z, C, A, B, R, D, S, N> {
     exported_at: i64,
     user: Account,
     terms_accepted_at: i64,
@@ -118,6 +120,9 @@ pub struct Export<F, Z, C, A, B, R, D> {
     favorites: Vec<F>,
     zones: Vec<Z>,
     commutes: Vec<C>,
+    commute_rules: Vec<S>,
+    /// Of the last 48 hours.
+    commute_alerts: Vec<N>,
     api_access: A,
     boards: Vec<B>,
     administration_request: Option<R>,
@@ -139,8 +144,8 @@ pub struct Export<F, Z, C, A, B, R, D> {
     moderation_decisions: Vec<DecisionCopy>,
 }
 
-impl<F, Z, C, A, B, R, D> Export<F, Z, C, A, B, R, D> {
-    pub fn new(now: i64, held: Holdings, parts: Parts<F, Z, C, A, B, R, D>) -> Self {
+impl<F, Z, C, A, B, R, D, S, N> Export<F, Z, C, A, B, R, D, S, N> {
+    pub fn new(now: i64, held: Holdings, parts: Parts<F, Z, C, A, B, R, D, S, N>) -> Self {
         let Holdings { user, activity, progress, .. } = held;
         let devices = held.devices.into_iter();
         let reports = held.reports.into_iter();
@@ -167,6 +172,8 @@ impl<F, Z, C, A, B, R, D> Export<F, Z, C, A, B, R, D> {
             favorites: parts.favorites,
             zones: parts.zones,
             commutes: parts.commutes,
+            commute_rules: parts.commute_rules,
+            commute_alerts: parts.commute_alerts,
             api_access: parts.api_access,
             boards: parts.boards,
             administration_request: parts.administration_request,

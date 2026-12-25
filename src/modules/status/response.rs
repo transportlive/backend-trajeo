@@ -49,6 +49,7 @@ pub struct ServerConfig {
     pub photo_license_version: String,
     pub minimum_age: i32,
     pub map_style_url: Option<String>,
+    pub web_push_key: Option<String>,
     pub attribution: Option<Attribution>,
     pub attributions: Vec<Credit>,
     pub map: MapView,

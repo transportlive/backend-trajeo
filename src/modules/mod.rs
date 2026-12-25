@@ -7,6 +7,7 @@ pub mod alerts;
 pub mod api_tokens;
 pub mod boards;
 pub mod carriers;
+pub mod commute_alerts;
 pub mod commutes;
 pub mod contributions;
 pub mod dashboard;

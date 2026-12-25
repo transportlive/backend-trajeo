@@ -14,7 +14,9 @@ use bus_backend::core::server::{self, Limits};
 use bus_backend::core::text::{masked_email, shown_line};
 use bus_backend::core::time::{local_day, parse_iso_date};
 use bus_backend::modules::accounts::model::{Act, Acted, Kind, OPERATOR};
-use bus_backend::modules::notifications::push::{ExpoSender, LogSender, PushSender};
+use bus_backend::modules::notifications::push::{AllSenders, ExpoSender, LogSender, PushSender};
+use bus_backend::modules::notifications::web::sender::WebSender;
+use bus_backend::modules::notifications::web::vapid::new_key;
 use bus_backend::modules::{addresses, admin, api_tokens, contributions};
 use bus_backend::timetable::{build, snapshot};
 use bus_backend::{jobs, router};
@@ -31,6 +33,7 @@ const USAGE: &str = "usage:
   bus-backend build-addresses <openaddress-bewal.zip> <addresses.idx>
   bus-backend set-moderator <account-id> [--revoke] [--confirm]
   bus-backend set-admin <account-id> [--revoke] [--confirm]
+  bus-backend new-web-push-key
   bus-backend contributions list|export [new|answered|accepted|refused]
   bus-backend contributions delete <id>
   bus-backend healthcheck";
@@ -71,6 +74,11 @@ fn main() -> Result<()> {
             if options.iter().all(|o| ["--revoke", "--confirm"].contains(o)) =>
         {
             set_admin(id, !options.contains(&"--revoke"), options.contains(&"--confirm"))
+        }
+        // Printed for the owner, who puts it in the settings. Written nowhere.
+        ["new-web-push-key"] => {
+            println!("WEB_PUSH_PRIVATE_KEY={}", new_key()?);
+            Ok(())
         }
         ["contributions", ref order @ ..] => {
             let store = Database::open(&Config::from_env()?.data_dir.join("bus.db"))?;
@@ -211,10 +219,14 @@ async fn serve(config: Config) -> Result<()> {
     };
     let clock = recording.as_ref().map_or(Clock::Real, replay::Recording::clock);
     let timetable = polling::prepare(&config, &carriers, clock.now()).await?;
-    let push: Box<dyn PushSender> = match config.push_mode {
+    let phones: Box<dyn PushSender> = match config.push_mode {
         PushMode::Log => Box::new(LogSender),
         PushMode::Expo => Box::new(ExpoSender::new(polling::client()?, &config)),
     };
+    let (key, contact) = (&config.web_push_key.0, &config.web_push_contact);
+    let browsers =
+        (!key.is_empty()).then(|| WebSender::new(polling::client()?, key, contact)).transpose()?;
+    let push = Box::new(AllSenders { phones, browsers });
     let store = Database::open(&config.data_dir.join("bus.db"))?;
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await

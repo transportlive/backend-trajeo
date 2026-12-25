@@ -151,6 +151,8 @@ Les durées sont des **propositions** à justifier dans le registre. La loi impo
 | Compte | E-mail, mot de passe haché, pseudonyme | Contrat (b) | Vie du compte ; suppression après 24 mois d'inactivité, avec rappel |
 | Favoris | Lignes, arrêts, horaires | Contrat (b) | Idem ; effacement immédiat |
 | Notifications de service | Jeton, plage horaire | Contrat (b) et permission système | Jusqu'au retrait ou à l'invalidité du jeton |
+| Notifications du site | Adresse du navigateur chez Google, Mozilla, Apple ou Microsoft, et ses deux clés publiques | Contrat (b) et permission du navigateur | Fin de la session (30 jours au plus), retrait, ou refus du service |
+| Alerte « votre bus ne roule pas » | Trajet choisi, heure, délai, heures calmes ; chaque alerte : départ, deux arrêts, trajet proposé | Contrat (b), éteinte par défaut | Réglage : vie du trajet ; alertes : 48 heures |
 | Notifications promotionnelles | Jeton | **Consentement** (a) | Jusqu'au retrait |
 | Signalement « bus complet » | Position ponctuelle, niveau, compte | Contrat ou intérêt légitime | Position jetée après contrôle ; lien avec le compte 30 jours |
 | Photos | Image, compte, licence | Contrat (contributeur) ; intérêt légitime (tiers visibles) | Jusqu'au retrait ; rejets supprimés sous 30 jours |
@@ -206,7 +208,7 @@ Un itinéraire calculé puis oublié est nécessaire au service demandé et sort
 - **E3.4** Notice courte à l'inscription et politique complète en français, puis en néerlandais et en allemand : finalités, bases, durées, destinataires, droits, plainte auprès de l'APD (art. 13 et 77).
 - **E3.5** Refuser la création de compte avant 13 ans, message neutre. Demander si possible une tranche d'âge plutôt que l'année de naissance : l'année seule laisse un doute l'année des 13 ans, et ne doit pas être conservée au-delà du besoin.
 - **E3.6** Entre 13 et 17 ans : profil privé, pas de classement public, notifications sobres, pas de publicité ciblée.
-- **E3.7** Notification sur écran verrouillé sans lieu personnel : « Ligne 48 : retard 8 min », jamais « votre trajet vers la maison ».
+- **E3.7** Notification sur écran verrouillé sans lieu personnel : « Ligne 48 : retard 8 min », jamais « votre trajet vers la maison ». Fait : l'alerte d'un trajet ne cite ni arrêt ni nom de trajet, sauf si la personne le demande ; le texte lui dit que son écran verrouillé le montrera.
 - **E3.8** Contrats de sous-traitance signés, registre tenu, plan de violation testé, AIPD approuvée.
 
 ## 5. Photos des utilisateurs
@@ -318,6 +320,8 @@ Les conditions de LETEC admettent les liens, mais exigent un accord écrit pour 
 ### ePrivacy
 
 L'article 10/2 de la loi du 30 juillet 2018 exige information et **consentement** pour stocker ou lire des informations sur le terminal, sauf stricte nécessité pour un service expressément demandé [S12]. Cela couvre les **SDK et identifiants d'appareil**, pas seulement les cookies. L'e-mail publicitaire exige un consentement préalable (CDE, art. XII.13).
+
+Les notifications du site (Web Push) déposent un service worker et un abonnement dans le navigateur : ils ne servent qu'à elles et ne sont créés qu'après un clic sur « Activer les notifications » (analyse : service expressément demandé). Le contenu est chiffré de bout en bout jusqu'au navigateur ; le service de Google, Mozilla, Apple ou Microsoft voit l'adresse, l'heure et la taille. À inscrire au registre avec les transferts hors de l'Union.
 
 ### Information du consommateur
 

@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::dto::PlanBody;
 use super::itinerary;
+use super::model::Way;
 use super::response;
 use super::scratch::Scratch;
 use crate::app::App;
@@ -15,7 +16,9 @@ use crate::core::http::{ApiError, ApiResult, PATIENCE};
 use crate::core::limits::rate::Rule;
 use crate::core::limits::slots::Slots;
 use crate::core::sync::lock;
+use crate::core::time::Day;
 use crate::core::time::local_day;
+use crate::modules::vehicles::model::LiveState;
 use crate::timetable::Timetable;
 
 /// Search buffers (about 17 MB each for four carriers), one per simultaneous search.
@@ -56,6 +59,24 @@ impl Planners {
             pool.free = Vec::new();
         }
     }
+}
+
+/// The first way from a stop to another at or after `time`. Blocking, some tens of
+/// milliseconds: the caller limits how many run.
+pub fn first_way(app: &App, state: &LiveState, ends: (u32, u32), time: i64) -> Option<Way> {
+    app.planners.with(&state.timetable, |s| itinerary::first_way(state, ends, time, s))
+}
+
+/// A journey made of one trip, between two of its stops.
+pub fn ride_alone(state: &LiveState, trip: (u32, Day), stops: (u32, u32)) -> Way {
+    itinerary::ride_alone(state, trip, stops)
+}
+
+/// The first way for a request, among the searches of the others.
+pub async fn ask_first_way(app: &Arc<App>, ends: (u32, u32), time: i64) -> ApiResult<Option<Way>> {
+    let (shared, state) = (app.clone(), app.state());
+    let work = move |_: &AtomicBool| first_way(&shared, &state, ends, time);
+    app.planners.slots.try_run(PATIENCE, work).await?.ok_or_else(ApiError::busy)
 }
 
 pub async fn plan(app: &Arc<App>, client: &Client, body: PlanBody) -> ApiResult<Value> {

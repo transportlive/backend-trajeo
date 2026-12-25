@@ -312,7 +312,7 @@ It is a POST so that coordinates never end up in URLs or access logs. They are n
 - An access token belongs to its session: after `logout`, a password change or the reuse of a refresh token, it gives 401 at once.
 - Wrong passwords are counted per account and address or /48 (5, then 1 per minute) and apart for each known device (10, then 2 per minute). Good ones are not counted. Past 100 failures for one account, all addresses together, a **new** device is not refused but waits 3 seconds for its answer: keep the button in its loading state.
 - `weak_password` also covers common passwords (`password123`, `azertyuiop`, dates).
-- `GET|PATCH|DELETE /v1/me`, `GET /v1/me/export` (data portability; also holds `lastActiveDate`, `knownDevices:[{lastSignInDate}]`, `sessions:[{expiresAt}]`, `notifications:[{key,subject,date,delayMinutes}]`, `recentConfirmations:[date]`, `zones:[Zone]`, `commutes:[Commute]`, `dashboard:[Widget]` or null, `moderationDecisions`, `boards`, `administrationRequest`, `accountDecisions`, `waitingEmails:[{kind,content,keptUntil}]`, and `adminActions`, what an admin did, without saying to whom)
+- `GET|PATCH|DELETE /v1/me`, `GET /v1/me/export` (data portability; also holds `lastActiveDate`, `knownDevices:[{lastSignInDate}]`, `sessions:[{expiresAt}]`, `notifications:[{key,subject,date,delayMinutes}]`, `recentConfirmations:[date]`, `zones:[Zone]`, `commutes:[Commute]`, `dashboard:[Widget]` or null, `moderationDecisions`, `boards`, `administrationRequest`, `commuteRules`, `commuteAlerts`, `accountDecisions`, `waitingEmails:[{kind,content,keptUntil}]`, and `adminActions`, what an admin did, without saying to whom)
 - A suspended account: sign-in with the right password gives 403 `suspended`, everything else 401. `DELETE /v1/me` gives 409 `last_admin` to the last admin.
 - `GET|PUT|DELETE /v1/me/favorites/{kind}/{id}` with `kind` = `route` or `stop`; `PUT` body `{notify:{alerts,delayMinutes,days,from,to}}`. When `from` equals `to`, the window lasts 24 hours from that time. With `alerts`, a favourite stop also announces a departure that will not serve it, within the hour (push data `{type:"skipped",routeId}`).
 - `POST|DELETE /v1/me/devices` `{pushToken,platform}`. A phone belongs to the session that registered it and leaves with it: logout, revocation, expiry and password change remove it, so the app needs no `DELETE` at logout. **After a password change the app must `POST` its token again** with the new session. A token already known moves to the session that sends it.
@@ -429,6 +429,32 @@ Account required; only the owner can read them (404 `not_found` for anyone else)
 - **What is measured.** Delays given by the operator at each stop, in seconds, rounded to 30 s. A trip counts once for its route: at its first measure from the middle of its way on. "On time" is less than 3 minutes late and less than 1 minute early, on the exact delay. Same threshold and quantiles as for zones.
 - **`commute`** `{usualDelay?,cancelledShare?,departureFor90?,arriveBy,departureRouteId?,departureSample?,departureOnTimeShare?,departureDate?}`. `departureFor90` ("HH:MM") is the last direct departure inside `between` that reached the arrival stop by `arriveBy` (the end of `between`) at least 9 times out of 10, cancellations counting as failures. It is judged on the last 30 days whatever the period, on the chosen weekdays, from the arrivals of the same line at the same scheduled minute; `departureSample` is their number, at least 10, otherwise the departure is not proposed. Null = no departure is proven that reliable. `departureDate` is the day whose timetable was read: the next day of the commute, today only while one of its departures can still be taken; a day whose timetable was measured less than half as much as that of another day ahead, as on a holiday, is passed over. `usualDelay` is the median at arrival over all the departures of the window.
 - **How long.** The counters of each day, and the detail by scheduled time that `commute` needs, are kept as long as the positions (30 days). After that a month is one block, kept 25 months: by line, by stop and by hour, without the cells of fewer than 5 passages, plus the daily total of each line and of the network. So no counter that describes one single passage is older than the positions, except in a month that is not over yet for all its days: at most 61 days. In `12m`, small lines can therefore show fewer passages than they had. No trip or vehicle id is kept, but a line, a stop and a scheduled minute are enough to tell which trip it was: the detail is never published.
+
+## Cancelled journey alerts
+
+"Your 07:42 bus is not running", with the next departure. The switch belongs to a commute; there is no other object to create. Account required, only the owner can read them, off until the person turns it on.
+
+- `GET /v1/me/commute-alerts` -> `{demo,rules:[CommuteRule],items:[CommuteAlert]}`: the switches that are on, and the alerts of the last 48 hours, the latest first.
+- `PUT /v1/me/commutes/{id}/alert` `{minutesBefore?,departure?,quiet?,showPlaces?,language?}` -> `CommuteRule`. Turns it on, or changes it: what is left out takes its default. `minutesBefore`: 10 to 120, default 30. `departure`: usual time, inside `between`, by default its start. `quiet`: `["22:00","06:30"]`, may cross midnight, null = none. `showPlaces`: the names of the two stops may be in the text of the notification, default false. `language`: `fr` (default), `nl` or `en`, for the text of the notification. `DELETE` turns it off and forgets its alerts: 204.
+- `GET /v1/me/commute-alerts/{id}` -> `CommuteAlert`, its next departure searched now if it was not yet. `DELETE`: 204. Alerts leave by themselves after 48 hours.
+
+What is watched: the first **direct** departure between the two stops at or after `departure`, on the chosen lines, in the timetable of that day (a holiday has its own). From `minutesBefore` until it leaves, the server looks at what the operator says of this trip:
+
+- `cancelled`: the operator cancels the trip, or says that it does not serve one of the two stops (`reason`). Nothing else counts: a trip that disappears from the feed is not cancelled.
+- `restored`: the operator speaks of the trip again and it runs. Silence is not enough either.
+- When the last trip updates of the carrier are too old, nothing is told and nothing changes; `fresh` is then false.
+- `next`: the journey that arrives first when leaving at the time of the cancelled departure or later, whatever the line and the carrier, changes and walks included, within three hours. `nextState`: `found`, `none` (nothing else was found), `pending` (not searched yet: ask for the alert alone). `next.unconfirmed`: carriers that do not say, or not now, whether a trip is cancelled.
+- One notification for a journey and a day, then at most one of each kind: the next departure is cancelled too, the trip runs after all, it is cancelled again. During the quiet hours nothing is sent; the alert is in the list, and is sent when they end if the bus has not left.
+
+`watch` of a rule: `on`; `silent`, the carrier usually says it but its feed is old at the moment; `notPublished`, this carrier never says which trips are cancelled (the STIB today); `noDirect`, no direct departure in the coming week.
+
+Push data: `{type:"commute",alertId}`.
+
+### Notifications in a browser
+
+- `webPushKey` in `GET /v1/config`: public key to give to `pushManager.subscribe`, null when the server sends none.
+- `POST /v1/me/devices` `{platform:"web",subscription:{endpoint,keys:{p256dh,auth}}}`, the JSON of the `PushSubscription`; `DELETE` with the same body. Only the push services of the browsers are accepted (Google, Mozilla, Apple, Microsoft), otherwise 400; 404 `feature_disabled` without a key. Same rules as a phone: at most 10 with the phones, leaves with its session. A session that nobody renews ends after 30 days, and its notifications too.
+- What the service worker receives, encrypted: `{title,body,data}`, `data` as for a phone. Favourites are told the same way.
 
 ## Contributions
 
@@ -557,12 +583,18 @@ Zone       {id,name,center:{lat,lon},radiusMeters}     stored to 5 decimals and 
 Commute    {id,name,fromStopId,toStopId,routeIds:[id],days:[1..7],between:["HH:MM","HH:MM"]}
             routeIds empty = every line, at most 200, otherwise 400; those that do not serve both
             stops in this order are kept but count for nothing; a station stands for all its platforms
+CommuteRule {commuteId,minutesBefore,departure:"HH:MM",quiet:["HH:MM","HH:MM"]?,showPlaces,language,watch:"on"|"silent"|"notPublished"|"noDirect",
+            next?:{departure,arrival,kind,carrierId,routeId,line,headsign}}     next: the coming departure that is watched
+CommuteAlert {id,commuteId,state:"cancelled"|"restored",reason:"trip"|"boarding"|"alighting",departure,arrival,kind,carrierId,routeId,line,
+            headsign,from,to,fresh,nextState:"found"|"none"|"pending",next?:Way,createdAt,updatedAt}     from and to: names of the stops
+Way        {departure,arrival,transfers,walkMeters,unconfirmed:[carrierId],rides:[{kind,carrierId,routeId,tripId,line,headsign,departure,arrival,
+            from:{stopId,name,platform?},to:{stopId,name,platform?}}]}
 Photo      {id,routeId,vehicleModel?,month:"YYYY-MM",credit,url,thumbUrl}
 ```
 
 | Endpoint | Response |
 |---|---|
-| `GET /v1/config` | `{serverTime,feedMode:"live"\|"replay",photosEnabled,trafficEnabled,mailEnabled,history:{retentionDays,stepSeconds,delayMinutes},termsVersion,photoLicenseVersion,minimumAge,mapStyleUrl?,attribution:{text,url,license,datasetDate},attributions:[{id,text,url,license,datasetDate?}],timetable:{version,from,to}}` |
+| `GET /v1/config` | `{serverTime,feedMode:"live"\|"replay",photosEnabled,trafficEnabled,mailEnabled,history:{retentionDays,stepSeconds,delayMinutes},termsVersion,photoLicenseVersion,minimumAge,mapStyleUrl?,webPushKey?,attribution:{text,url,license,datasetDate},attributions:[{id,text,url,license,datasetDate?}],timetable:{version,from,to}}` |
 | `GET /v1/vehicles` | `{feedTime,items:[Vehicle]}` |
 | `GET /v1/vehicles/{handle}` | the fields of the section above, plus `directionId`, `startDate`, `positionTime`, `stale`, `atStop`, `shape?`; `nextStops[].{lat,lon}` |
 | `GET /v1/routes/{id}` | `{feedTime,route:Route,directions:[{directionId,headsign,shape?,stops:[Stop + sequence]}],alerts:[Alert],liveVehicles}`. One entry per direction: the variant with the most trips. |

@@ -24,6 +24,16 @@ enum Access {
 }
 use Access::{Admin, Link, Moderator, Owner, Public, Token, User};
 
+mod admin;
+mod commute_alerts;
+mod recovery;
+mod televisions;
+
+use admin::ADMIN;
+use commute_alerts::COMMUTE_ALERTS;
+use recovery::RECOVERY;
+use televisions::TELEVISIONS;
+
 struct Operation {
     method: &'static str,
     path: &'static str,
@@ -132,12 +142,6 @@ const OPERATIONS: &[Operation] = &[
     op("post", "/v1/auth/login", Public, "Sign in", "", "!email !password"),
     op("post", "/v1/auth/refresh", Public, "Rotate the refresh token", "", "!refreshToken"),
     op("post", "/v1/auth/logout", Public, "End the session", "", "!refreshToken"),
-    op("post", "/v1/auth/password/forgotten", Public, "Ask for a link by e-mail", "", "!email"),
-    op("post", "/v1/auth/password/link", Public, "What a link gives", "", "!token"),
-    op("post", "/v1/auth/password/reset", Public, "New password", "", "!token !newPassword"),
-    op("post", "/v1/auth/password/take-back", Public, "Free an own address", "", "!token"),
-    op("post", "/v1/me/email/send", User, "Send the link of the address again", "", ""),
-    op("post", "/v1/me/email/verify", User, "Confirm the address", "", "!token"),
     op("get", "/v1/me", User, "Own account", "", ""),
     op(
         "patch",
@@ -153,8 +157,22 @@ const OPERATIONS: &[Operation] = &[
     op("get", "/v1/me/favorites/{kind}/{id}", User, "One favourite", "", ""),
     op("put", "/v1/me/favorites/{kind}/{id}", User, "Add or change a favourite", "", "notify"),
     op("delete", "/v1/me/favorites/{kind}/{id}", User, "Remove a favourite", "", ""),
-    op("post", "/v1/me/devices", User, "Register a push token", "", "!pushToken !platform"),
-    op("delete", "/v1/me/devices", User, "Forget a push token", "", "!pushToken"),
+    op(
+        "post",
+        "/v1/me/devices",
+        User,
+        "Register a phone or a browser",
+        "",
+        "!platform pushToken subscription",
+    ),
+    op(
+        "delete",
+        "/v1/me/devices",
+        User,
+        "Forget a phone or a browser",
+        "",
+        "pushToken subscription",
+    ),
     op("get", "/v1/me/progress", User, "Points, level and badges", "", ""),
     op("get", "/v1/me/photos", User, "Own photos with their status", "cursor limit", ""),
     op("get", "/v1/me/zones", User, "Saved zones", "", ""),
@@ -302,58 +320,6 @@ const OPERATIONS: &[Operation] = &[
     ),
     op("delete", "/v1/me/boards/{id}/link", User, "Revoke its display link", "", ""),
     op("get", "/v1/display", Link, "What a screen shows", "", ""),
-    op("post", "/v1/televisions", Public, "A code for a television without a board", "", ""),
-    op("get", "/v1/televisions", Link, "Secret of the display, once the code is typed", "", ""),
-    op("delete", "/v1/televisions", Link, "Let go of the board of this television", "", ""),
-    op("post", "/v1/me/televisions/code", Owner, "What shows this code", "", "!code"),
-    op("post", "/v1/me/boards/{id}/televisions", Owner, "Connect a television", "", "!code !name"),
-    op("delete", "/v1/me/boards/{id}/televisions/{television}", User, "Disconnect one", "", ""),
-    op(
-        "post",
-        "/v1/admin/accounts/search",
-        Admin,
-        "Accounts, the newest first",
-        "",
-        "query kind suspended cursor limit",
-    ),
-    op("get", "/v1/admin/accounts/{id}", Admin, "One account, and what was done to it", "", ""),
-    op(
-        "delete",
-        "/v1/admin/accounts/{id}",
-        Admin,
-        "Delete an account and its data",
-        "",
-        "!reason !currentPassword",
-    ),
-    op(
-        "put",
-        "/v1/admin/accounts/{id}/kind",
-        Admin,
-        "Change the kind of an account",
-        "",
-        "!kind !reason !currentPassword",
-    ),
-    op(
-        "put",
-        "/v1/admin/accounts/{id}/suspension",
-        Admin,
-        "Suspend: sessions, API tokens and screens stop at once",
-        "",
-        "!reason !currentPassword",
-    ),
-    op("delete", "/v1/admin/accounts/{id}/suspension", Admin, "Reactivate", "", "!currentPassword"),
-    op("get", "/v1/admin/requests", Admin, "Requests of administrations", "state cursor limit", ""),
-    op(
-        "post",
-        "/v1/admin/requests/{id}",
-        Admin,
-        "Accept, with the password, or refuse",
-        "",
-        "!decision !requestId answer currentPassword",
-    ),
-    op("post", "/v1/admin/refusals", Admin, "Refuse several requests", "", "!requestIds !answer"),
-    op("get", "/v1/admin/statistics", Admin, "Use of the service, totals only", "days", ""),
-    op("get", "/v1/admin/log", Admin, "What the admins did", "cursor limit", ""),
     op("get", "/v1/traffic", Public, "The road seen from the buses (beta)", "!bbox zoom", ""),
     op("get", "/v1/statistics/range", Public, "What the network statistics cover", "", ""),
     op(
@@ -450,7 +416,8 @@ fn describe(operation: &Operation) -> Value {
 
 static DOCUMENT: LazyLock<String> = LazyLock::new(|| {
     let mut paths = serde_json::Map::new();
-    for operation in OPERATIONS {
+    let parts = [OPERATIONS, &RECOVERY, &TELEVISIONS, &ADMIN, &COMMUTE_ALERTS];
+    for operation in parts.into_iter().flatten() {
         paths.entry(operation.path).or_insert_with(|| json!({}))[operation.method] =
             describe(operation);
     }

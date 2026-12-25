@@ -243,7 +243,7 @@ fn the_accounts_of_the_version_10_have_an_address_to_confirm() {
 }
 
 /// What the versions after 5 added: gone from a database made older again.
-const LATER_TABLES: &str = "DROP TABLE mails; DROP TABLE mail_state; DROP TABLE mail_sendings;
+const LATER_TABLES: &str = "DROP TABLE commute_news; DROP TABLE commute_rules; DROP TABLE mails; DROP TABLE mail_state; DROP TABLE mail_sendings;
      DROP TABLE mail_links; ALTER TABLE users DROP COLUMN language;
      ALTER TABLE users DROP COLUMN email_verified_at; DROP TRIGGER accounts_are_counted;
      DROP TRIGGER active_accounts_are_counted; DROP INDEX users_kind;

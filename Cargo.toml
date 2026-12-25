@@ -17,6 +17,8 @@ path = "src/main.rs"
 anyhow = "1"
 arc-swap = "1"
 argon2 = "0.6"
+# Already here for the TLS of reqwest: signs and encrypts the messages to browsers.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 axum = { version = "0.8", features = ["ws", "multipart"] }
 base64 = "0.23"
 bytemuck = { version = "1", features = ["derive"] }

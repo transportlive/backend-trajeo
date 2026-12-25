@@ -125,6 +125,10 @@ pub struct Config {
     pub expo_access_token: Secret,
     /// `@owner/project`: device tokens of other projects are forgotten.
     pub expo_project: Option<String>,
+    /// Private key of the messages to browsers. Empty = browsers get none.
+    pub web_push_key: Secret,
+    /// Given to the push services of the browsers, `mailto:` or `https:`.
+    pub web_push_contact: String,
     pub inactive_account_days: i64,
     pub map_style_url: Option<String>,
     pub terms_version: String,
@@ -320,6 +324,8 @@ impl Config {
             push_url: text("PUSH_URL", "https://exp.host/--/api/v2/push/send"),
             expo_access_token: Secret(text("EXPO_ACCESS_TOKEN", "")),
             expo_project: get("EXPO_PROJECT").filter(|v| !v.is_empty()),
+            web_push_key: Secret(text("WEB_PUSH_PRIVATE_KEY", "")),
+            web_push_contact: text("WEB_PUSH_CONTACT", ""),
             inactive_account_days: parsed(get, "INACTIVE_ACCOUNT_DAYS", 0)?,
             map_style_url: get("MAP_STYLE_URL").filter(|v| !v.is_empty()),
             terms_version: text("TERMS_VERSION", "2026-12"),
@@ -376,6 +382,12 @@ impl Config {
                 );
             }
         }
+        let contact = &self.web_push_contact;
+        ensure!(
+            self.web_push_key.0.is_empty()
+                || ["mailto:", "https://"].iter().any(|start| contact.starts_with(start)),
+            "WEB_PUSH_CONTACT, like mailto:name@example.org, goes with WEB_PUSH_PRIVATE_KEY"
+        );
         if self.jwt_secret.0.is_empty() {
             // Sessions then end with the process, which is fine in development.
             self.jwt_secret = Secret(crate::core::random::random_token());

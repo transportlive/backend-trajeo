@@ -32,6 +32,6 @@ async fn remove(
     Auth(user): Auth,
     Json(body): Json<DeviceBody>,
 ) -> ApiResult<StatusCode> {
-    service::delete_device(&app, user.id, body.push_token).await?;
+    service::delete_device(&app, user.id, body.named()?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
