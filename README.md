@@ -81,6 +81,8 @@ Chaque module a les mêmes cinq fichiers : `model`, `dto`, `response`, `service`
 docker exec bus-backend /bus-backend set-moderator IDENTIFIANT            # affiche le compte
 docker exec bus-backend /bus-backend set-moderator IDENTIFIANT --confirm
 docker exec bus-backend /bus-backend set-moderator IDENTIFIANT --revoke --confirm
+docker exec bus-backend /bus-backend set-admin IDENTIFIANT                # affiche le compte
+docker exec bus-backend /bus-backend set-admin IDENTIFIANT --confirm      # le premier administrateur
 docker exec bus-backend /bus-backend contributions list new              # demandes de participation
 docker exec bus-backend /bus-backend contributions export > demandes.jsonl
 docker exec bus-backend /bus-backend contributions delete IDENTIFIANT
@@ -88,6 +90,9 @@ docker exec bus-backend /bus-backend contributions delete IDENTIFIANT
 
 L'identifiant est celui de `GET /v1/me`, communiqué par la personne elle-même : les adresses e-mail ne sont pas vérifiées, n'importe qui peut donc avoir inscrit la sienne avant elle.
 
+- Comptes : quatre types, `user` (tous les comptes existants), `merchant`, `administration` et `admin`. Le premier administrateur se crée avec `set-admin`, sur un compte déjà inscrit dans l'app : il n'existe ni compte par défaut ni réglage pour cela. Les suivants aussi, l'app ne propose pas ce type. `--revoke --confirm` le retire, sauf au dernier. `set-moderator` reste à part : un administrateur ne modère pas les photos sans lui. Une suspension arrête tout de suite sessions, jetons d'API et écrans.
+- Demandes d'administrations : elles attendent dans l'app, page « Administration de l'app ». Aucun e-mail n'est envoyé ni vérifié : contacter l'organisation par une adresse trouvée ailleurs avant d'accepter.
+- Conservation de ces données : journal des administrateurs 365 jours, totaux d'utilisation 731 jours, demandes 180 jours, liens d'affichage inutilisés 365 jours. La purge est automatique.
 - Adresses : `scripts/update_addresses.sh data/addresses` télécharge le registre BeSt Address (CC BY 4.0) et remplace l'index ; le serveur ouvre le nouveau fichier sans redémarrer. À lancer une fois par semaine. Les recherches ne quittent jamais le serveur et ne sont pas journalisées.
 - Statistiques : fichiers par jour pendant `HISTORY_DAYS`, puis regroupés par mois, sans les cases de moins de 5 passages, et gardés 25 mois. Compter au plus 6 Mo par jour avec les trois opérateurs qui publient des retards, gardés 30 jours (mesuré sur des données synthétiques où chaque course est mesurée), dont 3 Mo pour le TEC ; les mois regroupés pèsent bien moins.
 - Démonstration : en mode `replay`, tout ce qui est enregistré va dans `/data/demo`, à part des vraies mesures, et l'API répond `demo: true`. `scripts/demo_history.sh` fabrique 30 jours d'historique synthétique à copier dans ce dossier.
@@ -119,6 +124,7 @@ Noms publiés : `edge` et `sha-…` depuis `main`, `1.2.3` et `1.2` depuis une v
 ## Limites connues
 
 - Pas de vérification de l'adresse e-mail ni de réinitialisation du mot de passe : il faut un service d'envoi d'e-mails.
+- Dépôts : les données ouvertes ne relient aucune ligne ni aucun véhicule à un dépôt. Sur une vigie, un dépôt est un lieu nommé, un rayon et les lignes choisies par la personne.
 - La marche est estimée à vol d'oiseau × 1,3, aussi entre deux opérateurs. Les temps de marche que la SNCB donne entre deux gares voisines ne sont pas utilisés : presque tous valent 4 minutes, la marge déjà comptée avec un train, en plus de la marche.
 - De Lijn et la SNCB ne publient pas de positions : elles sont estimées d'après l'horaire et le dernier retard connu, et signalées comme telles.
 - La part observée des statistiques (`observedShare`) est commune à tous les opérateurs : si un seul se tait, elle ne baisse pas. Les statistiques du réseau, elles, la comptent par opérateur.

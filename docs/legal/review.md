@@ -155,10 +155,25 @@ Les durées sont des **propositions** à justifier dans le registre. La loi impo
 | Signalement « bus complet » | Position ponctuelle, niveau, compte | Contrat ou intérêt légitime | Position jetée après contrôle ; lien avec le compte 30 jours |
 | Photos | Image, compte, licence | Contrat (contributeur) ; intérêt légitime (tiers visibles) | Jusqu'au retrait ; rejets supprimés sous 30 jours |
 | Demande de participation au projet | Pseudonyme GitHub ou organisation et personne de contact, e-mail, message, note de suivi | Intérêt légitime (répondre à la demande) ; mesures précontractuelles si un accord suit | 12 mois après la réponse, 6 mois sans réponse ; adresse IP non gardée |
+| Compte commerçant : écrans | Nom de l'écran, arrêts ou lieu et rayon, lignes, date du dernier affichage, empreinte du lien | Contrat (b) | Vie du compte ; lien inutilisé 365 jours |
+| Compte administration : demande | Organisation, fonction, e-mail professionnel, motif, réponse | Mesures précontractuelles (b) ou intérêt légitime | 180 jours |
+| Gestion des comptes : journal | Administrateur, compte, action, motif, date | Intérêt légitime (preuve et contrôle des accès) | 365 jours |
+| Statistiques d'utilisation | Totaux par jour, sans identifiant | Hors RGPD si anonymes ; un total très petit peut encore désigner quelqu'un | 731 jours |
 | Points et badges | Compteurs | Contrat (b), fonction désactivable | Vie du compte |
 | Mesure d'audience non essentielle | Événements | **Consentement** (a) | 13 mois au plus, ou aucune collecte |
 
 **Attention aux favoris et aux « lignes découvertes »** : domicile, travail, école et horaires se déduisent des lignes, arrêts et plages. Ne pas conserver de journal daté des trajets ; un compteur suffit pour les badges.
+
+### Comptes commerçant, administration et administrateur
+
+Analyse, à valider [Avocat].
+
+- **Accès de l'administrateur.** Il voit l'e-mail, le pseudonyme, le type et l'état d'un compte ; jamais un mot de passe, un jeton, un favori, un lieu ou un trajet. Chaque action est inscrite dans un journal que l'app ne peut pas modifier. Les motifs figurent dans l'export de la personne : écrire des faits, sans jugement.
+- **Suspension et suppression par un administrateur.** Prévoir dans les conditions les motifs et une voie de contestation. Le motif est gardé ; aucun e-mail ne prévient la personne. Si le service est un hébergeur de contenus (photos), l'article 17 du règlement (UE) 2022/2065 (DSA) demande un exposé des motifs : à prévoir hors de l'app tant qu'aucun e-mail n'est envoyé.
+- **Commerçants.** L'usage devient professionnel : les conditions pour consommateurs ne suffisent plus. Si les écrans deviennent payants, il faudra des conditions B2B et les mentions correspondantes. L'écran cite les transporteurs comme source et dit que le service est indépendant (licence CC BY 4.0, section 2).
+- **Écran dans un lieu public.** Il ne montre que des données du réseau, sans caméra, sans mesure du public.
+- **Administrations.** Elles n'accèdent à aucune donnée d'usager. Si une vigie sert à un employeur, voir le point suivant.
+- **Conducteurs.** Une vigie donne des totaux et des lignes, jamais un véhicule, un bloc ou un service. Une ligne avec un seul véhicule peut malgré tout désigner une personne pour son employeur, qui connaît l'horaire de travail : le dire dans l'AIPD et interdire dans les conditions l'usage pour évaluer le personnel. Pour un employeur privé, voir aussi la CCT n° 81 et la consultation des travailleurs (non vérifié ici).
 
 ### Mineurs
 
@@ -350,7 +365,7 @@ Relevés dans `docs/api-contract.md` au 23 décembre 2026 :
 - [ ] Aucun SDK non essentiel sans consentement (E8.2)
 - [ ] Billets : lien sortant seulement (E5.1, E5.2)
 - [ ] Données périmées signalées, clauses de responsabilité licites (E8.4, E8.5)
-- [ ] Conditions générales
+- [ ] Conditions générales, avec l'usage professionnel des écrans, les motifs de suspension et l'interdiction d'évaluer un conducteur
 - [ ] **Si les photos sont ouvertes** : modération préalable, floutage, EXIF, licence, signalement, motifs, points de contact (E4.1 à E4.8). Sinon, lancer sans photos.
 - [ ] Pas de tirage au sort ni de lot (E7.2)
 

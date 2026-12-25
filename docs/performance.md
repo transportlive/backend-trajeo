@@ -221,7 +221,24 @@ them (`security/audit-3.md`, F3).
 An address may hold 200 live connections, in the proxy as in the server
 (`MAX_SOCKETS_PER_IP`), and 100 requests at once. An IPv6 customer counts as one /64.
 
-## 10. Left undone
+## 10. A thousand displays
+
+`scripts/measure.sh displays 1000 <different stops>`, on 2026-12-25: release image in
+512 MB and 2 processors, the four archives, replay mode. Each screen asks every 15 s,
+with a new connection, for two minutes. The client runs on the same computer.
+
+| 1,000 screens on | Answers | Failures | Median | 95 % | Worst | `anon` before, after | Processor, 30 s |
+|---|---|---|---|---|---|---|---|
+| 1 stop | 7,896 | 0 | 1.6 ms | 2.5 ms | 16 ms | 23 MB, 40 MB | 1.5 s |
+| 10 stops | 7,884 | 0 | 1.5 ms | 2.3 ms | 13 ms | 23 MB, 40 MB | 1.4 s |
+| 1,000 stops | 7,900 | 0 | 2.0 ms | 3.3 ms | 12 ms | 23 MB, 51 MB | 2.3 s |
+
+"Before" is a server without any request. A first run lost 13 % of its questions: the
+client reused connections just when the server closes those that are idle for 15 s. The
+tool now opens a new one, as said above; a browser asks again by itself. Not measured:
+watches of a whole carrier, which cost more for each different question, and days on end.
+
+## 11. Left undone
 
 - Not measured: 24 hours with the real operators, a new timetable that arrives while
   the server runs, the HTTP attack of `architecture.md` since these changes.

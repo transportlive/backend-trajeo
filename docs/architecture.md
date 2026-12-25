@@ -38,6 +38,8 @@ src/
               addresses, history, zones, statistics, dashboard, accounts, favorites, commutes,
               personal_data, notifications, reports, photos, moderation, tickets, open_data, pages, status,
               contributions (requests to take part in the project),
+              organisations (requests for an administration account), boards (screens and their links),
+              admin (accounts, log, totals of use),
               api_tokens (tokens for the public data, their limits), mcp (tools for AI agents)
 ```
 
@@ -130,6 +132,8 @@ Hence the default of 5 s. One second gains a second at most, and costs more of e
 **Age.** A measured position is shown as old after 60 s, or two and a half periods up to 180 s. It leaves the map after 300 s, or one period and a minute up to 600 s, the age at which the apps hide it: a slow pace never empties the map between two readings.
 
 ## 6. Memory
+
+A display asks every 15 s and holds no connection open. Boards that ask the same thing share one answer for 10 s, whoever owns them (`boards/screens.rs`): a thousand screens on one stop cost one calculation every 10 s. One answer is computed at a time (`board_slots`). Figures in `performance.md`, section 10.
 
 Measured on 2026-12-24 with the four real archives and recordings, in a container of 512 MB and 2 CPUs (`scripts/measure.sh`). `performance.md` says what was changed to get there, what it costs and how to measure again. **No data was cut.**
 
