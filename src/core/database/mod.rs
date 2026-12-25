@@ -9,11 +9,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
+use rusqlite::functions::FunctionFlags;
 use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior};
 use tracing::warn;
 
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 
 const READERS: usize = 3;
 pub const DAY_SECONDS: i64 = 86_400;
@@ -95,6 +96,13 @@ fn connect(path: &Path) -> Result<Connection> {
         "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;
          PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON; PRAGMA cache_size = -2000;",
     )?;
+    // The one of SQLite leaves the letters with an accent as they are.
+    db.create_scalar_function(
+        "lower_all",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |call| Ok(call.get::<String>(0)?.to_lowercase()),
+    )?;
     Ok(db)
 }
 
@@ -122,16 +130,18 @@ impl Database {
         const TO_7: &str = include_str!("migrate_7.sql");
         const TO_8: &str = include_str!("migrate_8.sql");
         const TO_9: &str = include_str!("migrate_9.sql");
+        const TO_10: &str = include_str!("migrate_10.sql");
         let scripts: &[&str] = match version {
             0 => &[include_str!("schema.sql")],
-            1 => &[TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9],
-            2 => &[TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9],
-            3 => &[TO_4, TO_5, TO_6, TO_7, TO_8, TO_9],
-            4 => &[TO_5, TO_6, TO_7, TO_8, TO_9],
-            5 => &[TO_6, TO_7, TO_8, TO_9],
-            6 => &[TO_7, TO_8, TO_9],
-            7 => &[TO_8, TO_9],
-            8 => &[TO_9],
+            1 => &[TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10],
+            2 => &[TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10],
+            3 => &[TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10],
+            4 => &[TO_5, TO_6, TO_7, TO_8, TO_9, TO_10],
+            5 => &[TO_6, TO_7, TO_8, TO_9, TO_10],
+            6 => &[TO_7, TO_8, TO_9, TO_10],
+            7 => &[TO_8, TO_9, TO_10],
+            8 => &[TO_9, TO_10],
+            9 => &[TO_10],
             SCHEMA_VERSION => &[],
             other => return Err(anyhow::anyhow!("unknown database version {other}").into()),
         };

@@ -8,7 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 
-use super::dto::{ActBody, DaysQuery, KindBody, SearchBody};
+use super::dto::{ActBody, Confirmation, DaysQuery, KindBody, SearchBody};
 use super::response::{AccountDetail, AccountView, EntryView, Statistics};
 use super::service;
 use crate::app::App;
@@ -33,15 +33,15 @@ async fn search(
 ) -> ApiResult<Body<Paged<AccountView>>> {
     let (search, bounds) = body.check()?;
     let found = service::search(&app, search, bounds).await?;
-    Ok(Body(Paged::new(found.into_iter().map(Into::into).collect(), bounds)))
+    Ok(Body(Paged::new(found.into_iter().map(AccountView::listed).collect(), bounds)))
 }
 
 async fn read(
     State(app): State<Arc<App>>,
-    _: Admin,
+    Admin(admin): Admin,
     Path(id): Path<String>,
 ) -> ApiResult<Body<AccountDetail>> {
-    service::read(&app, id).await.map(Body)
+    service::open(&app, admin, id).await.map(Body)
 }
 
 async fn set_kind(
@@ -66,10 +66,12 @@ async fn suspend(
 
 async fn reactivate(
     State(app): State<Arc<App>>,
+    client: Client,
     Admin(admin): Admin,
     Path(id): Path<String>,
+    Json(body): Json<Confirmation>,
 ) -> ApiResult<Body<AccountDetail>> {
-    service::reactivate(&app, admin, id).await.map(Body)
+    service::reactivate(&app, &client, admin, id, body.current_password).await.map(Body)
 }
 
 async fn delete(

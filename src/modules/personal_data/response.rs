@@ -101,6 +101,7 @@ pub struct Parts<F, Z, C, A, B, R, D> {
     pub boards: Vec<B>,
     pub administration_request: Option<R>,
     pub account_decisions: Vec<D>,
+    pub admin_actions: Vec<D>,
 }
 
 #[derive(Serialize)]
@@ -118,6 +119,7 @@ pub struct Export<F, Z, C, A, B, R, D> {
     administration_request: Option<R>,
     /// By an admin, kept for a year.
     account_decisions: Vec<D>,
+    admin_actions: Vec<D>,
     dashboard: Option<Value>,
     devices: Vec<DeviceCopy>,
     progress: ProgressCopy,
@@ -162,6 +164,7 @@ impl<F, Z, C, A, B, R, D> Export<F, Z, C, A, B, R, D> {
             boards: parts.boards,
             administration_request: parts.administration_request,
             account_decisions: parts.account_decisions,
+            admin_actions: parts.admin_actions,
             dashboard: held.dashboard.and_then(|text| serde_json::from_str(&text).ok()),
             devices: devices
                 .map(|d| DeviceCopy { push_token: d.push_token, platform: d.platform })

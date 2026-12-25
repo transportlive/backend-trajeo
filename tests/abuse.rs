@@ -333,6 +333,7 @@ async fn every_network_is_heard_first() {
                 terms_accepted_at: time,
                 gamification: false,
                 trust: 1.0,
+                session: None,
             };
             s.create_user(&user, 0)?;
             s.add_photo(&Photo {

@@ -11,6 +11,7 @@ use bus_backend::core::clock::{Clock, real_now};
 use bus_backend::core::config::{Config, FeedMode, PushMode};
 use bus_backend::core::database::Database;
 use bus_backend::core::server::{self, Limits};
+use bus_backend::core::text::{masked_email, shown_line};
 use bus_backend::core::time::{local_day, parse_iso_date};
 use bus_backend::modules::accounts::model::{Act, Acted, Kind, OPERATOR};
 use bus_backend::modules::notifications::push::{ExpoSender, LogSender, PushSender};
@@ -154,10 +155,9 @@ fn chosen_account(id: &str, confirmed: bool) -> Result<Option<Database>> {
     let store = Database::open(&config.data_dir.join("bus.db"))?;
     let user = store.user(id)?;
     let user = user.context("no account with this id")?;
-    let (name, domain) = user.email.split_once('@').unwrap_or_default();
-    let email = format!("{}***@{domain}", name.chars().take(2).collect::<String>());
     let created = bus_backend::core::time::format_day(local_day(user.created_at));
-    println!("{} | {email} | created {created}", user.display_name);
+    let (name, email) = (shown_line(&user.display_name), masked_email(&user.email));
+    println!("{name} | {email} | {} | created {created}", user.kind.as_str());
     if !confirmed {
         println!("Nothing changed. Check with this person, then run again with --confirm.");
         return Ok(None);
@@ -169,12 +169,15 @@ fn chosen_account(id: &str, confirmed: bool) -> Result<Option<Database>> {
 /// another one from the app.
 fn set_admin(id: &str, is_admin: bool, confirmed: bool) -> Result<()> {
     let Some(store) = chosen_account(id, confirmed)? else { return Ok(()) };
+    let is_one = store.user(id)?.is_some_and(|user| user.kind == Kind::Admin);
+    ensure!(is_admin || is_one, "this account is not an admin: nothing changed");
     let act = Act { at: real_now(), admin: OPERATOR.to_owned(), reason: String::new() };
     match store.set_kind(id, if is_admin { Kind::Admin } else { Kind::User }, &act)? {
         Acted::Done => warn!(account = id, is_admin, "admin changed"),
         Acted::Same => println!("It was already so."),
         Acted::Unknown => bail!("no account with this id"),
         Acted::LastAdmin => bail!("the last admin stays: name another one first"),
+        Acted::OtherAdmin | Acted::NotAdmin => bail!("refused"),
     }
     Ok(())
 }

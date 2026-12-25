@@ -25,6 +25,7 @@ fn user(id: &str) -> User {
         terms_accepted_at: 0,
         gamification: true,
         trust: 1.0,
+        session: None,
     }
 }
 
@@ -150,11 +151,38 @@ fn accounts_of_the_version_8_become_plain_ones() {
     assert!(matches!(rotated, Rotation::Done { .. }), "still signed in");
 }
 
+/// The log of the version 9 stays, and each request has a number of its own.
+#[test]
+fn the_log_and_the_requests_of_the_version_9_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.db");
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(include_str!("../../../tests/fixtures/schema_v8.sql")).unwrap();
+    old.execute_batch(include_str!("migrate_9.sql")).unwrap();
+    old.pragma_update(None, "user_version", 9).unwrap();
+    old.execute_batch(
+        "INSERT INTO users (id, email, password, display_name, moderator, created_at,
+                            terms_version, terms_accepted_at, last_active_day)
+         VALUES ('a', 'a@b.org', '', 'a', 0, 0, '1', 0, 1), ('b', 'b@b.org', '', 'b', 0, 0, '1', 0, 1);
+         INSERT INTO administration_requests SELECT id, 'o', 'p', 'e', 'r', 1, 'new', NULL, '' FROM users;
+         INSERT INTO admin_log (at, admin, account, action, reason) VALUES (1, 'a', 'b', 'suspended', 'x');",
+    )
+    .unwrap();
+    drop(old);
+    let store = Database::open(&path).unwrap();
+    let id = |user| store.administration_request(user).unwrap().unwrap().id;
+    assert!(id("a").len() == 32 && id("a") != id("b"));
+    let line = &store.admin_log(None, (0, 9)).unwrap()[0];
+    assert_eq!((line.admin.as_str(), line.admin_name.as_deref()), ("a", Some("a")));
+    let (_dir, new) = self::store();
+    assert_eq!(structure(&store.write()), structure(&new.write()));
+}
+
 /// What the versions after 5 added: gone from a database made older again.
 const LATER_TABLES: &str = "DROP TRIGGER accounts_are_counted;
      DROP TRIGGER active_accounts_are_counted; DROP INDEX users_kind;
      DROP TABLE usage_days; DROP TABLE boards; DROP TABLE administration_requests;
-     DROP TABLE admin_log; ALTER TABLE users DROP COLUMN kind;
+     DROP TABLE admin_log; DROP TABLE admin_reads; ALTER TABLE users DROP COLUMN kind;
      ALTER TABLE users DROP COLUMN suspended_at;
      DROP TABLE contributions; DROP TABLE api_tokens; DROP TABLE api_usage;
      DROP TRIGGER devices_leave_with_session; ALTER TABLE devices DROP COLUMN session;";

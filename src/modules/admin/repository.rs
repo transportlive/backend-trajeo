@@ -10,7 +10,7 @@ use crate::modules::accounts::model::Kind;
 const ACCOUNT: &str = "SELECT id, email, display_name, kind, moderator, created_at, suspended_at,
     (SELECT COUNT(*) FROM boards b WHERE b.user_id = users.id) FROM users";
 
-const ENTRY: &str = "SELECT l.at, l.admin, a.display_name, l.account, u.display_name, l.action,
+const ENTRY: &str = "SELECT l.at, l.admin, ifnull(nullif(l.admin_name, ''), a.display_name), l.account, u.display_name, l.action,
     l.reason FROM admin_log l LEFT JOIN users a ON a.id = l.admin
     LEFT JOIN users u ON u.id = l.account";
 
@@ -48,8 +48,8 @@ impl Database {
         // `instr` and not LIKE: what is typed is never a pattern.
         self.list(
             &format!(
-                "{ACCOUNT} WHERE (?1 = '' OR instr(lower(email), ?1) OR id = ?2
-                   OR instr(lower(display_name), ?1))
+                "{ACCOUNT} WHERE (?1 = '' OR instr(lower_all(email), ?1) OR id = ?2
+                   OR instr(lower_all(display_name), ?1))
                  AND (?3 IS NULL OR kind = ?3)
                  AND (?4 IS NULL OR (suspended_at IS NOT NULL) = ?4)
                  ORDER BY created_at DESC, id LIMIT ?6 OFFSET ?5"
@@ -68,6 +68,21 @@ impl Database {
 
     pub fn account(&self, id: &str) -> Result<Option<Account>> {
         self.one(&format!("{ACCOUNT} WHERE id = ?1"), &[&id], account)
+    }
+
+    /// One more account whose page this admin opened today.
+    pub fn count_opened(&self, admin: &str, today: Day) -> Result<()> {
+        self.write().execute(
+            "INSERT INTO admin_reads VALUES (?2, ?1, 1)
+             ON CONFLICT DO UPDATE SET opened = opened + 1",
+            params![admin, today],
+        )?;
+        Ok(())
+    }
+
+    /// What this admin did, whole: it is his own copy.
+    pub fn acts_of(&self, admin: &str) -> Result<Vec<Entry>> {
+        self.list(&format!("{ENTRY} WHERE l.admin = ?1 ORDER BY l.id DESC"), &[&admin], entry)
     }
 
     /// The newest first; about one account or all of them.
@@ -140,7 +155,18 @@ impl Database {
     }
 
     pub fn purge_admin(&self, now: i64, today: Day) -> Result<()> {
-        let db = self.write();
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        // One line for a day that is over, and none for an account.
+        tx.execute(
+            "INSERT INTO admin_log (at, admin, account, action, reason, admin_name)
+             SELECT ?1, r.admin, '', 'opened:' || r.opened, '', ifnull(u.display_name, '')
+             FROM admin_reads r LEFT JOIN users u ON u.id = r.admin WHERE r.day < ?2
+             ORDER BY r.day, r.admin",
+            params![now, today],
+        )?;
+        tx.execute("DELETE FROM admin_reads WHERE day < ?1", [today])?;
+        tx.commit()?;
         // The database itself refuses to lose a younger line.
         db.execute("DELETE FROM admin_log WHERE at <= ?1", [now - LOG_DAYS * DAY_SECONDS])?;
         db.execute("DELETE FROM usage_days WHERE day < ?1", [today - USAGE_DAYS])?;

@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 
 /// Requests that may wait at the same time, for everybody.
 pub const MOST_WAITING: u32 = 200;
+/// How old an account must be before it asks. Accounts are free to make: many of them at
+/// once would fill the list.
+pub const ACCOUNT_AGE: i64 = 3 * 86_400;
 /// How long a request stays once it is of no use: refused, never answered, or of an
 /// account that is not an administration any more.
 pub const DAYS_KEPT: i64 = 180;
@@ -46,6 +49,8 @@ pub struct Draft {
 
 #[derive(Clone, Debug)]
 pub struct Request {
+    /// Another one for each request that is sent.
+    pub id: String,
     pub user_id: String,
     pub draft: Draft,
     pub created_at: i64,
@@ -70,4 +75,15 @@ pub enum Sent {
     Refused,
     /// Too many others wait.
     Full,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Decided {
+    Done,
+    /// Nothing waits for an answer.
+    Unknown,
+    /// The person sent another one since.
+    Changed,
+    /// Whoever answers is not an admin any more.
+    NotAdmin,
 }

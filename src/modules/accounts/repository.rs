@@ -1,8 +1,11 @@
 //! Accounts, sessions and remembered devices.
 
-use rusqlite::{OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 
-use super::model::{Act, Acted, Activity, Changes, Kind, MAX_KNOWN_DEVICES, Rotation, User};
+use super::model::{
+    Act, Acted, Activity, Changes, Kind, MAX_KNOWN_DEVICES, OPERATOR, REFUSED_PASSWORD, Rotation,
+    User,
+};
 use crate::core::database::{Database, Result, StoreError, unique};
 use crate::core::time::{Day, local_day};
 
@@ -22,6 +25,7 @@ fn user_row(row: &Row) -> rusqlite::Result<User> {
         trust: row.get(9)?,
         kind: Kind::parse(&row.get::<_, String>(10)?),
         suspended_at: row.get(11)?,
+        session: None,
     })
 }
 
@@ -40,11 +44,45 @@ fn is_last_admin(tx: &Transaction, id: &str) -> rusqlite::Result<bool> {
     )
 }
 
-fn write_log(tx: &Transaction, act: &Act, account: &str, action: &str) -> rusqlite::Result<usize> {
-    tx.execute(
-        "INSERT INTO admin_log (at, admin, account, action, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
+/// Asked again where the act is written: he may have been suspended since the request
+/// came in.
+pub fn may_act(db: &Connection, admin: &str) -> rusqlite::Result<bool> {
+    if admin == OPERATOR {
+        return Ok(true);
+    }
+    db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND kind = 'admin'
+           AND suspended_at IS NULL)",
+        [admin],
+        |row| row.get(0),
+    )
+}
+
+/// With the name of the admin at this moment.
+pub fn write_log(
+    db: &Connection,
+    act: &Act,
+    account: &str,
+    action: &str,
+) -> rusqlite::Result<usize> {
+    db.execute(
+        "INSERT INTO admin_log (at, admin, account, action, reason, admin_name)
+         VALUES (?1, ?2, ?3, ?4, ?5,
+           ifnull((SELECT display_name FROM users WHERE id = ?2), ''))",
         params![act.at, act.admin, account, action, act.reason],
     )
+}
+
+/// The ids of the photos whose files must go, or why nothing was deleted.
+pub type Erased = std::result::Result<Vec<String>, Acted>;
+
+/// Why this admin does nothing to this account.
+fn refusal(tx: &Transaction, act: &Act, user: &User) -> rusqlite::Result<Option<Acted>> {
+    if !may_act(tx, &act.admin)? {
+        return Ok(Some(Acted::NotAdmin));
+    }
+    let is_other = act.admin != OPERATOR && act.admin != user.id && user.kind == Kind::Admin;
+    Ok(is_other.then_some(Acted::OtherAdmin))
 }
 
 impl Database {
@@ -84,7 +122,8 @@ impl Database {
             "{USER} WHERE id = ?1 AND suspended_at IS NULL AND EXISTS (SELECT 1 FROM refresh_tokens t
              WHERE t.family = ?2 AND t.user_id = ?1 AND t.expires_at > ?3)"
         );
-        self.one(&sql, &[&id, &session, &now], user_row)
+        let found = self.one(&sql, &[&id, &session, &now], user_row)?;
+        Ok(found.map(|user| User { session: Some(session.to_owned()), ..user }))
     }
 
     /// Changes everything or nothing. A new password also ends every session,
@@ -203,6 +242,9 @@ impl Database {
         let tx = db.transaction()?;
         let user = tx.query_row(&format!("{USER} WHERE id = ?1"), [id], user_row).optional()?;
         let Some(user) = user else { return Ok(Acted::Unknown) };
+        if let Some(refusal) = refusal(&tx, act, &user)? {
+            return Ok(refusal);
+        }
         let outcome = work(&tx, &user)?;
         if outcome == Acted::Done {
             write_log(&tx, act, id, action)?;
@@ -214,34 +256,61 @@ impl Database {
     /// Returns the ids of the photos whose files must be deleted. `Conflict` for the
     /// last admin.
     pub fn delete_user(&self, id: &str) -> Result<Vec<String>> {
-        self.erase_user(id, None)
+        self.erase_user(id, None)?.map_err(|_| StoreError::Conflict)
     }
 
-    /// The same, written in the log when it is not the person who asks.
-    pub fn erase_user(&self, id: &str, act: Option<&Act>) -> Result<Vec<String>> {
+    /// The same by an admin: written in the log.
+    pub fn delete_user_as(&self, id: &str, act: &Act) -> Result<Erased> {
+        self.erase_user(id, Some(act))
+    }
+
+    /// One line for each: `Rule::PasswordTotal` bounds how many there are.
+    pub fn log_refused_password(&self, admin: &str, at: i64) -> Result<()> {
+        let act = Act { at, admin: admin.to_owned(), reason: String::new() };
+        write_log(&self.write(), &act, admin, REFUSED_PASSWORD)?;
+        Ok(())
+    }
+
+    /// Ends one session of the account.
+    pub fn end_session(&self, user_id: &str, session: &str) -> Result<()> {
+        let sql = "DELETE FROM refresh_tokens WHERE user_id = ?1 AND family = ?2";
+        self.write().execute(sql, [user_id, session])?;
+        Ok(())
+    }
+
+    fn erase_user(&self, id: &str, act: Option<&Act>) -> Result<Erased> {
         let mut db = self.write();
         let tx = db.transaction()?;
+        if let Some(act) = act {
+            let user = tx.query_row(&format!("{USER} WHERE id = ?1"), [id], user_row).optional()?;
+            let Some(user) = user else { return Ok(Err(Acted::Unknown)) };
+            if let Some(refusal) = refusal(&tx, act, &user)? {
+                return Ok(Err(refusal));
+            }
+        }
         if is_last_admin(&tx, id)? {
-            return Err(StoreError::Conflict);
+            return Ok(Err(Acted::LastAdmin));
+        }
+        // First the log: an admin who deletes his own account still has a name here.
+        if let Some(act) = act {
+            write_log(&tx, act, id, "deleted")?;
         }
         let photos = tx
             .prepare("SELECT id FROM photos WHERE user_id = ?1")?
             .query_map([id], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         // Everything else follows through ON DELETE CASCADE.
-        let deleted = tx.execute("DELETE FROM users WHERE id = ?1", [id])?;
-        if let Some(act) = act.filter(|_| deleted == 1) {
-            write_log(&tx, act, id, "deleted")?;
-        }
+        tx.execute("DELETE FROM users WHERE id = ?1", [id])?;
         tx.commit()?;
-        Ok(photos)
+        Ok(Ok(photos))
     }
 
     pub fn inactive_users(&self, before: Day) -> Result<Vec<String>> {
         self.list("SELECT id FROM users WHERE last_active_day < ?1", &[&before], |r| r.get(0))
     }
 
-    /// Opens a session; the user is then active on that day.
+    /// Opens a session; the user is then active on that day. `false`, and no session,
+    /// when the account was suspended or deleted since it was read.
     pub fn add_refresh_token(
         &self,
         hash: &[u8],
@@ -249,18 +318,23 @@ impl Database {
         family: &str,
         expires_at: i64,
         now: i64,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut db = self.write();
         let tx = db.transaction()?;
-        tx.execute(
-            "INSERT INTO refresh_tokens (hash, user_id, family, expires_at) VALUES (?1, ?2, ?3, ?4)",
+        let added = tx.execute(
+            "INSERT INTO refresh_tokens (hash, user_id, family, expires_at)
+             SELECT ?1, id, ?3, ?4 FROM users WHERE id = ?2 AND suspended_at IS NULL",
             params![hash, user_id, family, expires_at],
         )?;
+        if added == 0 {
+            return Ok(false);
+        }
         tx.execute(
             "UPDATE users SET last_active_day = ?2 WHERE id = ?1",
             params![user_id, local_day(now)],
         )?;
-        Ok(tx.commit()?)
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn rotate_refresh_token(

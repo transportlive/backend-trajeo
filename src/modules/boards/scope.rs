@@ -48,6 +48,16 @@ fn lines_at(t: &Timetable, stops: impl Iterator<Item = u32>) -> HashSet<u32> {
     stops.flat_map(|s| t.stop_uses(s)).map(|u| t.patterns[u.pattern as usize].route).collect()
 }
 
+const STEP: f64 = 50.0;
+
+/// The middle of the square that holds this place.
+fn coarse(lat: f64, lon: f64) -> (f64, f64) {
+    // Degrees for `STEP` in Belgium.
+    const LAT: f64 = 0.000_45;
+    const LON: f64 = 0.000_7;
+    (((lat / LAT).floor() + 0.5) * LAT, ((lon / LON).floor() + 0.5) * LON)
+}
+
 impl Scope {
     pub fn new(t: &Timetable, carriers: &Registry, content: &Content) -> Self {
         match content {
@@ -117,15 +127,19 @@ impl Scope {
         }
     }
 
+    /// Everything is measured from the middle of a square of about 50 m: whatever a
+    /// screen shows, and however many stops it lists, nobody learns more than the square
+    /// from it.
     fn set_area(&mut self, t: &Timetable, area: &Area) -> Vec<(u32, f64)> {
-        self.circle = Circle::new(area.lat, area.lon, area.radius_meters);
-        self.centre = Some((area.lat, area.lon));
-        self.circle.map_or(Vec::new(), |circle| around(t, &circle, (area.lat, area.lon)))
+        let (lat, lon) = coarse(area.lat, area.lon);
+        self.circle = Circle::new(lat, lon, area.radius_meters);
+        self.centre = Some((lat, lon));
+        self.circle.map_or(Vec::new(), |circle| around(t, &circle, (lat, lon)))
     }
 
-    /// Metres from the centre of the area.
+    /// Metres from the centre of the area, to the nearest 50.
     pub fn walk(&self, lat: f64, lon: f64) -> Option<u32> {
-        self.centre.map(|(a, b)| distance(a, b, lat, lon).round() as u32)
+        self.centre.map(|(a, b)| (distance(a, b, lat, lon) / STEP).round() as u32 * STEP as u32)
     }
 
     pub fn has_line(&self, t: &Timetable, route: u32) -> bool {

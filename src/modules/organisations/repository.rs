@@ -1,18 +1,21 @@
 //! Table `administration_requests`.
 
-use rusqlite::{Row, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 
-use super::model::{Asked, DAYS_KEPT, Draft, MOST_WAITING, Request, Sent, State};
+use super::model::{Asked, DAYS_KEPT, Decided, Draft, MOST_WAITING, Request, Sent, State};
 use crate::core::database::{DAY_SECONDS, Database, Result};
+use crate::core::random::random_id;
 use crate::modules::accounts::model::Act;
+use crate::modules::accounts::service::{may_act, write_log};
 
 const REQUEST: &str = "SELECT r.user_id, r.organisation, r.position, r.email, r.reason,
-    r.created_at, r.state, r.decided_at, r.answer, u.display_name, u.email
+    r.created_at, r.state, r.decided_at, r.answer, u.display_name, u.email, r.request_id
     FROM administration_requests r JOIN users u ON u.id = r.user_id";
 
 fn asked(row: &Row) -> rusqlite::Result<Asked> {
     Ok(Asked {
         request: Request {
+            id: row.get(11)?,
             user_id: row.get(0)?,
             draft: Draft {
                 organisation: row.get(1)?,
@@ -28,6 +31,26 @@ fn asked(row: &Row) -> rusqlite::Result<Asked> {
         display_name: row.get(9)?,
         account_email: row.get(10)?,
     })
+}
+
+fn answer(tx: &Transaction, user_id: &str, state: State, act: &Act) -> Result<()> {
+    tx.execute(
+        "UPDATE administration_requests SET state = ?2, decided_at = ?3, answer = ?4
+         WHERE user_id = ?1",
+        params![user_id, state.as_str(), act.at, act.reason],
+    )?;
+    if state == State::Accepted {
+        // An admin who asked before being one stays an admin.
+        tx.execute(
+            "UPDATE users SET kind = 'administration'
+             WHERE id = ?1 AND kind IN ('user', 'merchant')",
+            [user_id],
+        )?;
+    }
+    // The answer stays with the request, and leaves with it.
+    let act = Act { reason: String::new(), ..act.clone() };
+    write_log(tx, &act, user_id, &format!("request:{}", state.as_str()))?;
+    Ok(())
 }
 
 impl Database {
@@ -51,14 +74,24 @@ impl Database {
         // One statement decides: whoever asks twice at once has one request.
         let added = tx.execute(
             "INSERT INTO administration_requests
-               (user_id, organisation, position, email, reason, created_at, state)
-             SELECT id, ?2, ?3, ?4, ?5, ?6, 'new' FROM users
+               (user_id, organisation, position, email, reason, created_at, state,
+                request_id)
+             SELECT id, ?2, ?3, ?4, ?5, ?6, 'new', ?7 FROM users
              WHERE id = ?1 AND kind IN ('user', 'merchant')
              ON CONFLICT (user_id) DO UPDATE SET organisation = excluded.organisation,
                position = excluded.position, email = excluded.email, reason = excluded.reason,
-               created_at = excluded.created_at, state = 'new', decided_at = NULL, answer = ''
+               created_at = excluded.created_at, state = 'new', decided_at = NULL, answer = '',
+               request_id = excluded.request_id
              WHERE state <> 'new'",
-            params![id, draft.organisation, draft.position, draft.email, draft.reason, now],
+            params![
+                id,
+                draft.organisation,
+                draft.position,
+                draft.email,
+                draft.reason,
+                now,
+                random_id()
+            ],
         )?;
         tx.commit()?;
         Ok(if added == 1 { Sent::Done } else { Sent::Refused })
@@ -92,38 +125,65 @@ impl Database {
         Ok(self.one(sql, &[], |row| row.get(0))?.unwrap_or(0))
     }
 
-    /// Answers, gives the kind and writes the log, or nothing of it. `false` when
-    /// there is nothing to answer.
+    /// Answers the request that was read, gives the kind and writes the log, or nothing
+    /// of it.
     pub fn decide_administration_request(
         &self,
         user_id: &str,
+        request_id: &str,
         state: State,
         act: &Act,
-    ) -> Result<bool> {
+    ) -> Result<Decided> {
         let mut db = self.write();
         let tx = db.transaction()?;
-        let answered = tx.execute(
-            "UPDATE administration_requests SET state = ?2, decided_at = ?3, answer = ?4
-             WHERE user_id = ?1 AND state = 'new'",
-            params![user_id, state.as_str(), act.at, act.reason],
-        )?;
-        if answered == 0 {
-            return Ok(false);
+        if !may_act(&tx, &act.admin)? {
+            return Ok(Decided::NotAdmin);
         }
-        if state == State::Accepted {
-            // An admin who asked before being one stays an admin.
-            tx.execute(
-                "UPDATE users SET kind = 'administration'
-                 WHERE id = ?1 AND kind IN ('user', 'merchant')",
+        let waiting: Option<String> = tx
+            .query_row(
+                "SELECT request_id FROM administration_requests WHERE user_id = ?1 AND state = 'new'",
                 [user_id],
-            )?;
+                |row| row.get(0),
+            )
+            .optional()?;
+        match waiting {
+            None => return Ok(Decided::Unknown),
+            Some(waiting) if waiting != request_id => return Ok(Decided::Changed),
+            Some(_) => answer(&tx, user_id, state, act)?,
         }
-        tx.execute(
-            "INSERT INTO admin_log (at, admin, account, action, reason) VALUES (?1, ?2, ?3, ?4, '')",
-            params![act.at, act.admin, user_id, format!("request:{}", state.as_str())],
-        )?;
         tx.commit()?;
-        Ok(true)
+        Ok(Decided::Done)
+    }
+
+    /// The same answer to several. Those that changed since stay. `None` when whoever
+    /// answers is not an admin any more.
+    pub fn refuse_administration_requests(
+        &self,
+        request_ids: &[String],
+        act: &Act,
+    ) -> Result<Option<u32>> {
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        if !may_act(&tx, &act.admin)? {
+            return Ok(None);
+        }
+        let mut refused = 0;
+        for request_id in request_ids {
+            let user: Option<String> = tx
+                .query_row(
+                    "SELECT user_id FROM administration_requests
+                     WHERE request_id = ?1 AND state = 'new'",
+                    [request_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(user) = user {
+                answer(&tx, &user, State::Refused, act)?;
+                refused += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(Some(refused))
     }
 
     /// What an administration wrote stays as long as it is one.

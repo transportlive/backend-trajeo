@@ -36,6 +36,13 @@ pub fn shown_line(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// An address, enough to recognise one and not enough to write to it.
+pub fn masked_email(email: &str) -> String {
+    let (name, domain) = email.split_once('@').unwrap_or_default();
+    let shown = (name.chars().count() / 2).min(2);
+    format!("{}***@{}", name.chars().take(shown).collect::<String>(), shown_line(domain))
+}
+
 /// Lower case, no accents, single spaces instead of punctuation.
 pub fn normalize(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -119,6 +126,8 @@ mod tests {
     fn texts_show_what_they_hold() {
         assert!(matches!(shown("Li\u{e8}ge, l\u{2019}Op\u{e9}ra"), Cow::Borrowed(_)));
         assert_eq!(shown("a\r\nb\u{202e}c\u{1b}[31m\0\td\u{2028}e"), "a\nbc[31m d\ne");
+        assert_eq!(masked_email("someone@town.example"), "so***@town.example");
+        assert_eq!(masked_email("a@town.example"), "***@town.example");
         assert_eq!(shown_line("Gare\ndu \u{2066}Midi\u{200b}\n"), "Gare du Midi");
     }
 

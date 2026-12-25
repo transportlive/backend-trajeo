@@ -8,34 +8,12 @@ use axum::http::{Method, header};
 use bus_backend::core::clock::real_now;
 use bus_backend::core::time::local_day;
 use bus_backend::jobs;
-use bus_backend::modules::accounts::model::{Act, Acted, Kind, OPERATOR};
+use bus_backend::modules::accounts::model::{Act, Acted, Kind};
+use common::people::{Person, act, person, request, why};
 use common::{Answer, Bench, passphrase, registration};
 use serde_json::{Value, json};
 
 const DAY: i64 = 86_400;
-
-fn act() -> Act {
-    Act { at: real_now(), admin: OPERATOR.into(), reason: String::new() }
-}
-
-struct Person {
-    id: String,
-    token: String,
-    refresh: String,
-}
-
-/// An account of this kind, given as the server command does.
-async fn person(bench: &Bench, name: &str, kind: Kind) -> Person {
-    let session = bench.register(name).await;
-    let text = |value: &Value| value.as_str().unwrap().to_owned();
-    let id = text(&session["user"]["id"]);
-    if kind != Kind::User {
-        let wanted = id.clone();
-        let done = bench.app.store(move |s| s.set_kind(&wanted, kind, &act())).await.unwrap();
-        assert_eq!(done, Acted::Done);
-    }
-    Person { id, token: text(&session["accessToken"]), refresh: text(&session["refreshToken"]) }
-}
 
 fn departures() -> Value {
     json!({"name": "Vitrine", "content": {"type": "departures",
@@ -45,15 +23,6 @@ fn departures() -> Value {
 fn watch() -> Value {
     json!({"name": "Vigie", "content": {"type": "watch", "carriers": ["tec"],
         "widgets": ["vehicles", "delays"]}})
-}
-
-fn request() -> Value {
-    json!({"organisation": "Ville", "position": "Mobilité", "email": "a@ville.example",
-        "reason": "Informer les habitants"})
-}
-
-fn why(name: &str) -> Value {
-    json!({"reason": "Un motif", "currentPassword": passphrase(name)})
 }
 
 /// Every new route against every kind: 1 opens, 0 is refused. `user, merchant,
@@ -69,7 +38,8 @@ async fn each_kind_opens_its_routes_and_no_other() {
     let (all, owners, admins) = ([1, 1, 1, 1], [0, 1, 1, 0], [0, 0, 0, 1]);
     let none = || None::<Value>;
     let kind = json!({"kind": "user", "reason": "x", "currentPassword": "x"});
-    let answer = json!({"decision": "refused", "answer": "x"});
+    let answer = json!({"decision": "refused", "answer": "x", "requestId": "x"});
+    let answers = json!({"requestIds": ["x"], "answer": "x"});
     let preview = json!({"content": departures()["content"]});
     let routes: Vec<(Method, &str, Option<Value>, [u8; 4])> = vec![
         (Method::GET, "/v1/me/administration-request", none(), all),
@@ -87,9 +57,10 @@ async fn each_kind_opens_its_routes_and_no_other() {
         (Method::DELETE, "/v1/admin/accounts/x", Some(why("boss")), admins),
         (Method::PUT, "/v1/admin/accounts/x/kind", Some(kind), admins),
         (Method::PUT, "/v1/admin/accounts/x/suspension", Some(why("boss")), admins),
-        (Method::DELETE, "/v1/admin/accounts/x/suspension", none(), admins),
+        (Method::DELETE, "/v1/admin/accounts/x/suspension", Some(why("boss")), admins),
         (Method::GET, "/v1/admin/requests", none(), admins),
         (Method::POST, "/v1/admin/requests/x", Some(answer), admins),
+        (Method::POST, "/v1/admin/refusals", Some(answers), admins),
         (Method::GET, "/v1/admin/statistics", none(), admins),
         (Method::GET, "/v1/admin/log", none(), admins),
     ];
@@ -191,7 +162,13 @@ async fn an_administration_waits_for_an_admin() {
     let decide = |body: Value| {
         let path = format!("/v1/admin/requests/{}", town.id);
         let (bench, token) = (&bench, &boss.token);
-        async move { bench.post_as(token, &path, body).await }
+        async move {
+            let waiting = bench.get_as(token, "/v1/admin/requests").await.expect(200);
+            let mut body = body;
+            body["requestId"] = waiting["items"][0]["requestId"].clone();
+            body["currentPassword"] = json!(passphrase("boss"));
+            bench.post_as(token, &path, body).await
+        }
     };
     decide(json!({"decision": "new"})).await.expect(400);
     assert_eq!(decide(json!({"decision": "refused"})).await.code(), "invalid_field");
@@ -267,7 +244,7 @@ async fn a_suspension_ends_everything_at_once() {
     assert_eq!(login("shop").await.code(), "suspended");
     assert_eq!(login("wrong").await.code(), "invalid_credentials", "a guess learns nothing");
 
-    bench.call(Method::DELETE, &path, Some(&boss.token), None).await.expect(200);
+    bench.call(Method::DELETE, &path, Some(&boss.token), Some(why("boss"))).await.expect(200);
     login("shop").await.expect(200);
     bench.get_as(&screen, "/v1/display").await.expect(200);
     bench.get_as(&program, "/v1/config").await.expect(401);
@@ -303,15 +280,13 @@ async fn the_last_admin_stays() {
     assert_eq!(revoked, Acted::LastAdmin, "nor by the command");
     // A suspended admin does not count, and an app cannot make one.
     let other = person(&bench, "other", Kind::Admin).await;
-    let theirs = format!("/v1/admin/accounts/{}", other.id);
-    let path = format!("{theirs}/suspension");
-    bench.call(Method::PUT, &path, Some(&boss.token), Some(why("boss"))).await.expect(200);
+    bench.sql("UPDATE users SET suspended_at = 1 WHERE id = ?1", [&other.id]);
     let answer = bench.call(Method::DELETE, &account, Some(&boss.token), Some(why("boss"))).await;
     assert_eq!(answer.code(), "last_admin");
     let admin = json!({"kind": "admin", "reason": "x", "currentPassword": passphrase("boss")});
-    let their_kind = format!("{theirs}/kind");
-    bench.call(Method::PUT, &their_kind, Some(&boss.token), Some(admin)).await.expect(400);
-    bench.call(Method::DELETE, &path, Some(&boss.token), None).await.expect(200);
+    bench.call(Method::PUT, &as_kind, Some(&boss.token), Some(admin)).await.expect(400);
+    bench.sql("UPDATE users SET suspended_at = NULL WHERE id = ?1", [&other.id]);
+    // With another one there, he may leave.
     bench.call(Method::PUT, &as_kind, Some(&boss.token), Some(kind)).await.expect(200);
     bench.get_as(&boss.token, "/v1/admin/log").await.expect(403);
 }
@@ -363,7 +338,7 @@ async fn an_admin_sees_accounts_and_totals_only() {
         (&json!(2), &json!(1))
     );
     let today = &statistics["days"][0];
-    assert_eq!((&today["newAccounts"], &today["activeAccounts"]), (&json!(2), &json!(2)));
+    assert_eq!((&today["newAccounts"], &today["activeAccounts"]), (&json!(2), &Value::Null));
     let hash =
         bench.app.store(|s| s.user_by_email("anna@example.org")).await.unwrap().unwrap().password;
     for secret in ["tec:R2", "Maison", "argon2", &hash, &token, &token[..10], &anna.token] {
@@ -432,8 +407,12 @@ async fn everything_new_is_in_the_copy_and_leaves_with_the_account() {
     bench.call(Method::PUT, path, Some(&town.token), Some(request())).await.expect(200);
     let (id, reason) = (town.id.clone(), Act { reason: "Bienvenue".into(), ..act() });
     let state = bus_backend::modules::organisations::model::State::Accepted;
-    let done = bench.app.store(move |s| s.decide_administration_request(&id, state, &reason));
-    assert!(done.await.unwrap());
+    let decide = move |s: &bus_backend::core::database::Database| {
+        let asked = s.administration_request(&id)?.unwrap();
+        s.decide_administration_request(&id, &asked.id, state, &reason)
+    };
+    let done = bench.app.store(decide).await.unwrap();
+    assert_eq!(done, bus_backend::modules::organisations::model::Decided::Done);
     let (_, secret) = board_link(&bench, &town, watch()).await;
     let copy = bench.get_as(&town.token, "/v1/me/export").await.expect(200);
     assert_eq!(copy["user"]["kind"], "administration");

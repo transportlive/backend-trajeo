@@ -49,6 +49,9 @@ pub struct Act {
     pub reason: String,
 }
 
+/// What the log says of a wrong password typed in a session of an admin.
+pub const REFUSED_PASSWORD: &str = "password:refused";
+
 /// Whoever runs a command on the server.
 pub const OPERATOR: &str = "operator";
 
@@ -60,6 +63,10 @@ pub enum Acted {
     Unknown,
     /// The service would have no admin left.
     LastAdmin,
+    /// Another admin: only a command on the server touches one.
+    OtherAdmin,
+    /// Whoever acts is not an admin any more.
+    NotAdmin,
 }
 
 #[derive(Clone, Debug)]
@@ -78,6 +85,8 @@ pub struct User {
     pub gamification: bool,
     /// Reliability of past reports, 0 to 1. Internal: never shown.
     pub trust: f64,
+    /// The session of the request that read this account, if it was one.
+    pub session: Option<String>,
 }
 
 impl User {

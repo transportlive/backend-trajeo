@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::model::*;
+use crate::core::text::{masked_email, shown_line};
 use crate::core::time::{Day, format_day};
 use crate::modules::accounts::model::Kind;
 
@@ -21,12 +22,24 @@ pub struct AccountView {
     boards: u32,
 }
 
-impl From<Account> for AccountView {
-    fn from(account: Account) -> Self {
+impl AccountView {
+    /// For the page of this account.
+    pub fn whole(account: Account) -> Self {
+        let email = shown_line(&account.email).into_owned();
+        Self::new(account, email)
+    }
+
+    /// Among others: a list must not give every address at once.
+    pub fn listed(account: Account) -> Self {
+        let email = masked_email(&account.email);
+        Self::new(account, email)
+    }
+
+    fn new(account: Account, email: String) -> Self {
         Self {
             id: account.id,
-            email: account.email,
-            display_name: account.display_name,
+            email,
+            display_name: shown_line(&account.display_name).into_owned(),
             kind: account.kind,
             moderator: account.moderator,
             created_at: account.created_at,
@@ -53,16 +66,17 @@ impl From<Entry> for EntryView {
         Self {
             at: entry.at,
             admin: entry.admin,
-            admin_name: entry.admin_name,
+            admin_name: entry.admin_name.map(|name| shown_line(&name).into_owned()),
             account: entry.account,
-            account_name: entry.account_name,
+            account_name: entry.account_name.map(|name| shown_line(&name).into_owned()),
             action: entry.action,
             reason: entry.reason,
         }
     }
 }
 
-/// For the person: what was done to the account, not by whom.
+/// For the person: what was done to the account, not by whom; or what they did as an
+/// admin, not to whom.
 #[derive(Serialize)]
 pub struct ActCopy {
     at: i64,
@@ -97,7 +111,8 @@ struct Accounts {
 struct DayView {
     date: String,
     new_accounts: i64,
-    active_accounts: i64,
+    /// `None` today: watched as it moves, it would tell when somebody comes.
+    active_accounts: Option<i64>,
     requests: i64,
     errors: i64,
     most_live_connections: i64,
@@ -122,11 +137,18 @@ impl Statistics {
     pub fn new(totals: Totals, found: &[Total], today: Day, live: usize, displays: usize) -> Self {
         let first = found.first().map_or(today, |total| total.day);
         let days = (first..=today).map(|day| {
-            let mut view = DayView { date: format_day(day), ..DayView::default() };
+            let mut view = DayView {
+                date: format_day(day),
+                active_accounts: (day < today).then_some(0),
+                ..DayView::default()
+            };
             for total in found.iter().filter(|total| total.day == day) {
+                if total.name == ACTIVE_ACCOUNTS {
+                    view.active_accounts = view.active_accounts.map(|_| total.value);
+                    continue;
+                }
                 let field = match total.name.as_str() {
                     NEW_ACCOUNTS => &mut view.new_accounts,
-                    ACTIVE_ACCOUNTS => &mut view.active_accounts,
                     REQUESTS => &mut view.requests,
                     ERRORS => &mut view.errors,
                     MOST_LIVE => &mut view.most_live_connections,

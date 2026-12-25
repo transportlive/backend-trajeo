@@ -81,7 +81,7 @@ async fn next_departures_by_stop_and_by_place() {
     let first = listed(&shown).into_iter().find(|(trip, _)| trip == "tec:2-A").unwrap();
     assert_eq!(first.1, "tec:B");
     let stop = shown["stops"].as_array().unwrap().iter().find(|s| s["id"] == "tec:B").unwrap();
-    assert_eq!(stop["distanceMeters"], 71);
+    assert_eq!(stop["distanceMeters"], 100);
     let nothing = data(&bench, &shop, around(51.0, 3.0, 500)).await;
     assert_eq!(nothing["departures"], json!([]));
 
@@ -332,4 +332,81 @@ async fn links_in_use_stay() {
     }
     let list = bench.get_as(&shop, "/v1/me/boards").await.expect(200);
     assert_eq!(list["items"].as_array().unwrap().len(), 3, "the boards stay");
+}
+
+async fn link_of(bench: &Bench, owner: &str, content: Value) -> (String, String) {
+    let body = json!({"name": "x", "content": content});
+    let made = bench.post_as(owner, "/v1/me/boards", body).await.expect(201);
+    let path = format!("/v1/me/boards/{}/link", made["id"].as_str().unwrap());
+    let link = bench.call(Method::POST, &path, Some(owner), None).await.expect(201);
+    (path, link["secret"].as_str().unwrap().to_owned())
+}
+
+/// L6. Whoever sees the screen learns the neighbourhood, not the address: two places in
+/// the same square give the very same answer.
+#[tokio::test]
+async fn a_screen_does_not_tell_where_its_area_is_centred() {
+    let bench = Bench::populated();
+    let shop = owner(&bench, "shop", Kind::Merchant).await;
+    let mut answers = Vec::new();
+    for (lat, lon) in [(50.000_01, 4.009_7), (50.000_3, 4.010_2)] {
+        let area = json!({"type": "area", "lat": lat, "lon": lon, "radiusMeters": 1000});
+        let (_, secret) =
+            link_of(&bench, &shop, json!({"type": "departures", "place": area})).await;
+        let shown = bench.get_as(&secret, "/v1/display").await.expect(200);
+        let distances: Vec<u64> = shown["data"]["stops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["distanceMeters"].as_u64().unwrap())
+            .collect();
+        assert!(!distances.is_empty() && distances.iter().all(|d| d % 50 == 0), "{distances:?}");
+        answers.push(shown);
+    }
+    assert_eq!(answers[0], answers[1]);
+}
+
+/// L8. Others who have the link do not blank the screen of the shop.
+#[tokio::test]
+async fn a_link_that_was_spread_leaves_the_screen_on() {
+    let bench = Bench::populated_with(&[("RATE_FACTOR", "1"), ("TRUSTED_PROXIES", "1")]);
+    let shop = owner(&bench, "shop", Kind::Merchant).await;
+    let (_, secret) = link_of(&bench, &shop, stops(&["tec:B"])).await;
+    let from = |address: String| {
+        let request = axum::http::Request::get("/v1/display")
+            .header(header::AUTHORIZATION, format!("Bearer {secret}"))
+            .header("x-forwarded-for", address)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        bench.send(request)
+    };
+    let mut refused = 0;
+    for i in 0..320 {
+        refused += u32::from(from(format!("192.0.2.{}", i % 4)).await.status == 429);
+    }
+    assert!(refused > 50, "each of them is held");
+    for _ in 0..20 {
+        from("198.51.100.1".into()).await.expect(200);
+    }
+}
+
+/// L10. An administration that becomes a merchant shows as much as a merchant.
+#[tokio::test]
+async fn a_lower_kind_shows_fewer_screens() {
+    let bench = Bench::populated();
+    let town = owner(&bench, "town", Kind::Administration).await;
+    let mut links = Vec::new();
+    for _ in 0..8 {
+        links.push(link_of(&bench, &town, stops(&["tec:B"])).await);
+    }
+    let user = bench.app.store(|s| s.user_by_email("town@example.org")).await.unwrap().unwrap();
+    let act = Act { at: real_now(), admin: "operator".into(), reason: String::new() };
+    bench.app.store(move |s| s.set_kind(&user.id, Kind::Merchant, &act)).await.unwrap();
+    for (index, (path, secret)) in links.iter().enumerate() {
+        let is_shown = index < 5;
+        let status = if is_shown { 200 } else { 401 };
+        bench.get_as(secret, "/v1/display").await.expect(status);
+        let status = if is_shown { 201 } else { 409 };
+        bench.call(Method::POST, path, Some(&town), None).await.expect(status);
+    }
 }

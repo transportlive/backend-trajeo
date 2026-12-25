@@ -245,7 +245,7 @@ CREATE INDEX contributions_state ON contributions(state, created_at);
 
 CREATE INDEX users_kind ON users(kind);
 
--- What the admins did to accounts. Ids only: never an address or a name.
+-- What the admins did to accounts. Of the account, its id only: never an address or a name.
 CREATE TABLE admin_log (
   id INTEGER PRIMARY KEY,
   at INTEGER NOT NULL,
@@ -253,7 +253,9 @@ CREATE TABLE admin_log (
   admin TEXT NOT NULL,
   account TEXT NOT NULL,
   action TEXT NOT NULL,
-  reason TEXT NOT NULL
+  reason TEXT NOT NULL,
+  -- The name that the admin had then: he may change it, or leave.
+  admin_name TEXT NOT NULL DEFAULT ''
 ) STRICT;
 CREATE INDEX admin_log_account ON admin_log(account);
 
@@ -268,6 +270,14 @@ BEGIN
   SELECT RAISE(ABORT, 'the log is kept for a year');
 END;
 
+-- How many accounts an admin opened on a day. One line of the log says it afterwards.
+CREATE TABLE admin_reads (
+  day INTEGER NOT NULL,
+  admin TEXT NOT NULL,
+  opened INTEGER NOT NULL,
+  PRIMARY KEY (day, admin)
+) STRICT, WITHOUT ROWID;
+
 -- An administration that asks for its kind of account. One request a person.
 CREATE TABLE administration_requests (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -280,8 +290,11 @@ CREATE TABLE administration_requests (
   -- NULL while it is new.
   decided_at INTEGER,
   -- What the admin answers to the person.
-  answer TEXT NOT NULL DEFAULT ''
+  answer TEXT NOT NULL DEFAULT '',
+  -- An answer is for the request that was read, not for another one sent since.
+  request_id TEXT NOT NULL DEFAULT ''
 ) STRICT;
+CREATE UNIQUE INDEX administration_requests_id ON administration_requests(request_id);
 CREATE INDEX administration_requests_state ON administration_requests(state, created_at);
 
 -- Screens of merchants and administrations.

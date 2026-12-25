@@ -44,6 +44,8 @@ pub enum Rule {
     KnownDevice,
     /// Password checks of a signed-in user.
     Password,
+    /// The same from anywhere.
+    PasswordTotal,
     /// Attempts to use an email that already has an account, per address.
     TakenEmail,
     Refresh,
@@ -58,12 +60,14 @@ pub enum Rule {
     /// The same for a block of neighbours, see `truncated`.
     ContributionBlock,
     ContributionTotal,
-    /// Requests of an administration, per account.
+    /// Requests of an administration, per account, then per address.
     AdministrationRequest,
+    AdministrationRequestNetwork,
     /// Changes and previews of boards, per account.
     Boards,
-    /// Screens with the same link.
+    /// Screens with the same link: behind one address, then everywhere.
     Display,
+    DisplayTotal,
     Download,
     /// Bytes of socket snapshots sent to one address.
     Snapshot,
@@ -88,6 +92,7 @@ impl Rule {
             Self::Credentials => (20.0, 10.0),
             Self::Account | Self::Password => (5.0, 1.0),
             Self::AccountTotal => (100.0, 1.0),
+            Self::PasswordTotal => (20.0, 0.2),
             Self::KnownDevice => (10.0, 2.0),
             Self::TakenEmail => (5.0, 0.1),
             Self::Refresh => (60.0, 60.0),
@@ -100,8 +105,10 @@ impl Rule {
             Self::ContributionBlock => (4.0, 4.0 / 60.0),
             Self::ContributionTotal => (30.0, 0.5),
             Self::AdministrationRequest => (3.0, 0.02),
+            Self::AdministrationRequestNetwork => (5.0, 0.05),
             Self::Boards => (30.0, 30.0),
-            Self::Display => (60.0, 240.0),
+            Self::Display => (60.0, 120.0),
+            Self::DisplayTotal => (1_200.0, 2_400.0),
             Self::Download => (10.0, 5.0),
             Self::Snapshot => (16e6, 60e6),
         }
@@ -202,7 +209,7 @@ pub struct Limiter {
 
 impl Limiter {
     pub fn new(factor: f64) -> Self {
-        Self { seed: RandomState::new(), tables: Default::default(), factor }
+        Self { seed: RandomState::new(), tables: std::array::from_fn(|_| Mutex::default()), factor }
     }
 
     fn limits(&self, rule: Rule) -> (f64, f64) {
@@ -303,6 +310,7 @@ const ALL: [Rule; RULES] = [
     Rule::AccountTotal,
     Rule::KnownDevice,
     Rule::Password,
+    Rule::PasswordTotal,
     Rule::TakenEmail,
     Rule::Refresh,
     Rule::Report,
@@ -314,8 +322,10 @@ const ALL: [Rule; RULES] = [
     Rule::ContributionBlock,
     Rule::ContributionTotal,
     Rule::AdministrationRequest,
+    Rule::AdministrationRequestNetwork,
     Rule::Boards,
     Rule::Display,
+    Rule::DisplayTotal,
     Rule::Download,
     Rule::Snapshot,
 ];

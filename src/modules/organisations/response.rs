@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use super::model::{Asked, Request, State};
+use crate::core::text::{masked_email, shown_line};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,10 +33,13 @@ impl From<Request> for RequestView {
     }
 }
 
-/// `null` when there is none.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OwnRequest {
+    /// `null` when there is none.
     pub request: Option<RequestView>,
+    /// When the account is old enough to ask; `null` when it is.
+    pub open_from: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -43,6 +47,8 @@ pub struct OwnRequest {
 pub struct AskedView {
     /// Of the account.
     id: String,
+    /// To send back with the answer.
+    request_id: String,
     display_name: String,
     account_email: String,
     #[serde(flatten)]
@@ -53,8 +59,9 @@ impl From<Asked> for AskedView {
     fn from(asked: Asked) -> Self {
         Self {
             id: asked.request.user_id.clone(),
-            display_name: asked.display_name,
-            account_email: asked.account_email,
+            request_id: asked.request.id.clone(),
+            display_name: shown_line(&asked.display_name).into_owned(),
+            account_email: masked_email(&asked.account_email),
             request: asked.request.into(),
         }
     }
@@ -67,4 +74,10 @@ pub struct AskedList {
     pub next_cursor: Option<String>,
     /// How many wait for an answer, whatever the filter.
     pub waiting: u32,
+}
+
+#[derive(Serialize)]
+pub struct Refused {
+    /// Those that had changed since are not in it.
+    pub refused: u32,
 }

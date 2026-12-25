@@ -36,8 +36,9 @@ pub struct Entry {
     pub at: i64,
     /// Id of an account, or `operator`.
     pub admin: String,
-    /// `None` when this account is gone.
+    /// The one he had then. `None` for an old line whose account is gone.
     pub admin_name: Option<String>,
+    /// Empty for what is about no account in particular.
     pub account: String,
     pub account_name: Option<String>,
     pub action: String,

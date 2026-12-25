@@ -104,6 +104,7 @@ L'identifiant est celui de `GET /v1/me`, communiqué par la personne elle-même 
 - Tickets : pour le TEC, liens et tarifs vérifiés de `config/`, remplaçables par `<CARRIERS_DIR>/<id>/tickets.json`. Pour les autres, seulement le site officiel donné dans leurs données. Le service ne vend rien.
 - Port 8080 : publié sur cette machine seulement. Pour un téléphone du même réseau, démarrer avec `BIND_ADDRESS=0.0.0.0`.
 - Sauvegarde : le volume `bus-data` contient la base `bus.db`, l'historique et les photos. Avec eux, `detours/current.json`, `detours/habits.zst` et `traffic/references.bin` évitent de réapprendre les habitudes des lignes et les vitesses usuelles.
+- **Avant chaque mise à jour, copier `bus.db`** (service arrêté, avec `bus.db-wal` s'il existe). La base est convertie au premier démarrage, et l'ancienne version refuse ensuite de l'ouvrir : sans copie, pas de retour en arrière.
 
 ## Tests, fusion et publication (GitHub)
 

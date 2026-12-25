@@ -150,8 +150,8 @@ operator and costs nothing.
 - An unreadable sector under `network.bin` stops the process (`SIGBUS`), where a read
   would have given an error. The service starts again, checks the file with ordinary
   reads, and makes it again if it cannot be read. This case was reasoned, not tried.
-- Version 5 of the database cannot be opened by an older version of the server: keep
-  a copy of `bus.db` before the update.
+- A database is converted when a newer server starts, and an older one refuses it
+  afterwards: keep a copy of `bus.db` before each update.
 - The statistics of the day are read from up to nine files instead of one.
 
 ## 7. How small a server

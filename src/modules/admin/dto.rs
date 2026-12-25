@@ -71,6 +71,13 @@ impl ActBody {
     }
 }
 
+/// The password alone, for what needs no reason.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Confirmation {
+    pub current_password: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KindBody {

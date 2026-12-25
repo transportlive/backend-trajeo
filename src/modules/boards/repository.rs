@@ -97,7 +97,9 @@ impl Database {
     /// Nothing for the board of a suspended account.
     pub fn displayed_board(&self, hash: &[u8]) -> Result<Option<Displayed>> {
         let sql = "SELECT b.id, b.name, b.content, b.created_at, b.updated_at,
-              b.link_created_at, b.link_used_day, u.id, u.kind
+              b.link_created_at, b.link_used_day, u.id, u.kind,
+              (SELECT COUNT(*) FROM boards o WHERE o.user_id = b.user_id
+                 AND (o.created_at, o.rowid) < (b.created_at, b.rowid))
             FROM boards b JOIN users u ON u.id = b.user_id
             WHERE b.link_hash = ?1 AND u.suspended_at IS NULL";
         self.one(sql, &[&hash], |row| {
@@ -105,6 +107,7 @@ impl Database {
                 board: board(row)?,
                 owner: row.get(7)?,
                 owner_kind: Kind::parse(&row.get::<_, String>(8)?),
+                older: row.get(9)?,
             })
         })
     }

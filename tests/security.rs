@@ -387,6 +387,7 @@ async fn a_failing_step_does_not_stop_the_purges() {
                 terms_accepted_at: 0,
                 gamification: true,
                 trust: 1.0,
+                session: None,
             };
             s.create_user(&user, 20_000)?;
             s.add_refresh_token(&[1], "someone", "f", real_now() - 1, real_now())

@@ -1,6 +1,8 @@
 //! A complete application on the small fixture network, without a server.
 #![allow(dead_code)]
 
+pub mod people;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -201,6 +203,12 @@ impl Bench {
         );
         let state = self.engine.refresh(time);
         self.app.publish(state);
+    }
+
+    /// Straight in the file, past the program.
+    pub fn sql(&self, sql: &str, values: impl rusqlite::Params) -> usize {
+        let db = rusqlite::Connection::open(self.dir.path().join("bus.db")).unwrap();
+        db.execute(sql, values).unwrap()
     }
 
     pub async fn send(&self, request: Request<Body>) -> Answer {

@@ -14,7 +14,7 @@ use super::response::{BoardList, BoardView, NewLink, Preview, Shown};
 use super::service;
 use crate::app::App;
 use crate::core::http::ApiResult;
-use crate::core::http::extract::Json;
+use crate::core::http::extract::{Client, Json};
 use crate::modules::accounts::extract::{Auth, BoardOwner};
 
 pub fn routes() -> Router<Arc<App>> {
@@ -92,7 +92,11 @@ async fn revoke_link(
 }
 
 /// The secret comes in a header: addresses are written in logs and histories.
-async fn display(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Body<Shown>> {
+async fn display(
+    State(app): State<Arc<App>>,
+    client: Client,
+    headers: HeaderMap,
+) -> ApiResult<Body<Shown>> {
     let secret = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()?.strip_prefix("Bearer "));
-    service::display(&app, secret).await.map(Body)
+    service::display(&app, &client, secret).await.map(Body)
 }

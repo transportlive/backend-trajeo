@@ -73,16 +73,40 @@ pub enum Choice {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Decision {
     pub decision: Choice,
     answer: Option<String>,
+    /// The request that the admin read.
+    pub request_id: String,
+    /// Of the admin, to accept: a refusal gives nothing to anybody.
+    pub current_password: Option<String>,
+}
+
+const MOST_AT_ONCE: usize = 100;
+
+/// The same refusal for several requests.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Refusals {
+    request_ids: Vec<String>,
+    answer: String,
+}
+
+impl Refusals {
+    pub fn check(self) -> ApiResult<(Vec<String>, String)> {
+        if !(1..=MOST_AT_ONCE).contains(&self.request_ids.len()) {
+            return Err(ApiError::invalid("invalid_field", "requestIds: 1 to 100 requests"));
+        }
+        Ok((self.request_ids, text("answer", &self.answer)?))
+    }
 }
 
 impl Decision {
     /// The person reads why it is refused.
-    pub fn check(self) -> ApiResult<(State, String)> {
-        let written = self.answer.filter(|answer| !answer.trim().is_empty());
-        let answer = written.map(|answer| text("answer", &answer)).transpose()?;
+    pub fn check(&self) -> ApiResult<(State, String)> {
+        let written = self.answer.as_ref().filter(|answer| !answer.trim().is_empty());
+        let answer = written.map(|answer| text("answer", answer)).transpose()?;
         match (self.decision, answer) {
             (Choice::Accepted, answer) => Ok((State::Accepted, answer.unwrap_or_default())),
             (Choice::Refused, Some(answer)) => Ok((State::Refused, answer)),

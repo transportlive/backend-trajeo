@@ -145,4 +145,14 @@ pub struct Displayed {
     pub board: Board,
     pub owner: String,
     pub owner_kind: Kind,
+    /// How many boards of the account are older.
+    pub older: u32,
+}
+
+impl Displayed {
+    /// An account that lost its kind keeps its boards, but only shows what the new one
+    /// allows: the oldest ones.
+    pub fn is_allowed(&self) -> bool {
+        self.board.content.is_for(self.owner_kind) && self.older < most_boards(self.owner_kind)
+    }
 }

@@ -39,6 +39,7 @@ pub async fn export(app: &App, user: User) -> ApiResult<impl Serialize + use<>> 
                 boards: boards::service::exported(s, &id)?,
                 administration_request: organisations::service::exported(s, &id)?,
                 account_decisions: admin::service::exported(s, &id)?,
+                admin_actions: admin::service::exported_acts(s, &id)?,
             };
             Ok(Export::new(real_now(), holdings, parts))
         })

@@ -8,12 +8,13 @@ use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 
 use super::figures::compute;
-use super::model::{Board, Content, LENGTH, PREFIX, most_boards};
+use super::model::{Board, Content, Displayed, LENGTH, PREFIX, most_boards};
 use super::response::{BoardList, BoardView, NewLink, Shown};
 use super::scope;
 use crate::app::App;
 use crate::core::clock::real_now;
 use crate::core::database::{Database, Result as StoreResult};
+use crate::core::http::extract::Client;
 use crate::core::http::{ApiError, ApiResult, PATIENCE};
 use crate::core::limits::rate::Rule;
 use crate::core::random::{random_id, random_token};
@@ -113,9 +114,18 @@ pub async fn make_link(app: &App, user: User, id: String) -> ApiResult<NewLink> 
     allow(&user, &board(app, user.id.clone(), id.clone()).await?.content)?;
     let secret = format!("{PREFIX}{}", random_token());
     let (hash, owner, wanted) = (secret_hash(&secret), user.id.clone(), id.clone());
-    let work = move |s: &Database| s.set_board_link(&owner, &wanted, Some(&hash), real_now());
-    if !app.store(work).await? {
-        return Err(missing());
+    let most = most_boards(user.kind);
+    let work = move |s: &Database| {
+        let is_shown = s.boards(&owner)?.iter().take(most as usize).any(|b| b.id == wanted);
+        let is_made = is_shown && s.set_board_link(&owner, &wanted, Some(&hash), real_now())?;
+        Ok((is_shown, is_made))
+    };
+    match app.store(work).await? {
+        (true, true) => {}
+        (true, false) => return Err(missing()),
+        (false, _) => {
+            return Err(ApiError::quota(format!("only the {most} oldest boards are shown")));
+        }
     }
     Ok(NewLink { secret, board: read(app, user, id).await? })
 }
@@ -147,7 +157,7 @@ pub async fn preview(app: &Arc<App>, user: User, content: Content) -> ApiResult<
 
 /// For a screen that only has the secret of a link. Whatever is wrong, the answer
 /// is the same: it does not tell why a board is not shown any more.
-pub async fn display(app: &Arc<App>, secret: Option<&str>) -> ApiResult<Shown> {
+pub async fn display(app: &Arc<App>, client: &Client, secret: Option<&str>) -> ApiResult<Shown> {
     let ended = || ApiError::unauthorized().coded("link_ended", "this link opens no board");
     let is_plausible = |secret: &&str| {
         secret.len() == LENGTH
@@ -158,9 +168,7 @@ pub async fn display(app: &Arc<App>, secret: Option<&str>) -> ApiResult<Shown> {
     let now = real_now();
     let work = move |s: &Database| {
         let found = s.displayed_board(&hash)?;
-        let is_allowed =
-            |shown: &super::model::Displayed| shown.board.content.is_for(shown.owner_kind);
-        let Some(shown) = found.filter(is_allowed) else { return Ok(None) };
+        let Some(shown) = found.filter(Displayed::is_allowed) else { return Ok(None) };
         if shown.board.link_used != Some(local_day(now)) {
             s.touch_board_link(&shown.board.id, &shown.owner, local_day(now))?;
         }
@@ -168,8 +176,10 @@ pub async fn display(app: &Arc<App>, secret: Option<&str>) -> ApiResult<Shown> {
     };
     let board = app.store(work).await?.ok_or_else(ended)?;
     // One screen asks four times a minute, and a shop may have some with the same
-    // link; one that was spread is held here.
-    app.limiter.check(Rule::Display, &board.id).map_err(ApiError::rate_limited)?;
+    // link. Whoever else has it uses up an allowance of his own, unless many join in.
+    let place = format!("{}|{}", board.id, client.network);
+    app.limiter.check(Rule::Display, &place).map_err(ApiError::rate_limited)?;
+    app.limiter.check(Rule::DisplayTotal, &board.id).map_err(ApiError::rate_limited)?;
     app.displays.note(&board.id, now);
     let data = figures(app, &board.content).await?;
     let (Content::Departures { theme, .. } | Content::Watch { theme, .. }) = board.content;

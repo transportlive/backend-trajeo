@@ -37,8 +37,8 @@ A request over a limit gets 429 `rate_limited` with `Retry-After`. "30, then 40 
 | Notices about photos | 5, then 1 every 2 minutes | |
 | Open data files | 10, then 5 per minute | |
 | `/v1/me/boards`, its preview and its links | 30, then 30 per minute | |
-| `GET /v1/display` | 60, then 240 per minute: about sixty screens in one building | |
-| Asking for an administration account | 3, then 1 every 50 minutes | |
+| `GET /v1/display` | 60, then 120 per minute for the same link: about thirty screens in one building | 1,200, then 2,400 per minute for one link, all addresses together |
+| Asking for an administration account | 5, then 1 every 20 minutes | 3, then 1 every 50 minutes |
 
 - An IPv6 /48 has four times the allowance of an address on every line except the first, where it has 3,000, then 9,000 per minute: a provider gives a /48 to one client, who would otherwise have 65,536 allowances. IPv4 has no such second level, because one IPv4 address is often a whole school or mobile operator already. The figures are chosen for that: a class of 30 can open a zone or a dashboard at the same moment.
 - A `zoneActivity` widget counts as one `history/zone` request, but only when its answer is not already known: the same zone is computed once and kept 10 minutes. When the allowance is used up, `me/dashboard/data` answers 429 as a whole.
@@ -305,11 +305,11 @@ It is a POST so that coordinates never end up in URLs or access logs. They are n
 
 - `POST /v1/auth/register` `{email,password,displayName,birthDate,termsVersion,kind?}` (`kind`: `user`, the default, or `merchant`; any other is refused with 400; `birthDate` is checked against the minimum age of 13, then discarded; the accepted terms version and date are stored), `POST /v1/auth/login`, `POST /v1/auth/refresh`, `POST /v1/auth/logout`
 - `X-Device-Id` (random UUID made by the app, kept in its secure storage) should be sent with `register` and `login`: a device that already signed in is not slowed down while someone else guesses the password.
-- `PATCH /v1/me` with `email` or `newPassword` needs `currentPassword`. A password change ends every session at once, access tokens included; the answer then holds a new `session` (same shape as `login`), which the app must store. `DELETE /v1/me` needs the body `{currentPassword}`. A wrong or missing current password gives **403** `invalid_credentials`, not 401: the access token is still good and must not be renewed.
+- `PATCH /v1/me` with `email` or `newPassword` needs `currentPassword`. A password change ends every session at once, access tokens included; the answer then holds a new `session` (same shape as `login`), which the app must store. `DELETE /v1/me` needs the body `{currentPassword}`. A wrong or missing current password gives **403** `invalid_credentials`, not 401: the access token is still good and must not be renewed. Wrong ones are counted per account and address (5, then 1 per minute), and per account from anywhere (20, then 1 every 5 minutes): the one that uses up this last count also ends its session. Signing in is not concerned, so nobody can shut the owner out.
 - An access token belongs to its session: after `logout`, a password change or the reuse of a refresh token, it gives 401 at once.
 - Wrong passwords are counted per account and address or /48 (5, then 1 per minute) and apart for each known device (10, then 2 per minute). Good ones are not counted. Past 100 failures for one account, all addresses together, a **new** device is not refused but waits 3 seconds for its answer: keep the button in its loading state.
 - `weak_password` also covers common passwords (`password123`, `azertyuiop`, dates).
-- `GET|PATCH|DELETE /v1/me`, `GET /v1/me/export` (data portability; also holds `lastActiveDate`, `knownDevices:[{lastSignInDate}]`, `sessions:[{expiresAt}]`, `notifications:[{key,subject,date,delayMinutes}]`, `recentConfirmations:[date]`, `zones:[Zone]`, `commutes:[Commute]`, `dashboard:[Widget]` or null, `moderationDecisions`, `boards`, `administrationRequest`, `accountDecisions`)
+- `GET|PATCH|DELETE /v1/me`, `GET /v1/me/export` (data portability; also holds `lastActiveDate`, `knownDevices:[{lastSignInDate}]`, `sessions:[{expiresAt}]`, `notifications:[{key,subject,date,delayMinutes}]`, `recentConfirmations:[date]`, `zones:[Zone]`, `commutes:[Commute]`, `dashboard:[Widget]` or null, `moderationDecisions`, `boards`, `administrationRequest`, `accountDecisions`, and `adminActions`, what an admin did, without saying to whom)
 - A suspended account: sign-in with the right password gives 403 `suspended`, everything else 401. `DELETE /v1/me` gives 409 `last_admin` to the last admin.
 - `GET|PUT|DELETE /v1/me/favorites/{kind}/{id}` with `kind` = `route` or `stop`; `PUT` body `{notify:{alerts,delayMinutes,days,from,to}}`. When `from` equals `to`, the window lasts 24 hours from that time. With `alerts`, a favourite stop also announces a departure that will not serve it, within the hour (push data `{type:"skipped",routeId}`).
 - `POST|DELETE /v1/me/devices` `{pushToken,platform}`. A phone belongs to the session that registered it and leaves with it: logout, revocation, expiry and password change remove it, so the app needs no `DELETE` at logout. **After a password change the app must `POST` its token again** with the new session. A token already known moves to the session that sends it.
@@ -326,7 +326,7 @@ It is a POST so that coordinates never end up in URLs or access logs. They are n
 | `/v1/admin/*` | 403 | 403 | 403 | yes |
 
 - `PUT /v1/me/kind` `{kind:"user"|"merchant"}` -> `User`. 403 for an administration or an admin, 409 `boards_left` when going back to `user` with boards left.
-- `GET /v1/me/administration-request` -> `{request:AdministrationRequest|null}`; `PUT` `{organisation,position,email,reason}` (120, 120, an e-mail, 1,000 characters) -> the same, 409 `request_waiting` while one waits, 503 when 200 wait; `DELETE` -> 204. The e-mail is not verified and nothing is sent to it. Decided requests are deleted after 180 days, and so are those that nobody answered.
+- `GET /v1/me/administration-request` -> `{request:AdministrationRequest|null,openFrom?}`; `openFrom` is the time from which the account may ask, three days after it was made: 403 `account_too_new` before. `PUT` `{organisation,position,email,reason}` (120, 120, an e-mail, 1,000 characters) -> the same, 409 `request_waiting` while one waits, 503 when 200 wait; `DELETE` -> 204. The e-mail is not verified and nothing is sent to it. Decided requests are deleted after 180 days, and so are those that nobody answered.
 - `AdministrationRequest` = `{organisation,position,email,reason,createdAt,state:"new"|"accepted"|"refused",decidedAt?,answer}`.
 
 ### Boards and displays (v1.6)
@@ -334,7 +334,7 @@ It is a POST so that coordinates never end up in URLs or access logs. They are n
 A board is shown by a television through a link that opens it and nothing else.
 
 - `GET /v1/me/boards` -> `{items:[Board],limit}`. `limit` 0: this kind has no boards; those it had are still listed and can be deleted, and their links show nothing.
-- `POST /v1/me/boards` `{name,content}` -> 201 `Board`; `GET|PUT|DELETE /v1/me/boards/{id}`. 403 when the kind may not have this content, 409 `conflict` past the limit, 404 `unknown_line`, `unknown_stop`. Another person's board: 404.
+- `POST /v1/me/boards` `{name,content}` -> 201 `Board`; `GET|PUT|DELETE /v1/me/boards/{id}`. 403 when the kind may not have this content, 409 `conflict` past the limit (also for the link of a board above it: an account that lost its kind only shows its oldest boards), 404 `unknown_line`, `unknown_stop`. Another person's board: 404.
 - `POST /v1/me/boards/preview` `{content}` -> `{data:BoardData}`, nothing is saved.
 - `POST /v1/me/boards/{id}/link` -> 201 `{secret,board}`: `dsp_` + 43 characters, given this once, kept as a hash. It replaces the former one, which stops at once. `DELETE` -> 204. A link that no screen used for 365 days is removed.
 - `GET /v1/display` with `Authorization: Bearer <secret>` -> `{name,theme,data:BoardData}`. 401 `link_ended`: unknown, replaced, cut, or its owner is suspended or may not have it any more. The page of the app takes the secret after the `#` of its address, which no browser sends to a server: it is in no address of a request, hence in no log. Ask every 15 seconds.
@@ -343,6 +343,7 @@ A board is shown by a television through a link that opens it and nothing else.
   - `{type:"watch",carriers,routeIds,stopIds,area?,widgets,theme}`: at least one carrier, line, stop or area; `area` 100 to 5,000 m; `widgets` 1 to 7 of `vehicles`, `delays`, `cancelled`, `detours`, `alerts`, `departures`, `punctuality`.
   - `routeIds` 60 at most, empty = every line; `theme`: `auto`, `light` or `dark`.
 - **A depot** is an `area` with a name, and the lines that the person picks. The open data of the four carriers link no line, trip or vehicle to a depot (GTFS archives of December 2026: some stops are named "Dépôt" or "Stelplaats", nothing more). The service does not guess.
+- **Where an area is.** Everything about an `area` is measured from the middle of a square of about 50 m that holds its centre, and `distanceMeters` is a multiple of 50. Nothing in the answer depends on the exact centre, so a link that is spread does not give more than this square.
 - `BoardData` = `{type,time,feedTime,demo,silentCarriers,missing,lines:[Route],stops:[{id,name,distanceMeters?}]}` + the parts asked for. `silentCarriers` have no fresh data: their times are those of the timetable. `missing` counts lines and stops that left the timetable.
   - `departures:[Departure]`, 20 at most.
   - `vehicles:{total,estimated,near?,byCarrier:[{carrierId,vehicles}]}`; `near`: inside the area.
@@ -355,15 +356,15 @@ A board is shown by a television through a link that opens it and nothing else.
 
 Kind `admin` only. An admin never receives a password, a token, a favourite, a place, a commute or the content of a board.
 
-- `POST /v1/admin/accounts/search` `{query?,kind?,suspended?,cursor?,limit?}` -> `{items:[AccountSummary],nextCursor}`; `query` is part of an e-mail or of a name, or a whole id. A `POST`: an e-mail does not belong in an address.
-- `GET /v1/admin/accounts/{id}` -> `{account:AccountSummary,log:[LogEntry]}`.
-- `PUT …/{id}/kind` `{kind,reason,currentPassword}` (`user`, `merchant`, `administration`), `PUT …/{id}/suspension` `{reason,currentPassword}`, `DELETE …/{id}/suspension` -> the same; `DELETE …/{id}` `{reason,currentPassword}` -> 204. `currentPassword` is the password of the admin. 409 `last_admin`: the last working admin cannot be demoted, suspended or deleted, by himself neither.
+- `POST /v1/admin/accounts/search` `{query?,kind?,suspended?,cursor?,limit?}` -> `{items:[AccountSummary],nextCursor}`, with masked e-mails (`so***@town.example`); `query` is part of an e-mail or of a name, or a whole id. A `POST`: an e-mail does not belong in an address.
+- `GET /v1/admin/accounts/{id}` -> `{account:AccountSummary,log:[LogEntry]}`, with the whole e-mail. The log tells the day after how many accounts an admin opened: one line a day, `opened:12`, about no account.
+- `PUT …/{id}/kind` `{kind,reason,currentPassword}` (`user`, `merchant`, `administration`), `PUT …/{id}/suspension` `{reason,currentPassword}`, `DELETE …/{id}/suspension` `{currentPassword}` -> the same; `DELETE …/{id}` `{reason,currentPassword}` -> 204. `currentPassword` is the password of the admin. 409 `last_admin`: the last working admin cannot be demoted, suspended or deleted, by himself neither. 403 `other_admin`: an admin does nothing to another one; only `set-admin <id> --revoke` on the server does, after which the account is a plain one. The admin is checked again where the change is written: a suspended one finishes nothing.
 - Suspension ends at once the sessions, the phones, the API tokens (deleted) and the displays (their links work again after reactivation). `/v1/live` needs no account and is therefore not tied to one.
-- `GET /v1/admin/requests?state=&cursor=&limit=` -> `{items:[AskedRequest],nextCursor,waiting}`; `POST …/{id}` `{decision:"accepted"|"refused",answer?}` -> 204; `answer` is required to refuse.
-- `GET /v1/admin/statistics?days=1..90` -> `{accounts:{total,byKind,suspended,moderators},waitingRequests,boards,displayLinks,apiTokens,liveConnections,displays,days:[{date,newAccounts,activeAccounts,requests,errors,mostLiveConnections,mostDisplays}]}`. Totals only, kept 731 days, counted since the update to this version. The two last ones are read every 10 minutes.
+- `GET /v1/admin/requests?state=&cursor=&limit=` -> `{items:[AskedRequest],nextCursor,waiting}`; `POST …/{id}` `{decision:"accepted"|"refused",requestId,answer?,currentPassword?}` -> 204; `answer` is required to refuse, `currentPassword` to accept. `requestId` comes from the list: 409 `request_changed` when the person sent another request since. `POST /v1/admin/refusals` `{requestIds,answer}` (1 to 100) -> `{refused}`, the same answer to several; those that changed are left out.
+- `GET /v1/admin/statistics?days=1..90` -> `{accounts:{total,byKind,suspended,moderators},waitingRequests,boards,displayLinks,apiTokens,liveConnections,displays,days:[{date,newAccounts,activeAccounts,requests,errors,mostLiveConnections,mostDisplays}]}`. Totals only, kept 731 days, counted since the update to this version. The two last ones are read every 10 minutes. `activeAccounts` is null for today: watched as it moves, it would tell when somebody comes.
 - `GET /v1/admin/log?cursor=` -> `{items:[LogEntry],nextCursor}`. No route changes it, and the database refuses to change a line; lines leave after 365 days.
-- `AccountSummary` = `{id,email,displayName,kind,moderator,createdAt,suspendedAt?,boards}`; `LogEntry` = `{at,admin,adminName?,account,accountName?,action,reason}`; `admin` is `operator` for the command of the server.
-- The first admin: `bus-backend set-admin <account id> --confirm` on the server, for an account that exists.
+- `AccountSummary` = `{id,email,displayName,kind,moderator,createdAt,suspendedAt?,boards}`; `LogEntry` = `{at,admin,adminName?,account,accountName?,action,reason}`; `admin` is `operator` for the command of the server, `adminName` the name the admin had at that time. `action`: `kind:…`, `suspended`, `reactivated`, `deleted`, `request:accepted`, `request:refused`, `password:refused` (a wrong password typed in a session of this admin), `opened:<number>`.
+- The first admin: `bus-backend set-admin <account id> --confirm` on the server, for an account that exists. `--revoke` takes the kind away from an admin, and refuses any other account.
 
 ## Zones, commutes and dashboard
 
@@ -552,4 +553,4 @@ Refresh tokens rotate: each one works once. Using one twice revokes the whole se
 
 `conflict` (409) also answers a favourite past the 100th, a phone past the 10th, and a decision of a moderator that was already taken.
 
-Error codes: `bad_request`, `unauthorized`, `invalid_credentials`, `forbidden`, `not_found`, `conflict`, `too_many_pending`, `email_taken`, `underage`, `weak_password`, `terms_required`, `too_far`, `no_vehicle`, `feature_disabled`, `suspended`, `last_admin`, `boards_left`, `request_waiting`, `invalid_field`, `unknown_line`, `unknown_stop`, `link_ended`, `payload_too_large`, `unsupported_media`, `rate_limited` (with `Retry-After`), `unavailable`, `internal`.
+Error codes: `bad_request`, `unauthorized`, `invalid_credentials`, `forbidden`, `not_found`, `conflict`, `too_many_pending`, `email_taken`, `underage`, `weak_password`, `terms_required`, `too_far`, `no_vehicle`, `feature_disabled`, `suspended`, `last_admin`, `other_admin`, `account_too_new`, `request_changed`, `boards_left`, `request_waiting`, `invalid_field`, `unknown_line`, `unknown_stop`, `link_ended`, `payload_too_large`, `unsupported_media`, `rate_limited` (with `Retry-After`), `unavailable`, `internal`.

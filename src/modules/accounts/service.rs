@@ -12,12 +12,15 @@ use super::response::{Session, UpdatedUser, UserView};
 use crate::app::App;
 use crate::core::clock::real_now;
 use crate::core::config::MINIMUM_AGE;
-use crate::core::database::StoreError;
+use crate::core::database::{Database, StoreError};
 use crate::core::http::extract::{Client, DeviceId};
 use crate::core::http::{ApiError, ApiResult, PATIENCE};
 use crate::core::limits::rate::Rule;
 use crate::core::random::{random_id, random_token};
 use crate::core::time::{age_on, local_day, parse_iso_date};
+
+/// For the modules whose changes are acts of an admin too.
+pub use super::repository::{may_act, write_log};
 
 /// An address in its usual form, for the other modules.
 pub fn clean_address(text: &str) -> Option<String> {
@@ -50,11 +53,38 @@ pub async fn confirm(
     // owner.
     let key = format!("{}|{}", user.id, client.site);
     app.limiter.check(Rule::Password, &key).map_err(ApiError::rate_limited)?;
+    // And from anywhere. Only who holds a session comes here: signing in has its own
+    // count, so nobody shuts the owner out.
+    app.limiter.check(Rule::PasswordTotal, &user.id).map_err(ApiError::rate_limited)?;
     if !verify(app, password, Some(user.password.clone())).await? {
+        note_refusal(app, user).await?;
         return Err(refused());
     }
     app.limiter.refund(Rule::Password, &key);
+    app.limiter.refund(Rule::PasswordTotal, &user.id);
     Ok(())
+}
+
+/// The failure that uses up the count also ends its session: it is more likely a stolen
+/// one than its owner, who signs in again.
+async fn note_refusal(app: &App, user: &User) -> ApiResult<()> {
+    let is_last = app.limiter.ready(Rule::PasswordTotal, &user.id).is_err();
+    if is_last {
+        tracing::warn!(account = user.id, "too many wrong passwords in a session: it is ended");
+    }
+    let ended = user.session.clone().filter(|_| is_last);
+    let (id, is_admin) = (user.id.clone(), user.kind == Kind::Admin);
+    let work = move |s: &Database| {
+        if is_admin {
+            s.log_refused_password(&id, real_now())?;
+        }
+        ended.map_or(Ok(()), |session| s.end_session(&id, &session))
+    };
+    Ok(app.store(work).await?)
+}
+
+fn suspended() -> ApiError {
+    ApiError::denied("suspended", "this account is suspended")
 }
 
 fn session(app: &App, user: &User, id: &str, refresh: &str) -> ApiResult<Session> {
@@ -66,8 +96,11 @@ async fn open_session(app: &App, user: &User) -> ApiResult<Session> {
     let (refresh, session_id) = (random_token(), random_id());
     let (hash, id, family) = (token_hash(&refresh), user.id.clone(), session_id.clone());
     let now = real_now();
-    app.store(move |s| s.add_refresh_token(&hash, &id, &family, now + REFRESH_SECONDS, now))
-        .await?;
+    let work =
+        move |s: &Database| s.add_refresh_token(&hash, &id, &family, now + REFRESH_SECONDS, now);
+    if !app.store(work).await? {
+        return Err(suspended());
+    }
     session(app, user, &session_id, &refresh)
 }
 
@@ -128,6 +161,7 @@ pub async fn register(
         terms_accepted_at: now,
         gamification: true,
         trust: 1.0,
+        session: None,
     };
     let row = user.clone();
     match app.store(move |s| s.create_user(&row, local_day(now))).await {
@@ -191,7 +225,7 @@ pub async fn login(
     let user = user.ok_or_else(ApiError::wrong_credentials)?;
     // Only to who knows the password: a guess learns nothing.
     if user.suspended_at.is_some() {
-        return Err(ApiError::denied("suspended", "this account is suspended"));
+        return Err(suspended());
     }
     remember_device(app, &user, device).await?;
     open_session(app, &user).await
