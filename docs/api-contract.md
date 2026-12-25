@@ -38,6 +38,8 @@ A request over a limit gets 429 `rate_limited` with `Retry-After`. "30, then 40 
 | Open data files | 10, then 5 per minute | |
 | `/v1/me/boards`, its preview and its links | 30, then 30 per minute | |
 | `GET /v1/display` | 60, then 120 per minute for the same link: about thirty screens in one building | 1,200, then 2,400 per minute for one link, all addresses together |
+| `POST /v1/televisions` | 20, then 3 per minute; at most 20 televisions waiting behind an address, 200 behind an IPv4 /24 or an IPv6 /48, 10,000 in all | |
+| Codes typed that no television shows (`me/televisions/code`, `me/boards/{id}/televisions`) | 30, then 5 per minute | 10, then 1 per minute. A right code costs nothing |
 | Asking for an administration account | 5, then 1 every 20 minutes | 3, then 1 every 50 minutes |
 
 - An IPv6 /48 has four times the allowance of an address on every line except the first, where it has 3,000, then 9,000 per minute: a provider gives a /48 to one client, who would otherwise have 65,536 allowances. IPv4 has no such second level, because one IPv4 address is often a whole school or mobile operator already. The figures are chosen for that: a class of 30 can open a zone or a dashboard at the same moment.
@@ -331,13 +333,13 @@ It is a POST so that coordinates never end up in URLs or access logs. They are n
 
 ### Boards and displays (v1.6)
 
-A board is shown by a television through a link that opens it and nothing else.
+A board is shown by a television connected with a short code (v1.7, next section), or through a link that opens it and nothing else. `Board` = `{id,name,content,createdAt,updatedAt,link?,televisions:[Television]}`.
 
 - `GET /v1/me/boards` -> `{items:[Board],limit}`. `limit` 0: this kind has no boards; those it had are still listed and can be deleted, and their links show nothing.
 - `POST /v1/me/boards` `{name,content}` -> 201 `Board`; `GET|PUT|DELETE /v1/me/boards/{id}`. 403 when the kind may not have this content, 409 `conflict` past the limit (also for the link of a board above it: an account that lost its kind only shows its oldest boards), 404 `unknown_line`, `unknown_stop`. Another person's board: 404.
 - `POST /v1/me/boards/preview` `{content}` -> `{data:BoardData}`, nothing is saved.
 - `POST /v1/me/boards/{id}/link` -> 201 `{secret,board}`: `dsp_` + 43 characters, given this once, kept as a hash. It replaces the former one, which stops at once. `DELETE` -> 204. A link that no screen used for 365 days is removed.
-- `GET /v1/display` with `Authorization: Bearer <secret>` -> `{name,theme,data:BoardData}`. 401 `link_ended`: unknown, replaced, cut, or its owner is suspended or may not have it any more. The page of the app takes the secret after the `#` of its address, which no browser sends to a server: it is in no address of a request, hence in no log. Ask every 15 seconds.
+- `GET /v1/display` with `Authorization: Bearer <secret>` -> `{name,theme,data:BoardData}`. The secret is the one of a link (`dsp_`) or of a television (`tvd_`). 401 `link_ended`: unknown, replaced, cut, or its owner is suspended or may not have it any more. The page of the app takes the secret after the `#` of its address, which no browser sends to a server: it is in no address of a request, hence in no log. Ask every 15 seconds.
 - `content` is one of
   - `{type:"departures",place,routeIds,kinds,theme}` with `place` = `{type:"stops",stopIds}` (1 to 8) or `{type:"area",name,lat,lon,radiusMeters}` (100 to 1,000 m, the 40 nearest platforms);
   - `{type:"watch",carriers,routeIds,stopIds,area?,widgets,theme}`: at least one carrier, line, stop or area; `area` 100 to 5,000 m; `widgets` 1 to 7 of `vehicles`, `delays`, `cancelled`, `detours`, `alerts`, `departures`, `punctuality`.
@@ -352,6 +354,19 @@ A board is shown by a television through a link that opens it and nothing else.
   - `punctuality:[{carrierId?,routeId?,from,to,onTimeShare?,medianDelay?}]`: the last 7 days counted, for the lines chosen (10 at most) or else the carriers.
   - No vehicle, no block and no driver: a board gives totals and lines.
 
+### Televisions connected with a code (v1.7)
+
+The television shows a code; the owner of a board types it, signed in elsewhere. The code opens nothing by itself: the secret of the display only goes to the television that asked for the code.
+
+- `POST /v1/televisions` -> 201 `{code,secret,expiresIn}`. `code`: 8 characters among `23456789CFHJKMNPRTVWXY`, good for 10 minutes and one connection, to show in two groups of four. `secret`: `tvw_` + 43 characters, never to show. 503 when too many wait. After a restart of the server the codes are gone: `code_ended`, then another one.
+- `GET /v1/televisions` with `Authorization: Bearer <tvw_…>` -> `{secret:null}` while nobody typed the code, then `{secret:"tvd_…"}`. Ask every 5 seconds. The answer can be lost: asking again gives another secret and ends the former one, until the first `GET /v1/display`, or for a day. 401 `code_ended`: ask for another code.
+- `DELETE /v1/televisions` with the `tvd_` secret -> 204: the television lets go of its board.
+- `POST /v1/me/televisions/code` `{code}` -> `{code,waitingSince,sameNetwork}`; connects nothing. `sameNetwork`: the television and the person have the same public address. To show before the person confirms, with the name of the board. Capitals, spaces and hyphens do not matter; `Z S G B U` are read as `2 5 6 8 V`. 404 `unknown_code`, the same answer for a code that never was, ran out or was used.
+- `POST /v1/me/boards/{id}/televisions` `{code,name}` (name: 1 to 60 characters) -> 201 `Television`. 404 `unknown_code`; 409 `conflict` past the limit, and the code is still good. `DELETE …/{television}` -> 204.
+- `Television` = `{id,name,createdAt,lastUsedDate?,on}`; `on`: it asked for its board less than a minute ago.
+- A merchant has 10 televisions at most, an administration 60, all boards together. After a change of kind the oldest ones are shown.
+- Each television has a secret of its own: replacing or cutting the link of the board changes nothing for the televisions, and disconnecting one changes nothing for the others. All stop with the board, the suspension of the account (they come back when it is lifted) and its deletion. A television that shows nothing for 365 days is removed.
+
 ### Administration of the accounts (v1.6)
 
 Kind `admin` only. An admin never receives a password, a token, a favourite, a place, a commute or the content of a board.
@@ -361,7 +376,7 @@ Kind `admin` only. An admin never receives a password, a token, a favourite, a p
 - `PUT …/{id}/kind` `{kind,reason,currentPassword}` (`user`, `merchant`, `administration`), `PUT …/{id}/suspension` `{reason,currentPassword}`, `DELETE …/{id}/suspension` `{currentPassword}` -> the same; `DELETE …/{id}` `{reason,currentPassword}` -> 204. `currentPassword` is the password of the admin. 409 `last_admin`: the last working admin cannot be demoted, suspended or deleted, by himself neither. 403 `other_admin`: an admin does nothing to another one; only `set-admin <id> --revoke` on the server does, after which the account is a plain one. The admin is checked again where the change is written: a suspended one finishes nothing.
 - Suspension ends at once the sessions, the phones, the API tokens (deleted) and the displays (their links work again after reactivation). `/v1/live` needs no account and is therefore not tied to one.
 - `GET /v1/admin/requests?state=&cursor=&limit=` -> `{items:[AskedRequest],nextCursor,waiting}`; `POST …/{id}` `{decision:"accepted"|"refused",requestId,answer?,currentPassword?}` -> 204; `answer` is required to refuse, `currentPassword` to accept. `requestId` comes from the list: 409 `request_changed` when the person sent another request since. `POST /v1/admin/refusals` `{requestIds,answer}` (1 to 100) -> `{refused}`, the same answer to several; those that changed are left out.
-- `GET /v1/admin/statistics?days=1..90` -> `{accounts:{total,byKind,suspended,moderators},waitingRequests,boards,displayLinks,apiTokens,liveConnections,displays,days:[{date,newAccounts,activeAccounts,requests,errors,mostLiveConnections,mostDisplays}]}`. Totals only, kept 731 days, counted since the update to this version. The two last ones are read every 10 minutes. `activeAccounts` is null for today: watched as it moves, it would tell when somebody comes.
+- `GET /v1/admin/statistics?days=1..90` -> `{accounts:{total,byKind,suspended,moderators},waitingRequests,boards,displayLinks,televisions,apiTokens,liveConnections,displays,days:[{date,newAccounts,activeAccounts,requests,errors,mostLiveConnections,mostDisplays}]}`. Totals only, kept 731 days, counted since the update to this version. The two last ones are read every 10 minutes. `activeAccounts` is null for today: watched as it moves, it would tell when somebody comes.
 - `GET /v1/admin/log?cursor=` -> `{items:[LogEntry],nextCursor}`. No route changes it, and the database refuses to change a line; lines leave after 365 days.
 - `AccountSummary` = `{id,email,displayName,kind,moderator,createdAt,suspendedAt?,boards}`; `LogEntry` = `{at,admin,adminName?,account,accountName?,action,reason}`; `admin` is `operator` for the command of the server, `adminName` the name the admin had at that time. `action`: `kind:…`, `suspended`, `reactivated`, `deleted`, `request:accepted`, `request:refused`, `password:refused` (a wrong password typed in a session of this admin), `opened:<number>`.
 - The first admin: `bus-backend set-admin <account id> --confirm` on the server, for an account that exists. `--revoke` takes the kind away from an admin, and refuses any other account.
@@ -553,4 +568,4 @@ Refresh tokens rotate: each one works once. Using one twice revokes the whole se
 
 `conflict` (409) also answers a favourite past the 100th, a phone past the 10th, and a decision of a moderator that was already taken.
 
-Error codes: `bad_request`, `unauthorized`, `invalid_credentials`, `forbidden`, `not_found`, `conflict`, `too_many_pending`, `email_taken`, `underage`, `weak_password`, `terms_required`, `too_far`, `no_vehicle`, `feature_disabled`, `suspended`, `last_admin`, `other_admin`, `account_too_new`, `request_changed`, `boards_left`, `request_waiting`, `invalid_field`, `unknown_line`, `unknown_stop`, `link_ended`, `payload_too_large`, `unsupported_media`, `rate_limited` (with `Retry-After`), `unavailable`, `internal`.
+Error codes: `bad_request`, `unauthorized`, `invalid_credentials`, `forbidden`, `not_found`, `conflict`, `too_many_pending`, `email_taken`, `underage`, `weak_password`, `terms_required`, `too_far`, `no_vehicle`, `feature_disabled`, `suspended`, `last_admin`, `other_admin`, `account_too_new`, `request_changed`, `boards_left`, `request_waiting`, `invalid_field`, `unknown_line`, `unknown_stop`, `unknown_code`, `code_ended`, `link_ended`, `payload_too_large`, `unsupported_media`, `rate_limited` (with `Retry-After`), `unavailable`, `internal`.
