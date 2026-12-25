@@ -38,7 +38,7 @@ src/
               addresses, history, zones, statistics, dashboard, accounts, favorites, commutes,
               personal_data, notifications, reports, photos, moderation, tickets, open_data, pages, status,
               contributions (requests to take part in the project),
-              organisations (requests for an administration account), boards (screens and their links),
+              organisations (requests for an administration account), boards (screens, their links and their televisions),
               admin (accounts, log, totals of use),
               api_tokens (tokens for the public data, their limits), mcp (tools for AI agents)
 ```
@@ -134,6 +134,8 @@ Hence the default of 5 s. One second gains a second at most, and costs more of e
 ## 6. Memory
 
 A display asks every 15 s and holds no connection open. Boards that ask the same thing share one answer for 10 s, whoever owns them (`boards/screens.rs`): a thousand screens on one stop cost one calculation every 10 s. One answer is computed at a time (`board_slots`). Figures in `performance.md`, section 10.
+
+A television is connected with a short code (`boards/televisions/`). Those that wait are in memory only (`codes.rs`): a restart of the server gives them another code, and nothing is written before a person confirms. The code is taken, the line inserted and the code ended in one piece on a blocking thread, so one code connects one television. The secret of the display is made when the television comes for it: the server keeps its hash alone. Two servers behind one address would need a shared place for the codes.
 
 Measured on 2026-12-24 with the four real archives and recordings, in a container of 512 MB and 2 CPUs (`scripts/measure.sh`). `performance.md` says what was changed to get there, what it costs and how to measure again. **No data was cut.**
 

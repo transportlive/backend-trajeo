@@ -24,17 +24,34 @@ fn board(row: &Row) -> rusqlite::Result<Board> {
         updated_at: row.get(4)?,
         link_created_at: row.get(5)?,
         link_used: row.get(6)?,
+        televisions: Vec::new(),
+    })
+}
+
+/// A board, then its owner, his kind and how many of his boards are older.
+pub(super) fn displayed(row: &Row) -> rusqlite::Result<Displayed> {
+    Ok(Displayed {
+        board: board(row)?,
+        owner: row.get(7)?,
+        owner_kind: Kind::parse(&row.get::<_, String>(8)?),
+        older: row.get(9)?,
+        television: None,
     })
 }
 
 impl Database {
     pub fn boards(&self, user_id: &str) -> Result<Vec<Board>> {
         let sql = format!("{BOARD} WHERE b.user_id = ?1 ORDER BY b.created_at, b.rowid");
-        self.list(&sql, &[&user_id], board)
+        let mut televisions = self.televisions(user_id)?;
+        let mut boards = self.list(&sql, &[&user_id], board)?;
+        for board in &mut boards {
+            board.televisions = televisions.remove(&board.id).unwrap_or_default();
+        }
+        Ok(boards)
     }
 
     pub fn board(&self, user_id: &str, id: &str) -> Result<Option<Board>> {
-        self.one(&format!("{BOARD} WHERE b.id = ?1 AND b.user_id = ?2"), &[&id, &user_id], board)
+        Ok(self.boards(user_id)?.into_iter().find(|board| board.id == id))
     }
 
     /// `false` when the account has as many as it may.
@@ -102,14 +119,7 @@ impl Database {
                  AND (o.created_at, o.rowid) < (b.created_at, b.rowid))
             FROM boards b JOIN users u ON u.id = b.user_id
             WHERE b.link_hash = ?1 AND u.suspended_at IS NULL";
-        self.one(sql, &[&hash], |row| {
-            Ok(Displayed {
-                board: board(row)?,
-                owner: row.get(7)?,
-                owner_kind: Kind::parse(&row.get::<_, String>(8)?),
-                older: row.get(9)?,
-            })
-        })
+        self.one(sql, &[&hash], displayed)
     }
 
     /// Once a day for each link. The account is in use too: it is not deleted for

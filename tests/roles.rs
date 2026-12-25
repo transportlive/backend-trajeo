@@ -41,6 +41,7 @@ async fn each_kind_opens_its_routes_and_no_other() {
     let answer = json!({"decision": "refused", "answer": "x", "requestId": "x"});
     let answers = json!({"requestIds": ["x"], "answer": "x"});
     let preview = json!({"content": departures()["content"]});
+    let television = json!({"code": "22222222", "name": "x"});
     let routes: Vec<(Method, &str, Option<Value>, [u8; 4])> = vec![
         (Method::GET, "/v1/me/administration-request", none(), all),
         (Method::DELETE, "/v1/me/administration-request", none(), all),
@@ -52,6 +53,9 @@ async fn each_kind_opens_its_routes_and_no_other() {
         (Method::POST, "/v1/me/boards/preview", Some(preview), owners),
         (Method::PUT, "/v1/me/boards/x", Some(departures()), owners),
         (Method::POST, "/v1/me/boards/x/link", none(), owners),
+        (Method::POST, "/v1/me/televisions/code", Some(json!({"code": "x"})), owners),
+        (Method::POST, "/v1/me/boards/x/televisions", Some(television), owners),
+        (Method::DELETE, "/v1/me/boards/x/televisions/x", none(), all),
         (Method::POST, "/v1/admin/accounts/search", Some(json!({})), admins),
         (Method::GET, "/v1/admin/accounts/x", none(), admins),
         (Method::DELETE, "/v1/admin/accounts/x", Some(why("boss")), admins),
