@@ -40,7 +40,7 @@ Les valeurs peuvent changer : celles que montre le Manager l'emportent. Si DMARC
 
 ## Ce qui part
 
-Mot de passe oublié, confirmation d'adresse, avis de changement de mot de passe ou d'adresse (à l'ancienne), réponse à une demande d'administration, suspension, réactivation et suppression par un administrateur, rappel quotidien aux administrateurs dont l'adresse est confirmée (après 8 heures, seulement si des demandes attendent). En français, néerlandais ou anglais selon le compte. Texte simple et HTML sans image, sans contenu distant et sans suivi.
+Mot de passe oublié, confirmation d'adresse, avis de changement de mot de passe ou d'adresse (à l'ancienne, si elle était confirmée), réponse à une demande d'administration, suspension, réactivation et suppression par un administrateur, rappel quotidien aux administrateurs dont l'adresse est confirmée (après 8 heures, seulement si des demandes attendent). En français, néerlandais ou anglais selon le compte. Texte simple et HTML sans image, sans contenu distant et sans suivi.
 
 ## Comment
 
@@ -49,7 +49,15 @@ Mot de passe oublié, confirmation d'adresse, avis de changement de mot de passe
 - Serveur absent ou mot de passe refusé : aucun essai n'est compté, nouvel essai après 30 secondes, puis de plus en plus tard, jusqu'à 15 minutes. Refus temporaire : 6 essais. Refus définitif : abandon. Coupure pendant l'envoi : le message a pu arriver, 3 essais au plus, avec le même `Message-ID`.
 - Échéance : 30 minutes pour un mot de passe, 12 heures pour une confirmation ou un rappel, 3 jours pour le reste.
 - Arrêt du service au milieu d'un envoi : la ligne est reprise 10 minutes après. La personne peut recevoir deux fois le même message, jamais zéro.
-- Limite du jour : la moitié au plus pour les confirmations, et un cinquième réservé aux mots de passe oubliés.
+- Limite du jour (`MAIL_DAILY_LIMIT`, 150), en trois parts qui ne se prennent rien :
+
+  | Part | Sur 150 | Dedans |
+  |---|---|---|
+  | Mots de passe oubliés | 75 | 38 au plus pour des adresses jamais confirmées, 60 avec les adresses confirmées, le reste pour les appareils connus |
+  | Confirmations d'adresse | 45 | |
+  | Avis et réponses | 30 | 11 au plus pour des changements vers une adresse jamais confirmée, 21 pour tous les changements, le reste pour les décisions des administrateurs |
+
+  Une part à 80 % écrit `e-mails of the day almost used` dans le journal, avec son nom, et un avertissement dans l'app, Administration > Statistiques. Si ce sont de vraies inscriptions, relever la limite, sous celle de l'offre. **45 confirmations par jour : à relever avant une annonce publique.**
 
 ## Sources
 

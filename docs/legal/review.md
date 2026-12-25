@@ -160,7 +160,7 @@ Les durées sont des **propositions** à justifier dans le registre. La loi impo
 | Compte commerçant : écrans | Nom de l'écran, arrêts ou lieu et rayon, lignes, date du dernier affichage, empreinte du lien | Contrat (b) | Vie du compte ; lien inutilisé 365 jours |
 | Compte administration : demande | Organisation, fonction, e-mail professionnel, motif, réponse | Mesures précontractuelles (b) ou intérêt légitime | 180 jours |
 | E-mails de service : file d'attente | Adresse, langue, sorte de message, motif ou organisation, appareil qui demande | Contrat (b) ; intérêt légitime pour les avis de sécurité | Effacé dès l'envoi ; sinon 30 minutes (mot de passe), 12 heures (confirmation, rappel) ou 3 jours |
-| E-mails de service : liens et compteurs | Empreinte du lien ; empreinte à clé de la boîte, date et sorte | Idem | 30 minutes ou 24 heures ; compteurs 24 heures |
+| E-mails de service : liens et compteurs | Empreinte du lien ; empreintes à clé de la boîte et du compte, date et sorte | Idem | 30 minutes ou 24 heures ; compteurs 24 heures |
 | Adresse confirmée, langue | Date de confirmation, langue des messages | Contrat (b) | Vie du compte |
 | Gestion des comptes : journal | Numéro et nom de l'administrateur à ce moment, compte, action, motif, date, mots de passe refusés, nombre de comptes ouverts par jour | Intérêt légitime (preuve et contrôle des accès) | 365 jours, même après la suppression du compte de l'administrateur |
 | Statistiques d'utilisation | Totaux par jour, sans identifiant | Hors RGPD si anonymes ; un total très petit peut encore désigner quelqu'un | 731 jours |
