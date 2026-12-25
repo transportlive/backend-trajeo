@@ -109,6 +109,9 @@ services:
         ipv4_address: 172.30.0.3
     volumes:
       - bus-data:/data
+      # The password of the mailbox in a file rather than in .env: readable by uid
+      # 65532 only, with SMTP_PASSWORD_FILE=/run/secrets/smtp-password. See docs/mail.md.
+      # - ${SMTP_PASSWORD_PATH}:/run/secrets/smtp-password:ro
       # Filled and refreshed by scripts/update_addresses.sh.
       - ../data/addresses:/input/addresses:ro
     mem_limit: 512m

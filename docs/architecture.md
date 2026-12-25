@@ -39,7 +39,8 @@ src/
               personal_data, notifications, reports, photos, moderation, tickets, open_data, pages, status,
               contributions (requests to take part in the project),
               organisations (requests for an administration account), boards (screens and their links),
-              admin (accounts, log, totals of use),
+              admin (accounts, log, totals of use), mail (queue, texts and sending of the e-mails),
+              recovery (forgotten passwords, proof of an address),
               api_tokens (tokens for the public data, their limits), mcp (tools for AI agents)
 ```
 

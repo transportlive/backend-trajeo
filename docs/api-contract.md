@@ -31,7 +31,8 @@ A request over a limit gets 429 `rate_limited` with `Retry-After`. "30, then 40 
 | `history/zone` | 30, then 40 per minute | |
 | `me/dashboard/data` | 60, then 120 per minute | 10, then 20 per minute |
 | `Statistics` (`/v1/statistics/*`) | 60, then 120 per minute | |
-| Sign-in and sign-up | 20, then 10 per minute | see "Accounts" |
+| Sign-in, sign-up and the links of the e-mails | 20, then 10 per minute | see "Accounts" |
+| Asking for an e-mail (`password/forgotten`, `me/email/send`) | 10, then 1 every 5 minutes | `me/email/send`: 3, then 1 every 20 minutes. A mailbox has its own count, see "E-mails" |
 | Reports | 60, then 60 per minute | 6, then 1 per minute |
 | Photos | 20, then 5 per minute | 5, then 1 every 2 minutes |
 | Notices about photos | 5, then 1 every 2 minutes | |
@@ -303,16 +304,37 @@ It is a POST so that coordinates never end up in URLs or access logs. They are n
 
 ## Accounts
 
-- `POST /v1/auth/register` `{email,password,displayName,birthDate,termsVersion,kind?}` (`kind`: `user`, the default, or `merchant`; any other is refused with 400; `birthDate` is checked against the minimum age of 13, then discarded; the accepted terms version and date are stored), `POST /v1/auth/login`, `POST /v1/auth/refresh`, `POST /v1/auth/logout`
+- `POST /v1/auth/register` `{email,password,displayName,birthDate,termsVersion,kind?,language?}` (`language`: `fr`, the default, `nl` or `en`; `kind`: `user`, the default, or `merchant`; any other is refused with 400; `birthDate` is checked against the minimum age of 13, then discarded; the accepted terms version and date are stored), `POST /v1/auth/login`, `POST /v1/auth/refresh`, `POST /v1/auth/logout`
 - `X-Device-Id` (random UUID made by the app, kept in its secure storage) should be sent with `register` and `login`: a device that already signed in is not slowed down while someone else guesses the password.
 - `PATCH /v1/me` with `email` or `newPassword` needs `currentPassword`. A password change ends every session at once, access tokens included; the answer then holds a new `session` (same shape as `login`), which the app must store. `DELETE /v1/me` needs the body `{currentPassword}`. A wrong or missing current password gives **403** `invalid_credentials`, not 401: the access token is still good and must not be renewed. Wrong ones are counted per account and address (5, then 1 per minute), and per account from anywhere (20, then 1 every 5 minutes): the one that uses up this last count also ends its session. Signing in is not concerned, so nobody can shut the owner out.
 - An access token belongs to its session: after `logout`, a password change or the reuse of a refresh token, it gives 401 at once.
 - Wrong passwords are counted per account and address or /48 (5, then 1 per minute) and apart for each known device (10, then 2 per minute). Good ones are not counted. Past 100 failures for one account, all addresses together, a **new** device is not refused but waits 3 seconds for its answer: keep the button in its loading state.
 - `weak_password` also covers common passwords (`password123`, `azertyuiop`, dates).
-- `GET|PATCH|DELETE /v1/me`, `GET /v1/me/export` (data portability; also holds `lastActiveDate`, `knownDevices:[{lastSignInDate}]`, `sessions:[{expiresAt}]`, `notifications:[{key,subject,date,delayMinutes}]`, `recentConfirmations:[date]`, `zones:[Zone]`, `commutes:[Commute]`, `dashboard:[Widget]` or null, `moderationDecisions`, `boards`, `administrationRequest`, `accountDecisions`, and `adminActions`, what an admin did, without saying to whom)
+- `GET|PATCH|DELETE /v1/me`, `GET /v1/me/export` (data portability; also holds `lastActiveDate`, `knownDevices:[{lastSignInDate}]`, `sessions:[{expiresAt}]`, `notifications:[{key,subject,date,delayMinutes}]`, `recentConfirmations:[date]`, `zones:[Zone]`, `commutes:[Commute]`, `dashboard:[Widget]` or null, `moderationDecisions`, `boards`, `administrationRequest`, `accountDecisions`, `waitingEmails:[{kind,content,keptUntil}]`, and `adminActions`, what an admin did, without saying to whom)
 - A suspended account: sign-in with the right password gives 403 `suspended`, everything else 401. `DELETE /v1/me` gives 409 `last_admin` to the last admin.
 - `GET|PUT|DELETE /v1/me/favorites/{kind}/{id}` with `kind` = `route` or `stop`; `PUT` body `{notify:{alerts,delayMinutes,days,from,to}}`. When `from` equals `to`, the window lasts 24 hours from that time. With `alerts`, a favourite stop also announces a departure that will not serve it, within the hour (push data `{type:"skipped",routeId}`).
 - `POST|DELETE /v1/me/devices` `{pushToken,platform}`. A phone belongs to the session that registered it and leaves with it: logout, revocation, expiry and password change remove it, so the app needs no `DELETE` at logout. **After a password change the app must `POST` its token again** with the new session. A token already known moves to the session that sends it.
+
+### E-mails (v1.7)
+
+`mailEnabled` of `GET /v1/config` tells whether the service sends e-mails. When it does not, the two routes that ask for one give 404 `feature_disabled`, no address can be confirmed, and nothing asks for it.
+
+| Route | |
+|---|---|
+| `POST /v1/auth/password/forgotten` `{email}` | 202 without a body, whether an account has this address or not: the service looks for it later, when it sends. 503 `unavailable` when too many questions wait |
+| `POST /v1/auth/password/link` `{token}` | `{gives:"password"\|"address"}`; does not use the link |
+| `POST /v1/auth/password/reset` `{token,newPassword}` | a session, as `login`. Ends every other session and deletes the API tokens. 400 `weak_password` leaves the link usable; 409 `address_unproven` when the link gives `address` only |
+| `POST /v1/auth/password/take-back` `{token}` | 204: the account that used this address has none any more, and the address is free |
+| `POST /v1/me/email/send` | 202: sends the link of the address again. 409 `already_verified`, 429 when the mailbox received enough |
+| `POST /v1/me/email/verify` `{token}` | `User`. Only with a session of the account that the link was sent for |
+
+- A link is `<SITE_URL>/account/reset#<secret>` (30 minutes) or `<SITE_URL>/account/confirm#<secret>` (24 hours). What follows the `#` reaches no server, hence no log; the page puts it in the body of a POST and takes it out of the address. It works once. 404 `link_expired` answers a link that never was, was used, or is too old.
+- `User.emailVerified`: false for every account made before this version, and after a change of address. Those accounts keep working. Only a request for an administration account needs a confirmed address.
+- **An address registered by somebody else.** `gives` is `address` when nobody ever confirmed the address and `X-Device-Id` is not that of a device that signed in to the account: the service cannot tell who made it, so the link never opens it. The holder of the mailbox takes the address back, then signs up. The account stays with whoever made it, with an empty `email`, until they give another one.
+- Send `X-Device-Id` with `forgotten`, `link` and `reset`, as with `login`. A device that signed in to the account has its own count of messages, which strangers cannot use up.
+- One mailbox receives at most, whoever asks: a new password 3 an hour and 5 a day (as many again for known devices), a confirmation 3 an hour and 6 a day, never two of a kind within 50 seconds, and other notices 6 an hour and 10 a day. What is beyond is dropped without a word.
+- Also sent: a notice to the present address when the password or the address changes, the answer to a request for an administration account, a suspension, a reactivation and a deletion by an admin, and to the admins, once a day at most, the number of requests that wait. The reason of an admin is written only to a confirmed address.
+- `User.language` (`fr`, `nl`, `en`): language of the e-mails, set with `PATCH /v1/me` `{language}`.
 
 ### Kinds of accounts (v1.6)
 
@@ -326,7 +348,7 @@ It is a POST so that coordinates never end up in URLs or access logs. They are n
 | `/v1/admin/*` | 403 | 403 | 403 | yes |
 
 - `PUT /v1/me/kind` `{kind:"user"|"merchant"}` -> `User`. 403 for an administration or an admin, 409 `boards_left` when going back to `user` with boards left.
-- `GET /v1/me/administration-request` -> `{request:AdministrationRequest|null,openFrom?}`; `openFrom` is the time from which the account may ask, three days after it was made: 403 `account_too_new` before. `PUT` `{organisation,position,email,reason}` (120, 120, an e-mail, 1,000 characters) -> the same, 409 `request_waiting` while one waits, 503 when 200 wait; `DELETE` -> 204. The e-mail is not verified and nothing is sent to it. Decided requests are deleted after 180 days, and so are those that nobody answered.
+- `GET /v1/me/administration-request` -> `{request:AdministrationRequest|null,openFrom?}`; `openFrom` is the time from which the account may ask, three days after it was made: 403 `account_too_new` before. `PUT` `{organisation,position,email,reason}` (120, 120, an e-mail, 1,000 characters) -> the same, 409 `request_waiting` while one waits, 503 when 200 wait, 403 `email_unverified` when the service sends e-mails and the address of the account is not confirmed; `DELETE` -> 204. The answer is sent to the address of the account. The e-mail of the form is not verified and nothing is sent to it. Decided requests are deleted after 180 days, and so are those that nobody answered.
 - `AdministrationRequest` = `{organisation,position,email,reason,createdAt,state:"new"|"accepted"|"refused",decidedAt?,answer}`.
 
 ### Boards and displays (v1.6)
@@ -503,7 +525,8 @@ Alert      {id,header,description,url?,cause,effect,active,periods:[{start?,end?
             cause/effect are GTFS-realtime numbers; end null = no known end
 Vehicle    {handle,routeId?,tripId,headsign?,lat,lon,bearing?,speedKmh?,delay?,crowding,atStop,stale,positionTime}
             in GET /v1/vehicles, crowding is the level number
-User       {id,email,displayName,role:"user"|"moderator",kind:"user"|"merchant"|"administration"|"admin",createdAt,termsVersion,gamification}
+User       {id,email,displayName,role:"user"|"moderator",kind:"user"|"merchant"|"administration"|"admin",createdAt,termsVersion,gamification,
+            emailVerified:bool,language:"fr"|"nl"|"en"}      email is empty when its owner took it back
 Notify     {alerts:bool,delayMinutes:int|null,days:[1..7],from:"HH:MM"|null,to:"HH:MM"|null}
             days: 1 = Monday; from/to in Europe/Brussels, may cross midnight
 Place      {kind:"address"|"street"|"place"|"stop",label,municipality?,postalCode?,lat,lon,stopId?}
@@ -524,7 +547,7 @@ Photo      {id,routeId,vehicleModel?,month:"YYYY-MM",credit,url,thumbUrl}
 
 | Endpoint | Response |
 |---|---|
-| `GET /v1/config` | `{serverTime,feedMode:"live"\|"replay",photosEnabled,trafficEnabled,history:{retentionDays,stepSeconds,delayMinutes},termsVersion,photoLicenseVersion,minimumAge,mapStyleUrl?,attribution:{text,url,license,datasetDate},attributions:[{id,text,url,license,datasetDate?}],timetable:{version,from,to}}` |
+| `GET /v1/config` | `{serverTime,feedMode:"live"\|"replay",photosEnabled,trafficEnabled,mailEnabled,history:{retentionDays,stepSeconds,delayMinutes},termsVersion,photoLicenseVersion,minimumAge,mapStyleUrl?,attribution:{text,url,license,datasetDate},attributions:[{id,text,url,license,datasetDate?}],timetable:{version,from,to}}` |
 | `GET /v1/vehicles` | `{feedTime,items:[Vehicle]}` |
 | `GET /v1/vehicles/{handle}` | the fields of the section above, plus `directionId`, `startDate`, `positionTime`, `stale`, `atStop`, `shape?`; `nextStops[].{lat,lon}` |
 | `GET /v1/routes/{id}` | `{feedTime,route:Route,directions:[{directionId,headsign,shape?,stops:[Stop + sequence]}],alerts:[Alert],liveVehicles}`. One entry per direction: the variant with the most trips. |
@@ -535,7 +558,7 @@ Photo      {id,routeId,vehicleModel?,month:"YYYY-MM",credit,url,thumbUrl}
 | `GET /v1/alerts/{id}` | `Alert` |
 | `POST /v1/plan` leg `from`/`to` | `{name?,stopId?,lat,lon}`; `stops`: `[{stopId,name,lat,lon,scheduled,expected?}]`, empty for a walk; `shape?` encoded polyline, null when the carrier publishes none; `delay?`; `scheduledDeparture`/`scheduledArrival` for a ride. `maxWalkMeters` defaults to 1000, at most 3000; `time` defaults to now |
 | `POST /v1/auth/register` (201), `login`, `refresh` | `{accessToken,refreshToken,expiresIn,user:User}`; `refresh` and `logout` take `{refreshToken}` |
-| `PATCH /v1/me` | `{displayName,gamification,email,currentPassword,newPassword}`, all optional -> `User`, plus `session` after a password change |
+| `PATCH /v1/me` | `{displayName,gamification,language,email,currentPassword,newPassword}`, all optional -> `User`, plus `session` after a password change |
 | `DELETE /v1/me` | body `{currentPassword}` -> 204 |
 | `GET /v1/me/favorites` | `{items:[{kind,id,notify:Notify,createdAt}]}`; `PUT` returns one item |
 | `POST /v1/reports/crowding` | `{vehicleHandle,crowding:{level,reports,updatedAt?,mixed,fullToConfirm},positionChecked}`; `mixed` = riders disagree |
@@ -553,4 +576,4 @@ Refresh tokens rotate: each one works once. Using one twice revokes the whole se
 
 `conflict` (409) also answers a favourite past the 100th, a phone past the 10th, and a decision of a moderator that was already taken.
 
-Error codes: `bad_request`, `unauthorized`, `invalid_credentials`, `forbidden`, `not_found`, `conflict`, `too_many_pending`, `email_taken`, `underage`, `weak_password`, `terms_required`, `too_far`, `no_vehicle`, `feature_disabled`, `suspended`, `last_admin`, `other_admin`, `account_too_new`, `request_changed`, `boards_left`, `request_waiting`, `invalid_field`, `unknown_line`, `unknown_stop`, `link_ended`, `payload_too_large`, `unsupported_media`, `rate_limited` (with `Retry-After`), `unavailable`, `internal`.
+Error codes: `bad_request`, `unauthorized`, `invalid_credentials`, `forbidden`, `not_found`, `conflict`, `too_many_pending`, `email_taken`, `underage`, `weak_password`, `terms_required`, `too_far`, `no_vehicle`, `feature_disabled`, `suspended`, `last_admin`, `other_admin`, `account_too_new`, `email_unverified`, `already_verified`, `address_unproven`, `link_expired`, `request_changed`, `boards_left`, `request_waiting`, `invalid_field`, `unknown_line`, `unknown_stop`, `link_ended`, `payload_too_large`, `unsupported_media`, `rate_limited` (with `Retry-After`), `unavailable`, `internal`.
