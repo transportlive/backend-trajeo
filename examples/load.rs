@@ -5,6 +5,7 @@
 //!        load rush <host:port> <clients> <seconds>
 //!        load sockets <host:port> <count> <seconds> <percent on the country>
 //!        load silent <host:port> <count> <seconds>
+//!        load displays <host:port> <count> <seconds> <different stops>
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -55,6 +56,9 @@ async fn main() -> Result<()> {
             sockets(host, count.parse()?, seconds.parse()?, wide.parse()?).await
         }
         ["silent", host, count, seconds] => silent(host, count.parse()?, seconds.parse()?).await,
+        ["displays", host, count, seconds, stops] => {
+            displays(host, count.parse()?, seconds.parse()?, stops.parse()?).await
+        }
         _ => bail!("usage: see examples/load.rs"),
     }
 }
@@ -281,5 +285,103 @@ async fn sockets(host: &str, count: usize, seconds: u64, wide: usize) -> Result<
         }
     }
     println!("closed   {}", closed.load(Relaxed));
+    Ok(())
+}
+
+/// Boards of an account of a merchant.
+const BOARDS: usize = 5;
+/// As the app does.
+const EVERY: Duration = Duration::from_secs(15);
+
+/// Screens of shops, each with its own link, that ask every 15 seconds.
+async fn displays(host: &str, count: usize, seconds: u64, stops: usize) -> Result<()> {
+    let client = reqwest::Client::builder().no_gzip().build()?;
+    let read = async |request: reqwest::RequestBuilder| -> Result<Value> {
+        let answer = request.send().await?.error_for_status()?;
+        Ok(serde_json::from_slice(&answer.bytes().await?)?)
+    };
+    let config = read(client.get(format!("http://{host}/v1/config"))).await?;
+    let mut ids: Vec<String> = Vec::new();
+    for city in 0..CITIES.len() {
+        let bbox = area(city, 0.04).map(|v| format!("{v:.4}")).join(",");
+        let list = read(client.get(format!("http://{host}/v1/stops?bbox={bbox}"))).await?;
+        let items = list["items"].as_array().context("no stops")?;
+        ids.extend(items.iter().filter_map(|s| s["id"].as_str().map(str::to_owned)));
+    }
+    anyhow::ensure!(ids.len() >= stops, "{} stops only", ids.len());
+    let mut secrets = Vec::new();
+    // Made up now and forgotten at the end, with the database.
+    let run = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    for number in 0..count.div_ceil(BOARDS) {
+        let body = json!({ "email": format!("shop{number}.{run}@example.org"),
+            "password": format!("{run} shop {number}"), "displayName": "Shop",
+            "birthDate": "1990-01-01", "termsVersion": config["termsVersion"], "kind": "merchant" });
+        let made = client.post(format!("http://{host}/v1/auth/register")).json(&body);
+        let session = read(made).await?;
+        let token = session["accessToken"].as_str().context("no session")?;
+        for board in 0..BOARDS {
+            let stop = &ids[(number * BOARDS + board) % stops * ids.len() / stops];
+            let content = json!({ "type": "departures",
+                "place": { "type": "stops", "stopIds": [stop] } });
+            let url = format!("http://{host}/v1/me/boards");
+            let body = json!({ "name": "Screen", "content": content });
+            let made = read(client.post(&url).bearer_auth(token).json(&body)).await?;
+            let id = made["id"].as_str().context("no board")?;
+            let link = read(client.post(format!("{url}/{id}/link")).bearer_auth(token)).await?;
+            secrets.push(link["secret"].as_str().context("no link")?.to_owned());
+        }
+    }
+    println!("ready");
+    let until = Instant::now() + Duration::from_secs(seconds);
+    let mut tasks = tokio::task::JoinSet::new();
+    for (number, secret) in secrets.into_iter().take(count).enumerate() {
+        // Each screen has its own connection.
+        // The server closes an idle connection after 15 s, just when the next question leaves.
+        let client = reqwest::Client::builder()
+            .no_gzip()
+            .pool_idle_timeout(Duration::from_secs(10))
+            .build()?;
+        let url = format!("http://{host}/v1/display");
+        tasks.spawn(async move {
+            let (mut times, mut bytes, mut failures) = (Vec::new(), 0, 0);
+            tokio::time::sleep(EVERY.mul_f64(number as f64 / count as f64)).await;
+            while Instant::now() < until {
+                let started = Instant::now();
+                match client.get(&url).bearer_auth(&secret).send().await {
+                    Ok(answer) if answer.status().is_success() => {
+                        bytes += answer.bytes().await.map_or(0, |body| body.len());
+                        times.push(started.elapsed().as_secs_f64() * 1e3);
+                    }
+                    // Some of them, to know why.
+                    other => {
+                        failures += 1;
+                        if number % 100 == 0 {
+                            eprintln!("{:?}", other.map(|answer| answer.status()));
+                        }
+                    }
+                }
+                tokio::time::sleep(EVERY.saturating_sub(started.elapsed())).await;
+            }
+            (times, bytes, failures)
+        });
+    }
+    let (mut times, mut bytes, mut failures) = (Vec::new(), 0, 0);
+    while let Some(done) = tasks.join_next().await {
+        let (some, read, failed) = done?;
+        times.extend(some);
+        bytes += read;
+        failures += failed;
+    }
+    times.sort_by(f64::total_cmp);
+    let at = |share: f64| times[((times.len() - 1) as f64 * share) as usize];
+    println!(
+        "{count} screens, {stops} stops: {} answers, {failures} failures, median {:.1} ms, \
+         95 % {:.1} ms, worst {:.1} ms, {} bytes",
+        times.len(),
+        at(0.5),
+        at(0.95),
+        at(1.0),
+        bytes / times.len()
+    );
     Ok(())
 }
