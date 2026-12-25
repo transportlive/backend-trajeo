@@ -85,8 +85,9 @@ fn layers_keep_to_their_role() {
 }
 
 /// What a module offers to the others, besides its `service` and its `model`.
-const SHARED_PARTS: [(&str, &str); 10] = [
+const SHARED_PARTS: [(&str, &str); 11] = [
     ("accounts", "extract"),
+    ("accounts", "response"),
     ("history", "film"),
     ("reports", "bodies"),
     ("reports", "crowding"),

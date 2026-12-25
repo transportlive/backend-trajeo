@@ -333,6 +333,8 @@ async fn every_network_is_heard_first() {
                 terms_accepted_at: time,
                 gamification: false,
                 trust: 1.0,
+                language: bus_backend::modules::mail::model::Language::Fr,
+                verified_at: None,
                 session: None,
             };
             s.create_user(&user, 0)?;

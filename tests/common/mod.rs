@@ -1,6 +1,7 @@
 //! A complete application on the small fixture network, without a server.
 #![allow(dead_code)]
 
+pub mod mail_server;
 pub mod people;
 
 use std::sync::atomic::{AtomicBool, Ordering};

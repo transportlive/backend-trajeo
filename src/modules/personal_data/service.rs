@@ -29,6 +29,7 @@ pub async fn export(app: &App, user: User) -> ApiResult<impl Serialize + use<>> 
                 photos: all_of(s, &id)?,
                 dashboard: s.dashboard(&id)?,
                 decisions: s.decisions_of(&id)?,
+                mails: s.waiting_mails(&id)?,
                 user,
             };
             let parts = Parts {

@@ -6,6 +6,8 @@ use serde_json::Value;
 use super::model::Holdings;
 use crate::core::time::format_day;
 use crate::modules::accounts::model::Kind;
+use crate::modules::mail::model::{Language, Pending};
+use crate::modules::mail::service::shown_address;
 use crate::modules::photos::model::PhotoStatus;
 
 #[derive(Serialize)]
@@ -13,6 +15,8 @@ use crate::modules::photos::model::PhotoStatus;
 struct Account {
     id: String,
     email: String,
+    email_verified_at: Option<i64>,
+    language: Language,
     display_name: String,
     role: &'static str,
     kind: Kind,
@@ -130,6 +134,7 @@ pub struct Export<F, Z, C, A, B, R, D> {
     notifications: Vec<NotificationCopy>,
     known_devices: Vec<KnownDevice>,
     recent_confirmations: Vec<String>,
+    waiting_emails: Vec<Pending>,
     /// Kept for a year, with the id of the moderator.
     moderation_decisions: Vec<DecisionCopy>,
 }
@@ -149,7 +154,9 @@ impl<F, Z, C, A, B, R, D> Export<F, Z, C, A, B, R, D> {
             report_reliability: user.trust,
             user: Account {
                 id: user.id,
-                email: user.email,
+                email: shown_address(&user.email).to_owned(),
+                email_verified_at: user.verified_at,
+                language: user.language,
                 display_name: user.display_name,
                 role: if user.moderator { "moderator" } else { "user" },
                 kind: user.kind,
@@ -165,6 +172,7 @@ impl<F, Z, C, A, B, R, D> Export<F, Z, C, A, B, R, D> {
             administration_request: parts.administration_request,
             account_decisions: parts.account_decisions,
             admin_actions: parts.admin_actions,
+            waiting_emails: held.mails,
             dashboard: held.dashboard.and_then(|text| serde_json::from_str(&text).ok()),
             devices: devices
                 .map(|d| DeviceCopy { push_token: d.push_token, platform: d.platform })

@@ -63,6 +63,10 @@ pub enum Rule {
     /// Requests of an administration, per account, then per address.
     AdministrationRequest,
     AdministrationRequestNetwork,
+    /// Messages that somebody asks for (a forgotten password, a first link), per
+    /// address, then for an account. A mailbox has its own count, in `modules/mail`.
+    Mail,
+    MailAccount,
     /// Changes and previews of boards, per account.
     Boards,
     /// Screens with the same link: behind one address, then everywhere.
@@ -111,6 +115,8 @@ impl Rule {
             Self::ContributionTotal => (30.0, 0.5),
             Self::AdministrationRequest => (3.0, 0.02),
             Self::AdministrationRequestNetwork => (5.0, 0.05),
+            Self::Mail => (10.0, 0.2),
+            Self::MailAccount => (3.0, 0.05),
             Self::Boards => (30.0, 30.0),
             Self::Display => (60.0, 120.0),
             Self::DisplayTotal => (1_200.0, 2_400.0),
@@ -331,6 +337,8 @@ const ALL: [Rule; RULES] = [
     Rule::ContributionTotal,
     Rule::AdministrationRequest,
     Rule::AdministrationRequestNetwork,
+    Rule::Mail,
+    Rule::MailAccount,
     Rule::Boards,
     Rule::Display,
     Rule::DisplayTotal,

@@ -14,7 +14,21 @@ use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior};
 use tracing::warn;
 
-const SCHEMA_VERSION: i64 = 11;
+/// What brings a database from each version to the next, from the version 1 on.
+const MIGRATIONS: [&str; 11] = [
+    include_str!("migrate_2.sql"),
+    include_str!("migrate_3.sql"),
+    include_str!("migrate_4.sql"),
+    include_str!("migrate_5.sql"),
+    include_str!("migrate_6.sql"),
+    include_str!("migrate_7.sql"),
+    include_str!("migrate_8.sql"),
+    include_str!("migrate_9.sql"),
+    include_str!("migrate_10.sql"),
+    include_str!("migrate_11.sql"),
+    include_str!("migrate_12.sql"),
+];
+const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64 + 1;
 
 const READERS: usize = 3;
 pub const DAY_SECONDS: i64 = 86_400;
@@ -122,29 +136,9 @@ impl Database {
         make_private(path)?;
         let mut db = connect(path)?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        const TO_2: &str = include_str!("migrate_2.sql");
-        const TO_3: &str = include_str!("migrate_3.sql");
-        const TO_4: &str = include_str!("migrate_4.sql");
-        const TO_5: &str = include_str!("migrate_5.sql");
-        const TO_6: &str = include_str!("migrate_6.sql");
-        const TO_7: &str = include_str!("migrate_7.sql");
-        const TO_8: &str = include_str!("migrate_8.sql");
-        const TO_9: &str = include_str!("migrate_9.sql");
-        const TO_10: &str = include_str!("migrate_10.sql");
-        const TO_11: &str = include_str!("migrate_11.sql");
-        let scripts: &[&str] = match version {
-            0 => &[include_str!("schema.sql")],
-            1 => &[TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10, TO_11],
-            2 => &[TO_3, TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10, TO_11],
-            3 => &[TO_4, TO_5, TO_6, TO_7, TO_8, TO_9, TO_10, TO_11],
-            4 => &[TO_5, TO_6, TO_7, TO_8, TO_9, TO_10, TO_11],
-            5 => &[TO_6, TO_7, TO_8, TO_9, TO_10, TO_11],
-            6 => &[TO_7, TO_8, TO_9, TO_10, TO_11],
-            7 => &[TO_8, TO_9, TO_10, TO_11],
-            8 => &[TO_9, TO_10, TO_11],
-            9 => &[TO_10, TO_11],
-            10 => &[TO_11],
-            SCHEMA_VERSION => &[],
+        let scripts = match version {
+            0 => &[include_str!("schema.sql")][..],
+            1..=SCHEMA_VERSION => &MIGRATIONS[version as usize - 1..],
             other => return Err(anyhow::anyhow!("unknown database version {other}").into()),
         };
         if !scripts.is_empty() {

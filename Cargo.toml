@@ -31,6 +31,7 @@ hyper-util = { version = "0.1", default-features = false, features = ["http1", "
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 jiff = { version = "1", default-features = false, features = ["std", "static"] }
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "rustls-platform-verifier", "aws-lc-rs"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "json", "stream"] }
 rusqlite = { version = "0.44", features = ["bundled", "functions"] }
 rustix = { version = "1", default-features = false, features = ["std", "fs", "mm", "net", "process"] }
@@ -51,6 +52,7 @@ zstd = { version = "0.14", default-features = false }
 [dev-dependencies]
 http-body-util = "0.1"
 tempfile = "3"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tokio-tungstenite = "0.30"
 
 [lints.rust]
