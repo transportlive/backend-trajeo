@@ -71,7 +71,9 @@ async fn addresses_and_stops_are_found_together() {
     let config = bench.get("/v1/config").await.expect(200);
     let ids: Vec<&Value> =
         config["attributions"].as_array().unwrap().iter().map(|a| &a["id"]).collect();
-    assert_eq!(ids, ["network:tec", "network:stib", "network:delijn", "network:sncb", "addresses"]);
+    let networks = ["network:tec", "network:stib", "network:delijn", "network:sncb"];
+    assert_eq!(ids[..4], networks);
+    assert_eq!(ids[4..], ["addresses", "rails"]);
 }
 
 #[tokio::test]

@@ -64,6 +64,7 @@ pub const IMPORT: Import = Import {
     limits: Limits { file_bytes: 1_000_000_000, rows: 12_000_000 },
     clean_name: town,
     platform: |name| split_platform(name, &["quai", "perron", "perron/quai"]),
+    tracks: None,
 };
 
 /// Former regional companies, by the first letter of the route ids. Each

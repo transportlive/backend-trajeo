@@ -11,6 +11,7 @@ use super::source::{Limits, Source, read_table};
 use super::spill::Spill;
 use crate::core::geo::{Point5, encode_shape, simplify};
 use crate::timetable::model::{NONE, Timetable};
+use crate::timetable::rails::{Rails, unpack};
 
 const SIMPLIFY_METERS: f64 = 5.0;
 
@@ -78,4 +79,34 @@ pub(super) fn read_shapes(
         *slot = slots[*slot as usize];
     }
     Ok(index)
+}
+
+/// The ways of the trains along the rails, each found once.
+pub(super) struct RailShapes {
+    rails: Rails,
+    known: HashMap<Vec<(i32, i32)>, u32>,
+    /// By their bytes: a fast train and a slow one share their line.
+    stored: HashMap<Vec<u8>, u32>,
+}
+
+impl RailShapes {
+    pub(super) fn new(packed: &[u8], t: &Timetable) -> Result<Self> {
+        let rails = Rails::new(unpack(packed)?, t.stops.iter().map(|stop| stop.point()));
+        Ok(Self { rails, known: HashMap::new(), stored: HashMap::new() })
+    }
+
+    /// Shape of a train through some stops; `NONE` when it is not on known rails.
+    pub(super) fn shape(&mut self, stops: &[Point5], t: &mut Timetable) -> u32 {
+        let key = stops.iter().map(|p| (p.lat, p.lon)).collect();
+        *self.known.entry(key).or_insert_with(|| {
+            let Some(line) = self.rails.way(stops) else { return NONE };
+            let mut bytes = Vec::new();
+            encode_shape(&line, &mut bytes);
+            *self.stored.entry(bytes).or_insert_with_key(|bytes| {
+                t.shape_bytes.extend(bytes);
+                t.shape_ends.push(t.shape_bytes.len() as u32);
+                t.shape_ends.len() as u32 - 1
+            })
+        })
+    }
 }

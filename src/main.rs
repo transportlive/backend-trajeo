@@ -18,7 +18,7 @@ use bus_backend::modules::notifications::push::{AllSenders, ExpoSender, LogSende
 use bus_backend::modules::notifications::web::sender::WebSender;
 use bus_backend::modules::notifications::web::vapid::new_key;
 use bus_backend::modules::{addresses, admin, api_tokens, contributions};
-use bus_backend::timetable::{build, snapshot};
+use bus_backend::timetable::{build, rails, snapshot};
 use bus_backend::{jobs, router};
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
@@ -31,6 +31,7 @@ const USAGE: &str = "usage:
   bus-backend build-timetable <carrier> <gtfs.zip> <timetable.bin>
   bus-backend merge-timetables <YYYY-MM-DD> <network.bin> <timetable.bin>...
   bus-backend build-addresses <openaddress-bewal.zip> <addresses.idx>
+  bus-backend build-tracks <geosporen.geojson> <railway-tracks.bin>
   bus-backend set-moderator <account-id> [--revoke] [--confirm]
   bus-backend set-admin <account-id> [--revoke] [--confirm]
   bus-backend new-web-push-key
@@ -65,6 +66,7 @@ fn main() -> Result<()> {
             merge_timetables(day, &parts, Path::new(output))
         }
         ["build-addresses", zip, output] => build_addresses(Path::new(zip), Path::new(output)),
+        ["build-tracks", export, output] => build_tracks(Path::new(export), Path::new(output)),
         ["set-moderator", id, ref options @ ..]
             if options.iter().all(|o| ["--revoke", "--confirm"].contains(o)) =>
         {
@@ -126,6 +128,16 @@ fn merge_timetables(day: &str, parts: &[&Path], output: &Path) -> Result<()> {
         trips = network.trips.len(),
         "timetables joined"
     );
+    Ok(())
+}
+
+/// Makes the copy of the railway tracks that travels with the program, from the
+/// export of Infrabel.
+fn build_tracks(export: &Path, output: &Path) -> Result<()> {
+    let tracks = rails::from_geojson(&std::fs::read(export)?)?;
+    let packed = rails::pack(&tracks)?;
+    std::fs::write(output, &packed)?;
+    info!(tracks = tracks.len(), bytes = packed.len(), "railway tracks built");
     Ok(())
 }
 

@@ -7,6 +7,7 @@ mod check;
 pub mod days;
 pub mod model;
 pub mod naming;
+pub mod rails;
 pub mod snapshot;
 pub mod station_words;
 

@@ -35,6 +35,8 @@ pub struct Import {
     /// Splits the name of a platform into its place and its code, for the carriers
     /// that describe the platforms of a place as so many stations.
     pub platform: fn(&str) -> (&str, Option<&str>),
+    /// Tracks that the trains follow when the archive has no shapes, see `rails`.
+    pub tracks: Option<&'static [u8]>,
 }
 
 /// For the names that hold no platform.
@@ -157,5 +159,6 @@ fn content_hash(t: &Timetable) -> String {
     hash.update(bytemuck::cast_slice::<_, u8>(&t.routes));
     hash.update(bytemuck::cast_slice::<_, u8>(&t.trips));
     hash.update(bytemuck::cast_slice::<_, u8>(&t.service_bits));
+    hash.update(&t.shape_bytes[..]);
     hash.finalize()[..4].iter().map(|b| format!("{b:02x}")).collect()
 }

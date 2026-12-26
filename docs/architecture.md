@@ -72,11 +72,18 @@ A carrier implements one trait: its profile (id, name, links, licence line), its
 | `tec` | 86 MB, 180,000 trips | GTFS-realtime | measured, with trip id |
 | `stib` | 17 MB, 91,000 trips | own JSON | measured, but as "metres after stop X towards Y", without vehicle or trip id |
 | `delijn` | 142 MB, 275,000 trips, 8 million stop times | GTFS-realtime | not published: estimated |
-| `sncb` | 8 MB, 48,000 trips, no shapes, platforms known | GTFS-realtime | not published: estimated |
+| `sncb` | 8 MB, 48,000 trips, no shapes (see "Rails"), platforms known | GTFS-realtime | not published: estimated |
 
 ### Estimated positions
 
 A trip appears on the map without a measured position only when **the operator itself reports it running today** (present in its trip updates, not cancelled, with at least one time). Its place is computed between two stops from the timetable and the last known delay, along the shape, or in a straight line without one. Such a vehicle always carries the `estimated` flag, never "at stop" nor a speed, and is not written to the history. A trip known only from the timetable is never drawn.
+
+**Rails.** The SNCB publishes no shape. At import, each train is led along the tracks of Infrabel (`geosporen`, CC0) by `timetable/rails`: the shortest way through its stations, without turning round between two of them. The tracks are a file of 87 KB in the program, `config/railway-tracks.bin`: nothing is asked of Infrabel while the server runs. Known limits:
+- the real way is not published: where two lines join the same stations, the shortest one is drawn, and a diversion for works is not seen;
+- the switches are not in the data: near the end of a track, a train may go to any other one within 30 m, so the platform and the side of the track are not to be trusted;
+- beyond the border the line is straight.
+
+To take the new tracks, about once a year or when a line opens: download <https://opendata.infrabel.be/api/explore/v2.1/catalog/datasets/geosporen/exports/geojson>, run `bus-backend build-tracks <export> config/railway-tracks.bin`, change `MAGIC` in `timetable/snapshot.rs` so that the kept timetables are built again, then run the tests.
 
 ### STIB vehicles
 

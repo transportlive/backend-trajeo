@@ -90,5 +90,14 @@ pub fn attributions(networks: &[(&str, Attribution)]) -> Vec<Credit> {
             dataset_date: None,
         },
     };
-    networks.iter().map(network).chain([addresses]).collect()
+    let rails = Credit {
+        id: "rails".to_owned(),
+        attribution: Attribution {
+            text: "Voies ferrées : Infrabel – Open Data, données simplifiées".to_owned(),
+            url: "https://opendata.infrabel.be/explore/dataset/geosporen/",
+            license: "CC0 1.0",
+            dataset_date: None,
+        },
+    };
+    networks.iter().map(network).chain([addresses, rails]).collect()
 }

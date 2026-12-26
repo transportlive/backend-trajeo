@@ -193,7 +193,7 @@ Announcement {notice:Notice,since?,routeIds,stops}
 - `GET /v1/routes` -> `{version, items:[{index,id,shortName,longName,color,textColor,type,kind}]}`. Strong ETag; the app caches it by the ETag, which also changes when the shape of the answer does. `index` is valid for that `version` only.
 - `GET /v1/names?lang=` -> `{language,names:{"Namur Gare":"Namen Station"}}`: the names of stops, of destinations and of lines that the operators write otherwise in this language (`nl`, `en`, `de`, and `fr` for the names that a feed first gives without accents or in Dutch). Every other answer keeps the name of the timetable, and a client replaces it when it shows it. A name that two operators translate in two ways is left out. Strong ETag.
 - `GET /v1/routes/{id}` -> route, directions `[{directionId,headsign,shape?,stops:[...]}]` (`shape` is an encoded polyline, precision 5; null when the carrier publishes none: join the stops), active alerts, live vehicle count.
-- `GET /v1/shapes?routes=` -> `{items:[{routeId,shapes:[polyline]}]}`: every variant of 1 to 20 lines, both directions, the most used first and at most 32 for a line, to move the vehicles along their street. Empty for a carrier that publishes none; unknown lines are left out. An older server answers 404: the vehicles then go straight from one fix to the next.
+- `GET /v1/shapes?routes=` -> `{items:[{routeId,shapes:[polyline]}]}`: every variant of 1 to 20 lines, both directions, the most used first and at most 32 for a line, to move the vehicles along their street or their rails. For the trains, whose operator publishes no way, it is the shortest one on the tracks of Infrabel through the stations of the trip, straight only beyond the border. Empty for a line without any way; unknown lines are left out. An older server answers 404: the vehicles then go straight from one fix to the next.
 - `GET /v1/stops?bbox=` (at most 500; `truncated:true` when cut) and `GET /v1/stops/{id}`.
 - **One station per place**: the platforms of a carrier that have the same name, once "perron 7" or "Quai B" is taken off, and lie within 300 m of the next one, belong to one station. When the operator publishes none for the whole place, the server makes one, `<carrier>:place-<id of a member>`. `platform` then holds the "7" or the "B", and `name` no longer does. The ids of the former stations of a single platform remain valid in every path, but are not listed any more.
 - TEC names are not in capitals: `Charleroi Gare Centrale`, `Liege Place St-Lambert`. Accents are those of the operator, who leaves them out in the names of towns.
@@ -271,7 +271,7 @@ Line       {routeId,carrierId,kind,shortName,longName}
 - Accent- and typo-tolerant; understands "rue de fer 12 namur", "12 rue de fer", and French or German street names. The last word may be unfinished. `near` ranks half-typed streets by distance.
 - Stops are part of the results (`kind:"stop"`, with `stopId`). When there are enough of both, half of the list is kept for addresses and a quarter for stops, so neither kind crowds out the other.
 - Without an index on the server: 503 `unavailable`. Limit: 30 requests at once, then 120 per minute per address.
-- The licences to show are in `attributions` of `GET /v1/config`: ids `network:<carrier>` and `addresses`.
+- The licences to show are in `attributions` of `GET /v1/config`: ids `network:<carrier>`, `addresses` and `rails`.
 
 ## Time travel
 

@@ -2,7 +2,7 @@
 
 Serveur de la carte en temps réel des bus, trams, métros et trains de Belgique (TEC, STIB, De Lijn, SNCB) : positions, passages, itinéraires, retour dans le passé, comptes, favoris, notifications, affluence, photos et données ouvertes. Un seul binaire Rust, un fichier SQLite, aucun autre service.
 
-Application indépendante, sans lien avec les opérateurs. Données : LETEC, STIB-MIVB, De Lijn et SNCB-NMBS, open data ; les mentions exactes sont dans `attributions` de `GET /v1/config`.
+Application indépendante, sans lien avec les opérateurs. Données : LETEC, STIB-MIVB, De Lijn, SNCB-NMBS et Infrabel, open data ; les mentions exactes sont dans `attributions` de `GET /v1/config`.
 
 ## Démarrer
 
@@ -130,7 +130,7 @@ Noms publiés : `edge` et `sha-…` depuis `main`, `1.2.3` et `1.2` depuis une v
 - Sans `MAIL_MODE=smtp`, pas de confirmation d'adresse ni de mot de passe oublié. Une boîte pleine ou un message classé indésirable n'est pas signalé : le service ne lit pas les retours.
 - Dépôts : les données ouvertes ne relient aucune ligne ni aucun véhicule à un dépôt. Sur une vigie, un dépôt est un lieu nommé, un rayon et les lignes choisies par la personne.
 - La marche est estimée à vol d'oiseau × 1,3, aussi entre deux opérateurs. Les temps de marche que la SNCB donne entre deux gares voisines ne sont pas utilisés : presque tous valent 4 minutes, la marge déjà comptée avec un train, en plus de la marche.
-- De Lijn et la SNCB ne publient pas de positions : elles sont estimées d'après l'horaire et le dernier retard connu, et signalées comme telles.
+- De Lijn et la SNCB ne publient pas de positions : elles sont estimées d'après l'horaire et le dernier retard connu, et signalées comme telles. Les trains suivent les voies publiées par Infrabel (CC0), par le chemin le plus court entre leurs gares, et une ligne droite au-delà de la frontière.
 - La part observée des statistiques (`observedShare`) est commune à tous les opérateurs : si un seul se tait, elle ne baisse pas. Les statistiques du réseau, elles, la comptent par opérateur.
 - Les retards calculés d'après la position s'écartent de ceux de l'opérateur (médiane 15 s plus tôt, de 3 min 30 plus tôt à 3 min 9 plus tard pour 90 % des bus de l'échantillon).
 - En mode `replay`, l'horloge n'atteint jamais le lendemain : les points ne sont donc pas attribués.

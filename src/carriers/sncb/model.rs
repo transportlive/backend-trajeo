@@ -3,6 +3,7 @@
 use crate::carriers::model::{Capabilities, FeedKind, FeedSpec, Profile};
 use crate::timetable::build::{Import, Limits, whole};
 use crate::timetable::naming::{Naming, TripIds};
+use crate::timetable::rails::BELGIUM;
 
 pub static PROFILE: Profile = Profile {
     id: "sncb",
@@ -54,4 +55,5 @@ pub const IMPORT: Import = Import {
     limits: Limits { file_bytes: 400_000_000, rows: 6_000_000 },
     clean_name: str::to_owned,
     platform: whole,
+    tracks: Some(BELGIUM),
 };
