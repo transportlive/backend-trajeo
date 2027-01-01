@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail, ensure};
 use bytemuck::{Pod, Zeroable};
 
-use super::shapes::Shapes;
+use super::shapes::{RailShapes, Shapes};
 use super::source::{Source, read_table, required};
 use super::spill::Spill;
 use super::{Import, Interner, Report, sorted_by_text};
@@ -229,7 +229,7 @@ pub(super) fn read_trips(
     report.profiles = profile_index.len();
     drop(profile_index);
 
-    add_patterns(pattern_index, t);
+    add_patterns(pattern_index, import.tracks, t)?;
     if import.naming.trip_ids == TripIds::Text {
         let rank = suffixes.store(interner, t);
         trips.iter_mut().for_each(|trip| trip.low = rank[trip.low as usize]);
@@ -271,16 +271,23 @@ fn profile_of(times: &mut [RawTime]) -> Option<(u32, Vec<(u16, u16)>)> {
     Some((start, profile.collect::<Option<_>>()?))
 }
 
-fn add_patterns(index: HashMap<PatternKey, u32>, t: &mut Timetable) {
+fn add_patterns(
+    index: HashMap<PatternKey, u32>,
+    tracks: Option<&[u8]>,
+    t: &mut Timetable,
+) -> Result<()> {
     let mut patterns: Vec<(PatternKey, u32)> = index.into_iter().collect();
     patterns.sort_unstable_by_key(|(_, index)| *index);
+    let mut rails = tracks.map(|packed| RailShapes::new(packed, t)).transpose()?;
     for ((route, direction, shape, list), _) in &patterns {
         let first_stop = t.pattern_stops.len() as u32;
         let stops: Vec<Point5> = list.iter().map(|s| t.stops[s.0 as usize].point()).collect();
-        let line = match *shape {
-            NONE => stops.clone(),
-            index => t.shape(index),
+        let is_train = kind_bit(t.routes[*route as usize].kind) == TRAIN;
+        let shape = match &mut rails {
+            Some(rails) if *shape == NONE && is_train => rails.shape(&stops, t),
+            _ => *shape,
         };
+        let line = if shape == NONE { stops.clone() } else { t.shape(shape) };
         let along = Track::new(&line).project_in_order(&stops);
         t.pattern_along.extend(along.iter().map(|m| (m * 10.0).round() as u32));
         t.pattern_stops.extend(list.iter().map(|s| s.0));
@@ -288,7 +295,7 @@ fn add_patterns(index: HashMap<PatternKey, u32>, t: &mut Timetable) {
         t.pattern_rules.extend(list.iter().map(|s| s.2 as u8));
         t.patterns.push(Pattern {
             route: *route,
-            shape: *shape,
+            shape,
             first_stop,
             stop_count: list.len() as u32,
             direction: *direction,
@@ -313,4 +320,5 @@ fn add_patterns(index: HashMap<PatternKey, u32>, t: &mut Timetable) {
             t.shape_ends.len() as u32 - 1
         });
     }
+    Ok(())
 }

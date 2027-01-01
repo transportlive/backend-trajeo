@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::model::{Favorite, FavoriteKind};
 use crate::core::http::extract::parse_clock;
 use crate::core::http::{ApiError, ApiResult};
+use crate::modules::mail::model::Language;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +53,7 @@ impl FavoriteBody {
             from_minute: parse_clock(notify.from.as_deref())?,
             to_minute: parse_clock(notify.to.as_deref())?,
             created_at: 0,
+            language: Language::default(),
         })
     }
 }

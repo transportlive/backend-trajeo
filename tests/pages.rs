@@ -209,6 +209,62 @@ async fn names_of_a_feed_stay_text() {
     assert!(page.contains("\\u003c/script\\u003e"), "and given to machines");
 }
 
+/// What the web server puts in the page of a shared stop.
+#[tokio::test]
+async fn a_shared_stop_says_its_name_and_nothing_else_gets_in() {
+    let bench = site();
+    let answer = read(&bench, "/pages/preview/stop/tec%3AA").await;
+    assert_eq!(answer.status, 200);
+    assert_eq!(answer.headers["x-robots-tag"], "noindex");
+    assert!(answer.headers[header::CACHE_CONTROL].to_str().unwrap().contains("max-age=3600"));
+    let head = text(&answer);
+    assert!(head.starts_with("<title>Gare d&#39;Été"), "{head}");
+    let title = between(&head, "property=\"og:title\" content=\"", "\"")[0];
+    assert_eq!(unescaped(title), "Gare d'Été\u{a0}: prochains départs");
+    assert!(head.contains(&format!("content=\"{SITE}/share.jpg\"")));
+    assert!(!head.contains("canonical") && !head.contains("noindex"), "{head}");
+    assert_eq!(text(&read(&bench, "/pages/preview/stop/tec:A").await), head, "same stop");
+    // Neither a server without a public address nor an unknown stop invents one.
+    let local = Bench::of(&[], Clock::Fixed(now()), network("A", "B"), Registry::of(vec![&Tec]));
+    assert!(!text(&read(&local, "/pages/preview/stop/tec:A").await).contains("og:image"));
+    for unknown in ["tec:none", "%22%3E%3Cscript%3E", "A%0D%0AX-Bad:%201", "%C3%A9%F0%9F%9A%8C"] {
+        let answer = read(&bench, &format!("/pages/preview/stop/{unknown}")).await;
+        assert_eq!((answer.status.as_u16(), answer.body.len()), (404, 0), "{unknown}");
+    }
+
+    let hostile = bench_of_hostile_names();
+    let head = text(&read(&hostile, "/pages/preview/stop/tec:A").await);
+    let tags = head.matches('<').count();
+    assert_eq!(tags, text(&read(&bench, "/pages/preview/stop/tec:A").await).matches('<').count());
+    assert_eq!(head.matches("<title>").count(), 1);
+    assert!(!head.contains("<script") && !head.contains("\" onload") && !head.contains('\u{202e}'));
+    // The web server reads commands in comments.
+    assert!(!head.contains("<!--"));
+}
+
+/// The web server asks for all its visitors: names of stops made up by one of them must
+/// not take the place of the pages.
+#[tokio::test]
+async fn shared_stops_and_pages_have_allowances_of_their_own() {
+    let bench = site();
+    let web = SocketAddr::from(([172, 30, 0, 4], 1));
+    let ask = async |path: String| {
+        let request = Request::get(path).extension(ConnectInfo(web));
+        bench.send(request.body(Body::empty()).unwrap()).await.status.as_u16()
+    };
+    let mut last = 0;
+    for number in 0..700 {
+        last = ask(format!("/pages/preview/stop/tec:none-{number}")).await;
+    }
+    assert_eq!(last, 429, "names of stops are limited");
+    assert_eq!(ask("/pages/fr/nothing".to_owned()).await, 404, "pages are still answered");
+}
+
+fn bench_of_hostile_names() -> Bench {
+    let name = format!("{HOSTILE}<!--#include virtual=\"/etc/passwd\" -->");
+    bench(&[], network(&name, HOSTILE))
+}
+
 #[tokio::test]
 async fn an_address_that_changed_leads_to_the_new_one() {
     let bench = site();

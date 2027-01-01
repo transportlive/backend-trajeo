@@ -197,6 +197,18 @@ pub fn kind_bit(route_type: u32) -> u8 {
     }
 }
 
+/// The languages of the names, in the order of `NameIn::language`.
+pub const LANGUAGES: [&str; 4] = ["fr", "nl", "de", "en"];
+
+/// A name in another language: both are indexes of texts.
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+#[repr(C)]
+pub struct NameIn {
+    pub language: u32,
+    pub from: u32,
+    pub to: u32,
+}
+
 #[derive(Default)]
 pub struct Timetable {
     pub strings: Strings,
@@ -219,6 +231,8 @@ pub struct Timetable {
     /// Accent-free lower-case names, same index as `stops`: one line for each
     /// language in which the name differs.
     pub search_names: Strings,
+    /// Only the names that differ in the language.
+    pub names: Array<NameIn>,
     /// Not in the file; see `importance`.
     pub importance: OnceLock<Vec<(u8, u8)>>,
 
@@ -255,6 +269,13 @@ fn row(ends: &[u32], index: u32) -> Range<usize> {
 impl Timetable {
     pub fn text(&self, index: u32) -> &str {
         self.strings.get(index)
+    }
+
+    /// What the carriers call this place in another language, if they say it.
+    pub fn name_in(&self, language: &str, name: &str) -> Option<&str> {
+        let code = LANGUAGES.iter().position(|l| *l == language)?;
+        let mut names = self.names.iter().filter(|n| n.language as usize == code);
+        names.find(|n| self.text(n.from) == name).map(|n| self.text(n.to))
     }
 
     pub fn find_route(&self, id: &str) -> Option<u32> {
@@ -449,6 +470,7 @@ impl Timetable {
             + size_of_val(&self.routes[..])
             + size_of_val(&self.stops[..])
             + size_of_val(&self.search_names.bytes[..])
+            + size_of_val(&self.names[..])
             + size_of_val(&self.patterns[..])
             + size_of_val(&self.pattern_stops[..])
             + size_of_val(&self.pattern_sequences[..])

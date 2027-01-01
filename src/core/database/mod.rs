@@ -9,10 +9,27 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
+use rusqlite::functions::FunctionFlags;
 use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior};
+use tracing::warn;
 
-const SCHEMA_VERSION: i64 = 8;
+/// What brings a database from each version to the next, from the version 1 on.
+const MIGRATIONS: [&str; 12] = [
+    include_str!("migrate_2.sql"),
+    include_str!("migrate_3.sql"),
+    include_str!("migrate_4.sql"),
+    include_str!("migrate_5.sql"),
+    include_str!("migrate_6.sql"),
+    include_str!("migrate_7.sql"),
+    include_str!("migrate_8.sql"),
+    include_str!("migrate_9.sql"),
+    include_str!("migrate_10.sql"),
+    include_str!("migrate_11.sql"),
+    include_str!("migrate_12.sql"),
+    include_str!("migrate_13.sql"),
+];
+const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64 + 1;
 
 const READERS: usize = 3;
 pub const DAY_SECONDS: i64 = 86_400;
@@ -94,6 +111,13 @@ fn connect(path: &Path) -> Result<Connection> {
         "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;
          PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON; PRAGMA cache_size = -2000;",
     )?;
+    // The one of SQLite leaves the letters with an accent as they are.
+    db.create_scalar_function(
+        "lower_all",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |call| Ok(call.get::<String>(0)?.to_lowercase()),
+    )?;
     Ok(db)
 }
 
@@ -113,23 +137,9 @@ impl Database {
         make_private(path)?;
         let mut db = connect(path)?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        const TO_2: &str = include_str!("migrate_2.sql");
-        const TO_3: &str = include_str!("migrate_3.sql");
-        const TO_4: &str = include_str!("migrate_4.sql");
-        const TO_5: &str = include_str!("migrate_5.sql");
-        const TO_6: &str = include_str!("migrate_6.sql");
-        const TO_7: &str = include_str!("migrate_7.sql");
-        const TO_8: &str = include_str!("migrate_8.sql");
         let scripts: &[&str] = match version {
             0 => &[include_str!("schema.sql")],
-            1 => &[TO_2, TO_3, TO_4, TO_5, TO_6, TO_7, TO_8],
-            2 => &[TO_3, TO_4, TO_5, TO_6, TO_7, TO_8],
-            3 => &[TO_4, TO_5, TO_6, TO_7, TO_8],
-            4 => &[TO_5, TO_6, TO_7, TO_8],
-            5 => &[TO_6, TO_7, TO_8],
-            6 => &[TO_7, TO_8],
-            7 => &[TO_8],
-            SCHEMA_VERSION => &[],
+            1..=SCHEMA_VERSION => &MIGRATIONS[version as usize - 1..],
             other => return Err(anyhow::anyhow!("unknown database version {other}").into()),
         };
         if !scripts.is_empty() {
@@ -175,6 +185,16 @@ impl Database {
         map: fn(&Row) -> rusqlite::Result<T>,
     ) -> Result<Option<T>> {
         Ok(self.read().prepare_cached(sql)?.query_row(values, map).optional()?)
+    }
+
+    /// The same after an account was erased: it is gone all the same, and the hourly
+    /// pass tries again.
+    pub fn compact_or_warn(&self) {
+        match self.compact() {
+            Ok(true) => {}
+            Ok(false) => warn!("deleted rows stay in the journal of the database for now"),
+            Err(error) => warn!(%error, "database not compacted"),
+        }
     }
 
     /// Makes deletions final on the disk. `false` when a reader was in the way: to

@@ -1,4 +1,4 @@
-//! `/v1/routes`, `/v1/stops` and `/v1/search`.
+//! `/v1/routes`, `/v1/shapes`, `/v1/stops` and `/v1/search`.
 
 use std::sync::Arc;
 
@@ -9,8 +9,8 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
 
-use super::dto::{Choice, Language, SearchQuery, StopFilter};
-use super::response::{SearchResult, StopList};
+use super::dto::{Choice, Language, SearchQuery, ShapeFilter, StopFilter};
+use super::response::{SearchResult, ShapeList, StopList};
 use super::service;
 use crate::app::App;
 use crate::core::http::ApiResult;
@@ -21,6 +21,8 @@ pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/v1/routes", get(all_routes))
         .route("/v1/routes/{id}", get(route))
+        .route("/v1/shapes", get(shapes))
+        .route("/v1/names", get(names))
         .route("/v1/stops", get(stops))
         .route("/v1/stops/{id}", get(stop))
         .route("/v1/search", get(search))
@@ -43,12 +45,33 @@ async fn all_routes(
     cached_packed(&headers, (&tag, &form), (&app.routes_answer, &app.list_slots), list).await
 }
 
+/// The names that are not the same in a language.
+async fn names(
+    State(app): State<Arc<App>>,
+    Query(language): Query<Language>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let language = language.known();
+    let timetable = app.state().timetable.clone();
+    let tag = format!("{}-names-{language}", timetable.version);
+    let list =
+        move || serde_json::to_vec(&service::names(&timetable, language)).unwrap_or_default();
+    cached_packed(&headers, (&tag, "names"), (&app.routes_answer, &app.list_slots), list).await
+}
+
 async fn route(
     State(app): State<Arc<App>>,
     Path(id): Path<String>,
     Query(language): Query<Language>,
 ) -> ApiResult<Json<impl Serialize>> {
     service::route(&app, &id, language.get()).map(Json)
+}
+
+async fn shapes(
+    State(app): State<Arc<App>>,
+    Query(filter): Query<ShapeFilter>,
+) -> ApiResult<Json<ShapeList>> {
+    Ok(Json(service::shapes(&app.state().timetable, filter.check()?)))
 }
 
 async fn stops(

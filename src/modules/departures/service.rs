@@ -1,8 +1,10 @@
 //! Finds the next departures, with what is known of their delay.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 
 use super::announced::pair;
+use super::model::Wanted;
 use super::response::{Departure, DepartureList};
 use crate::app::App;
 use crate::core::clock::real_now;
@@ -114,14 +116,32 @@ fn announce(state: &LiveState, rows: &mut [Row], now: i64) {
     }
 }
 
-fn next_departures(state: &LiveState, platforms: &[u32], now: i64, limit: usize) -> Vec<Departure> {
+/// Keeps one row for each trip: at the first of the platforms.
+fn keep_once(rows: &mut Vec<Row>, platforms: &[u32]) {
+    let rank: HashMap<u32, usize> = platforms.iter().enumerate().map(|(i, p)| (*p, i)).collect();
+    let rank = |row: &Row| rank.get(&row.platform).copied().unwrap_or(usize::MAX);
+    rows.sort_by_key(|row| (row.trip, row.day, rank(row), row.position));
+    rows.dedup_by_key(|row| (row.trip, row.day));
+}
+
+/// Blocking: some milliseconds for a large station.
+pub fn next_departures(state: &LiveState, now: i64, wanted: &Wanted) -> Vec<Departure> {
+    let (platforms, limit) = (wanted.platforms, wanted.limit);
     let t = &state.timetable;
     let today = local_day(now);
     let mut found: Vec<Row> = Vec::new();
     for day in [today - 1, today, today + 1] {
         // Tomorrow matters only when today is not enough.
-        if day > today && found.iter().filter(|r| !r.gone).count() >= limit {
-            break;
+        if day > today {
+            let coming = found.iter().filter(|r| !r.gone);
+            let count = if wanted.is_once {
+                coming.map(|r| (r.trip, r.day)).collect::<HashSet<_>>().len()
+            } else {
+                coming.count()
+            };
+            if count >= limit {
+                break;
+            }
         }
         let trips = state.days.get(t, day);
         for &platform in platforms {
@@ -130,7 +150,8 @@ fn next_departures(state: &LiveState, platforms: &[u32], now: i64, limit: usize)
                 let position = usage.position;
                 let no_pickup =
                     t.pattern_rules[(pattern.first_stop + position) as usize] & NO_PICKUP != 0;
-                if no_pickup || position + 1 == pattern.stop_count {
+                let is_last = position + 1 == pattern.stop_count;
+                if no_pickup || is_last || !(wanted.is_line)(pattern.route) {
                     continue;
                 }
                 let is_announced = state.passages.contains_key(&(platform, pattern.route));
@@ -149,6 +170,9 @@ fn next_departures(state: &LiveState, platforms: &[u32], now: i64, limit: usize)
         announce(state, &mut found, now);
     }
     found.retain(|r| !r.gone);
+    if wanted.is_once {
+        keep_once(&mut found, platforms);
+    }
     found.sort_unstable_by_key(|r| (r.time, r.trip));
     found.truncate(limit);
     found.iter().map(|row| view(state, row)).collect()
@@ -189,7 +213,9 @@ pub async fn list(app: &App, client: &Client, id: &str, limit: usize) -> ApiResu
     }
     let now = app.clock.now();
     let work = move |_: &AtomicBool| {
-        let items = next_departures(&state, &state.timetable.boarding(stop), now, limit);
+        let platforms = state.timetable.boarding(stop);
+        let wanted = Wanted { platforms: &platforms, limit, is_line: &|_| true, is_once: false };
+        let items = next_departures(&state, now, &wanted);
         DepartureList { feed_time: state.feed_time, items }
     };
     app.list_slots.try_run(PATIENCE, work).await?.ok_or_else(ApiError::busy)

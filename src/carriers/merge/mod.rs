@@ -19,7 +19,7 @@ const DAYS_BEFORE: Day = 60;
 const DAYS_AFTER: Day = 339;
 
 /// Changes when the merge itself gives another result.
-const REVISION: u8 = 3;
+const REVISION: u8 = 4;
 
 struct Services {
     base_day: Day,
@@ -51,6 +51,11 @@ impl Merger {
         ensure!(words > 0 && part.parts.len() == 1, "not the timetable of a carrier");
         let strings = t.strings.append(&part.strings);
         t.search_names.append(&part.search_names);
+        t.names.extend(part.names.iter().map(|n| NameIn {
+            from: n.from + strings,
+            to: n.to + strings,
+            ..*n
+        }));
         let routes = t.routes.len() as u32;
         let stops = t.stops.len() as u32;
         let patterns = t.patterns.len() as u32;

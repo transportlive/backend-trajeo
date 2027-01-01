@@ -2,17 +2,48 @@
 
 use serde::Deserialize;
 
+use super::model::Kind;
 use super::passwords::is_common;
 use crate::core::http::{ApiError, ApiResult};
+use crate::core::text::is_deceptive;
+use crate::modules::mail::model::Language;
+
+/// The kinds that a person may choose alone. The others are not even words here:
+/// a request that asks for them is refused.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OwnKind {
+    #[default]
+    User,
+    Merchant,
+}
+
+impl From<OwnKind> for Kind {
+    fn from(kind: OwnKind) -> Self {
+        match kind {
+            OwnKind::User => Self::User,
+            OwnKind::Merchant => Self::Merchant,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct KindBody {
+    pub kind: OwnKind,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Registration {
+    #[serde(default)]
+    pub kind: OwnKind,
     pub email: String,
     pub password: String,
     pub display_name: String,
     pub birth_date: String,
     pub terms_version: String,
+    #[serde(default)]
+    pub language: Language,
 }
 
 #[derive(Deserialize)]
@@ -32,6 +63,7 @@ pub struct RefreshBody {
 pub struct UserPatch {
     pub display_name: Option<String>,
     pub gamification: Option<bool>,
+    pub language: Option<Language>,
     pub email: Option<String>,
     pub current_password: Option<String>,
     pub new_password: Option<String>,
@@ -46,17 +78,17 @@ pub fn clean_email(text: &str) -> Option<String> {
         && !domain.starts_with('.')
         && !domain.ends_with('.')
         && !domain.contains('@')
-        && !email.chars().any(|c| c.is_whitespace() || c.is_control());
+        && !email.chars().any(|c| c.is_whitespace() || is_deceptive(c));
     valid.then_some(email)
 }
 
 pub fn clean_name(text: &str) -> ApiResult<String> {
     let name = text.trim();
     let length = name.chars().count();
-    if (2..=30).contains(&length) && !name.chars().any(char::is_control) {
+    if (2..=30).contains(&length) && !name.contains(is_deceptive) {
         Ok(name.to_owned())
     } else {
-        Err(ApiError::bad_request("displayName must have 2 to 30 characters"))
+        Err(ApiError::bad_request("displayName must have 2 to 30 visible characters"))
     }
 }
 
@@ -82,7 +114,7 @@ mod tests {
     #[test]
     fn emails() {
         assert_eq!(clean_email(" A@Example.org ").as_deref(), Some("a@example.org"));
-        for bad in ["a", "@b.c", "a@b", "a@.c", "a b@c.d", "a@b@c.d", "a@b.c."] {
+        for bad in ["a", "@b.c", "a@b", "a@.c", "a b@c.d", "a@b@c.d", "a@b.c.", "a\u{202e}@b.c"] {
             assert!(clean_email(bad).is_none(), "{bad}");
         }
     }

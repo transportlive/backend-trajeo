@@ -7,13 +7,13 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use super::cell::Cell;
-use super::model::{Order, Period, Scope, Span, Unit};
+use super::model::{DayFilter, Order, Period, Scope, Span, Unit};
 use super::recorder::NetworkStatistics;
 pub use super::report::Subject;
 use super::report::{ReportError, Sums, caveats};
 use super::response::{
-    CarrierRange, Comparison, LineView, Navigation, PartView, PeriodView, RangeView, RankedView,
-    RankingView, Related, ReportView, hours, line_hours,
+    CarrierRange, Comparison, Glance, LineView, Navigation, PartView, PeriodView, RangeView,
+    RankedView, RankingView, Related, ReportView, hours, line_hours,
 };
 use crate::app::App;
 use crate::core::http::extract::Client;
@@ -317,6 +317,32 @@ pub async fn answer(
     let body = app.statistics_slots.try_run(PATIENCE, work).await?.ok_or_else(ApiError::busy)??;
     stats.answers.put(tag.clone(), body.clone());
     Ok(Answer { tag, is_final, body: Some(body) })
+}
+
+/// A carrier or a line over the last week that was counted; `None` when nothing is
+/// known. A single day of a line may be the work of one driver. Blocking.
+pub fn last_week(
+    app: &App,
+    carrier: Option<&str>,
+    line_id: Option<&str>,
+    stop: &AtomicBool,
+) -> ApiResult<Option<Glance>> {
+    let stats = &app.network_statistics;
+    let Some((_, last)) = stats.catalog().range() else { return Ok(None) };
+    let subject = match line_id.map(|id| line(app, id)) {
+        None => Subject::Network,
+        Some(Ok(subject)) => subject,
+        Some(Err(_)) => return Ok(None),
+    };
+    let scope = Scope { carrier: carrier.map(str::to_owned), kind: None, days: DayFilter::All };
+    let span = Span { from: last - 6, to: last };
+    let total = stats.sums(subject, &scope, span, &[], stop).map_err(failed)?.total;
+    Ok((total.days > 0).then(|| Glance {
+        demo: app.config.is_demo(),
+        from: format_day(span.from),
+        to: format_day(span.to),
+        cell: (&total.cell).into(),
+    }))
 }
 
 pub fn range(app: &App) -> RangeView {

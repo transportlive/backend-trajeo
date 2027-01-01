@@ -1,6 +1,7 @@
 //! What the modules hold about one user, besides what they describe themselves.
 
 use crate::modules::accounts::model::{Activity, User};
+use crate::modules::mail::model::Pending;
 use crate::modules::moderation::model::Decision;
 use crate::modules::notifications::model::{Device, SentNotification};
 use crate::modules::photos::model::Photo;
@@ -20,4 +21,6 @@ pub struct Holdings {
     pub dashboard: Option<String>,
     /// What a moderator decided.
     pub decisions: Vec<Decision>,
+    /// E-mails that have not left yet.
+    pub mails: Vec<Pending>,
 }

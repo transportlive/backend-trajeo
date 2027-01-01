@@ -8,6 +8,7 @@ use crate::modules::statistics::report::{Question, answer, published, zone_repor
 use crate::modules::statistics::*;
 
 mod damage;
+mod holidays;
 mod pieces;
 use std::fs;
 

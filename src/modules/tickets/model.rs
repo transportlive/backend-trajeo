@@ -114,11 +114,37 @@ mod tests {
     #[test]
     fn built_in_list_is_valid_and_expires() {
         let mut tickets = Tickets::parse(include_str!("../../../config/tickets.json")).unwrap();
+        tickets.products.retain(|p| p.valid_to.is_none());
         let count = tickets.products.len();
         tickets.products[0].valid_to = Some("2027-01-31".into());
         let day = |d| parse_iso_date(d).unwrap();
         assert_eq!(tickets.on(day("2027-01-31")).products.len(), count);
         assert_eq!(tickets.on(day("2027-02-01")).products.len(), count - 1);
+    }
+
+    /// A price of next year alone would pass for the one of today.
+    #[test]
+    fn every_kind_of_ticket_has_a_price_in_force() {
+        let tickets = Tickets::parse(include_str!("../../../config/tickets.json")).unwrap();
+        for today in ["2026-12-25", "2027-01-31", "2027-02-01"] {
+            let today = parse_iso_date(today).unwrap();
+            let on = tickets.on(today);
+            let in_force = |start: &str, network: &str| {
+                on.products.iter().any(|p| {
+                    p.name.starts_with(start)
+                        && p.network == network
+                        && parse_iso_date(&p.valid_from).unwrap() <= today
+                })
+            };
+            for network in ["Classic", "Express"] {
+                for start in ["1 voyage", "6 voyages", "1 jour", "Abonnement 12"] {
+                    assert!(in_force(start, network), "{start}, {network}");
+                }
+            }
+            for start in ["Abonnement 65", "Abonnement BIM"] {
+                assert!(in_force(start, "Express"), "{start}");
+            }
+        }
     }
 
     #[test]

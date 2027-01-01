@@ -64,6 +64,7 @@ pub fn config(app: &App) -> ServerConfig {
         feed_mode: mode,
         photos_enabled: app.config.photos_enabled,
         traffic_enabled: app.config.traffic == TrafficMode::On,
+        mail_enabled: app.post.is_on(),
         history: HistoryView {
             retention_days: app.config.history_days,
             step_seconds: STEP_SECONDS,
@@ -73,6 +74,7 @@ pub fn config(app: &App) -> ServerConfig {
         photo_license_version: app.config.photo_license_version.clone(),
         minimum_age: MINIMUM_AGE,
         map_style_url: app.config.map_style_url.clone(),
+        web_push_key: app.push.web_key().map(str::to_owned),
         attributions: attributions(&credits),
         attribution: credits.into_iter().next().map(|(_, credit)| credit),
         map: MapView { bounds: bounds(t) },

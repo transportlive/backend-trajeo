@@ -3,12 +3,13 @@
 use std::cmp::Reverse;
 
 use super::dto::AlertFilter;
-use super::response::{AlertList, AlertView, alert_view};
+use super::response::{AlertList, AlertView, Disruption, DisruptionList, alert_view};
 use crate::app::App;
 use crate::carriers::model::Alert;
 use crate::carriers::selection::Selection;
 use crate::core::clock::real_now;
 use crate::core::http::{ApiError, ApiResult};
+use crate::core::time::local_day;
 use crate::modules::vehicles::model::LiveState;
 
 pub fn alerts_where(
@@ -32,6 +33,38 @@ fn is_in(state: &LiveState, alert: &Alert, selection: &Selection) -> bool {
     let mut routes = alert.routes.iter().filter_map(|id| t.find_route(id)).peekable();
     selection.has_carrier(alert.carrier)
         && (routes.peek().is_none() || routes.any(|r| selection.has_route(t, r)))
+}
+
+/// One alert, whatever its period: the app opens it from a link.
+pub fn one(app: &App, id: &str, language: &str) -> ApiResult<AlertView> {
+    let state = app.state();
+    let alert = state.alerts.iter().find(|a| a.id == id);
+    let alert = alert.ok_or_else(|| ApiError::not_found("unknown alert"))?;
+    Ok(alert_view(alert, language, app.clock.now()))
+}
+
+/// The lines of the timetable among `ids`, in the order asked.
+pub fn disruptions(app: &App, ids: &[String]) -> DisruptionList {
+    let state = app.state();
+    let (t, now) = (&state.timetable, app.clock.now());
+    let today = local_day(now);
+    let known = ids.iter().filter_map(|id| Some((t.find_route(id)?, id)));
+    let mut lines: Vec<(u32, Disruption)> = known
+        .map(|(route, id)| (route, Disruption { route_id: id.clone(), alerts: 0, cancelled: 0 }))
+        .collect();
+    for alert in state.alerts.iter().filter(|alert| alert.is_active(now)) {
+        for (_, line) in lines.iter_mut().filter(|(_, l)| alert.routes.contains(&l.route_id)) {
+            line.alerts += 1;
+        }
+    }
+    for ((trip, day), _) in state.trips.iter().filter(|(_, trip)| trip.cancelled) {
+        let route = t.pattern_of(*trip).route;
+        for (_, line) in lines.iter_mut().filter(|(index, _)| *index == route) {
+            line.cancelled += u32::from(local_day(state.departure(*trip, *day, 0)) == today);
+        }
+    }
+    let items = lines.into_iter().map(|(_, line)| line).collect();
+    DisruptionList { feed_time: state.alerts_time, items }
 }
 
 pub fn list(app: &App, filter: &AlertFilter) -> ApiResult<AlertList> {

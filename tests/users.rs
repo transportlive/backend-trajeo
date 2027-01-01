@@ -285,6 +285,23 @@ fn files_with(dir: &std::path::Path, text: &str) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn followed_lines_speak_the_language_of_the_account() {
+    let bench = Bench::populated();
+    let anna = bench.token("anna").await;
+    let body = json!({"notify": {"alerts": true}});
+    let path = "/v1/me/favorites/route/tec:R1";
+    bench.call(Method::PUT, path, Some(&anna), Some(body)).await.expect(200);
+    let device = json!({"pushToken": "ExponentPushToken[abcdefghijklmnop]", "platform": "ios"});
+    bench.post_as(&anna, "/v1/me/devices", device).await.expect(204);
+    for language in ["nl", "en"] {
+        let body = json!({"language": language});
+        bench.call(Method::PATCH, "/v1/me", Some(&anna), Some(body)).await.expect(200);
+        let found = bench.app.store(|store| store.notifying_favorites()).await.unwrap();
+        assert_eq!(found[0].language.as_str(), language);
+    }
+}
+
+#[tokio::test]
 async fn a_deleted_account_leaves_no_trace() {
     let bench = Bench::populated_with(&[("PHOTOS_ENABLED", "true")]);
     let handle = bench.handle("tec:1-A").await;

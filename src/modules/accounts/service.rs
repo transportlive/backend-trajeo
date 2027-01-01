@@ -4,20 +4,30 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::credentials::{REFRESH_SECONDS, hash_password, token_hash, verify_password};
-use super::dto::{Credentials, Registration, UserPatch, check_password, clean_email, clean_name};
-use super::model::{Changes, Rotation, User};
+use super::dto::{Credentials, OwnKind, Registration, UserPatch, clean_email, clean_name};
+use super::model::{Changes, Kind, Rotation, User};
 use super::response::{Session, UpdatedUser, UserView};
 use crate::app::App;
 use crate::core::clock::real_now;
 use crate::core::config::MINIMUM_AGE;
-use crate::core::database::StoreError;
+use crate::core::database::{Database, StoreError};
 use crate::core::http::extract::{Client, DeviceId};
 use crate::core::http::{ApiError, ApiResult, PATIENCE};
 use crate::core::limits::rate::Rule;
 use crate::core::random::{random_id, random_token};
 use crate::core::time::{age_on, local_day, parse_iso_date};
 
-async fn hash(app: &App, password: String) -> ApiResult<String> {
+/// For the one that gives a new password by e-mail.
+pub use super::dto::check_password;
+/// For the modules whose changes are acts of an admin too.
+pub use super::repository::{close_everything, may_act, write_log};
+
+/// An address in its usual form, for the other modules.
+pub fn clean_address(text: &str) -> Option<String> {
+    clean_email(text)
+}
+
+pub async fn hash(app: &App, password: String) -> ApiResult<String> {
     let work = move |_: &AtomicBool| hash_password(&password);
     let done = app.password_slots.try_run(PATIENCE, work).await?;
     done.ok_or_else(ApiError::busy)?.map_err(ApiError::internal)
@@ -43,11 +53,43 @@ pub async fn confirm(
     // owner.
     let key = format!("{}|{}", user.id, client.site);
     app.limiter.check(Rule::Password, &key).map_err(ApiError::rate_limited)?;
+    // And from anywhere, for this session: the failure that uses up the count ends it.
+    // The owner who signs in again has another one, which a thief cannot use up.
+    let total = attempts_key(user);
+    app.limiter.check(Rule::PasswordTotal, &total).map_err(ApiError::rate_limited)?;
     if !verify(app, password, Some(user.password.clone())).await? {
+        note_refusal(app, user).await?;
         return Err(refused());
     }
     app.limiter.refund(Rule::Password, &key);
+    app.limiter.refund(Rule::PasswordTotal, &total);
     Ok(())
+}
+
+fn attempts_key(user: &User) -> String {
+    format!("{}|{}", user.id, user.session.as_deref().unwrap_or_default())
+}
+
+/// The failure that uses up the count also ends its session: it is more likely a stolen
+/// one than its owner, who signs in again.
+async fn note_refusal(app: &App, user: &User) -> ApiResult<()> {
+    let is_last = app.limiter.ready(Rule::PasswordTotal, &attempts_key(user)).is_err();
+    if is_last {
+        tracing::warn!(account = user.id, "too many wrong passwords in a session: it is ended");
+    }
+    let ended = user.session.clone().filter(|_| is_last);
+    let (id, is_admin) = (user.id.clone(), user.kind == Kind::Admin);
+    let work = move |s: &Database| {
+        if is_admin {
+            s.log_refused_password(&id, real_now())?;
+        }
+        ended.map_or(Ok(()), |session| s.end_session(&id, &session))
+    };
+    Ok(app.store(work).await?)
+}
+
+fn suspended() -> ApiError {
+    ApiError::denied("suspended", "this account is suspended")
 }
 
 fn session(app: &App, user: &User, id: &str, refresh: &str) -> ApiResult<Session> {
@@ -55,12 +97,15 @@ fn session(app: &App, user: &User, id: &str, refresh: &str) -> ApiResult<Session
     Ok(Session::new(user, access, refresh))
 }
 
-async fn open_session(app: &App, user: &User) -> ApiResult<Session> {
+pub async fn open_session(app: &App, user: &User) -> ApiResult<Session> {
     let (refresh, session_id) = (random_token(), random_id());
     let (hash, id, family) = (token_hash(&refresh), user.id.clone(), session_id.clone());
     let now = real_now();
-    app.store(move |s| s.add_refresh_token(&hash, &id, &family, now + REFRESH_SECONDS, now))
-        .await?;
+    let work =
+        move |s: &Database| s.add_refresh_token(&hash, &id, &family, now + REFRESH_SECONDS, now);
+    if !app.store(work).await? {
+        return Err(suspended());
+    }
     session(app, user, &session_id, &refresh)
 }
 
@@ -69,7 +114,7 @@ fn device_hash(app: &App, user: &User, device: &str) -> [u8; 16] {
 }
 
 /// This device will still be let in while others guess the password.
-async fn remember_device(app: &App, user: &User, device: DeviceId) -> ApiResult<()> {
+pub async fn remember_device(app: &App, user: &User, device: DeviceId) -> ApiResult<()> {
     let Some(device) = device.0 else { return Ok(()) };
     let (hash, id) = (device_hash(app, user, &device), user.id.clone());
     Ok(app.store(move |s| s.remember_device(&id, &hash, local_day(real_now()))).await?)
@@ -114,14 +159,21 @@ pub async fn register(
         password: hash(app, body.password).await?,
         display_name,
         moderator: false,
+        kind: body.kind.into(),
+        suspended_at: None,
         created_at: now,
         terms_version: body.terms_version,
         terms_accepted_at: now,
         gamification: true,
         trust: 1.0,
+        language: body.language,
+        verified_at: None,
+        session: None,
     };
     let row = user.clone();
-    match app.store(move |s| s.create_user(&row, local_day(now))).await {
+    // Many accounts from one place: they are made, and their owners ask for the link.
+    let asks_proof = client.check(app, Rule::MailProof).is_ok();
+    match app.store(move |s| s.create_user(&row, local_day(now), asks_proof)).await {
         Ok(()) => {
             remember_device(app, &user, device).await?;
             open_session(app, &user).await
@@ -180,6 +232,10 @@ pub async fn login(
         app.limiter.refund(Rule::AccountTotal, &email);
     }
     let user = user.ok_or_else(ApiError::wrong_credentials)?;
+    // Only to who knows the password: a guess learns nothing.
+    if user.suspended_at.is_some() {
+        return Err(suspended());
+    }
     remember_device(app, &user, device).await?;
     open_session(app, &user).await
 }
@@ -193,7 +249,8 @@ pub async fn refresh(app: &App, client: &Client, token: &str) -> ApiResult<Sessi
     let found = app
         .store(move |s| match s.rotate_refresh_token(&old, &new, now + REFRESH_SECONDS, now)? {
             Rotation::Done { user_id, session } => {
-                Ok(s.user(&user_id)?.map(|user| (user, session)))
+                let user = s.user(&user_id)?.filter(|user| user.suspended_at.is_none());
+                Ok(user.map(|user| (user, session)))
             }
             Rotation::Reused => {
                 tracing::warn!("a refresh token was used twice: session revoked");
@@ -215,6 +272,7 @@ pub async fn logout(app: &App, client: &Client, token: &str) -> ApiResult<()> {
 pub async fn update(
     app: &App,
     client: &Client,
+    device: DeviceId,
     user: User,
     body: UserPatch,
 ) -> ApiResult<UpdatedUser> {
@@ -234,6 +292,9 @@ pub async fn update(
     }
     if email.is_some() {
         check_email_probes(app, client)?;
+        // Each one writes to an address that anybody may have typed.
+        client.check(app, Rule::MailProof)?;
+        app.limiter.check(Rule::AddressChange, &user.id).map_err(ApiError::rate_limited)?;
     }
     let password = match body.new_password {
         Some(password) => Some(hash(app, password).await?),
@@ -241,14 +302,41 @@ pub async fn update(
     };
     let is_new_password = password.is_some();
     // Only what was asked for: another change can happen meanwhile.
-    let changes = Changes { email, display_name, gamification: body.gamification, password };
+    let changes = Changes {
+        email,
+        display_name,
+        gamification: body.gamification,
+        language: body.language,
+        password,
+    };
     let id = user.id;
-    let user = match app.store(move |s| s.update_user(&id, &changes)).await {
+    let user = match app.store(move |s| s.update_user(&id, &changes, real_now())).await {
         Ok(user) => user.ok_or_else(ApiError::unauthorized)?,
         Err(StoreError::Conflict) => return Err(email_taken(app, client)),
         Err(error) => return Err(error.into()),
     };
     // The one who knew the password stays signed in, with new tokens.
-    let session = if is_new_password { Some(open_session(app, &user).await?) } else { None };
+    let session = if is_new_password {
+        remember_device(app, &user, device).await?;
+        Some(open_session(app, &user).await?)
+    } else {
+        None
+    };
     Ok(UpdatedUser { user: UserView::from(&user), session })
+}
+
+/// A person goes from one to the other of the kinds that need nobody. The boards of
+/// a merchant must be deleted first: they would stay without anyone to see them.
+pub async fn choose_kind(app: &App, user: User, kind: OwnKind) -> ApiResult<UserView> {
+    let (id, kind) = (user.id.clone(), Kind::from(kind));
+    let is_changed = app.store(move |s| s.choose_kind(&id, kind)).await?;
+    if !is_changed {
+        return Err(match user.kind {
+            Kind::User | Kind::Merchant => {
+                ApiError::conflict("boards_left", "delete the boards of the account first")
+            }
+            _ => ApiError::forbidden("only an admin changes this kind of account"),
+        });
+    }
+    Ok(UserView::from(&User { kind, ..user }))
 }

@@ -50,6 +50,7 @@ pub fn page(l: Language, town: &Town, f: TownFacts, today: Day) -> Document {
         time(l, today)
     );
     body += &app_button(
+        l,
         "/",
         l.of("Ouvrir la carte en direct", "Open de live kaart", "Open the live map"),
     );

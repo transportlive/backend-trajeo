@@ -20,6 +20,9 @@ pub enum Rule {
     /// Any request for a page of the site: the web server asks for all its visitors,
     /// from one address. The proxy in front limits each of them.
     Pages,
+    /// The same for the names of shared stops, which anyone can ask for at random: they
+    /// must not take the place of the pages.
+    Previews,
     Search,
     /// Next departures: a screen asks again for each of its stops.
     Departures,
@@ -44,6 +47,8 @@ pub enum Rule {
     KnownDevice,
     /// Password checks of a signed-in user.
     Password,
+    /// The same from anywhere.
+    PasswordTotal,
     /// Attempts to use an email that already has an account, per address.
     TakenEmail,
     Refresh,
@@ -58,6 +63,28 @@ pub enum Rule {
     /// The same for a block of neighbours, see `truncated`.
     ContributionBlock,
     ContributionTotal,
+    /// Requests of an administration, per account, then per address.
+    AdministrationRequest,
+    AdministrationRequestNetwork,
+    /// Messages that somebody asks for: a forgotten password per address, the link of an
+    /// address again per account. A mailbox has its own count, in `modules/mail`.
+    Mail,
+    MailAccount,
+    /// First links, for new accounts and new addresses, per address: many accounts made
+    /// from one place must not use up those of everybody.
+    MailProof,
+    /// Changes of address of one account.
+    AddressChange,
+    /// Changes and previews of boards, per account.
+    Boards,
+    /// Screens with the same link: behind one address, then everywhere.
+    Display,
+    DisplayTotal,
+    /// Codes asked for by televisions, per address.
+    TelevisionCode,
+    /// Codes typed that no television shows, per account, then per address.
+    TelevisionGuess,
+    TelevisionGuessNetwork,
     Download,
     /// Bytes of socket snapshots sent to one address.
     Snapshot,
@@ -71,6 +98,7 @@ impl Rule {
             Self::General => (120.0, 300.0),
             Self::Site => (3_000.0, 9_000.0),
             Self::Pages => (600.0, 1_800.0),
+            Self::Previews => (300.0, 900.0),
             Self::Search | Self::Geocode => (30.0, 120.0),
             Self::Departures => (60.0, 150.0),
             Self::Plan => (10.0, 30.0),
@@ -82,6 +110,7 @@ impl Rule {
             Self::Credentials => (20.0, 10.0),
             Self::Account | Self::Password => (5.0, 1.0),
             Self::AccountTotal => (100.0, 1.0),
+            Self::PasswordTotal => (20.0, 0.2),
             Self::KnownDevice => (10.0, 2.0),
             Self::TakenEmail => (5.0, 0.1),
             Self::Refresh => (60.0, 60.0),
@@ -93,6 +122,19 @@ impl Rule {
             Self::Contribution => (3.0, 0.05),
             Self::ContributionBlock => (4.0, 4.0 / 60.0),
             Self::ContributionTotal => (30.0, 0.5),
+            Self::AdministrationRequest => (3.0, 0.02),
+            Self::AdministrationRequestNetwork => (5.0, 0.05),
+            Self::Mail => (10.0, 0.02),
+            Self::MailAccount => (3.0, 0.05),
+            Self::MailProof => (10.0, 0.01),
+            // Three, then two a day.
+            Self::AddressChange => (3.0, 2.0 / 1_440.0),
+            Self::Boards => (30.0, 30.0),
+            Self::Display => (60.0, 120.0),
+            Self::DisplayTotal => (1_200.0, 2_400.0),
+            Self::TelevisionCode => (20.0, 3.0),
+            Self::TelevisionGuess => (10.0, 1.0),
+            Self::TelevisionGuessNetwork => (30.0, 5.0),
             Self::Download => (10.0, 5.0),
             Self::Snapshot => (16e6, 60e6),
         }
@@ -193,7 +235,7 @@ pub struct Limiter {
 
 impl Limiter {
     pub fn new(factor: f64) -> Self {
-        Self { seed: RandomState::new(), tables: Default::default(), factor }
+        Self { seed: RandomState::new(), tables: std::array::from_fn(|_| Mutex::default()), factor }
     }
 
     fn limits(&self, rule: Rule) -> (f64, f64) {
@@ -280,6 +322,7 @@ const ALL: [Rule; RULES] = [
     Rule::General,
     Rule::Site,
     Rule::Pages,
+    Rule::Previews,
     Rule::Search,
     Rule::Departures,
     Rule::Geocode,
@@ -294,6 +337,7 @@ const ALL: [Rule; RULES] = [
     Rule::AccountTotal,
     Rule::KnownDevice,
     Rule::Password,
+    Rule::PasswordTotal,
     Rule::TakenEmail,
     Rule::Refresh,
     Rule::Report,
@@ -304,6 +348,18 @@ const ALL: [Rule; RULES] = [
     Rule::Contribution,
     Rule::ContributionBlock,
     Rule::ContributionTotal,
+    Rule::AdministrationRequest,
+    Rule::AdministrationRequestNetwork,
+    Rule::Mail,
+    Rule::MailAccount,
+    Rule::MailProof,
+    Rule::AddressChange,
+    Rule::Boards,
+    Rule::Display,
+    Rule::DisplayTotal,
+    Rule::TelevisionCode,
+    Rule::TelevisionGuess,
+    Rule::TelevisionGuessNetwork,
     Rule::Download,
     Rule::Snapshot,
 ];
@@ -368,111 +424,4 @@ impl SocketCount {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use super::*;
-
-    fn check_at(limiter: &Limiter, rule: Rule, key: &str, now: Instant) -> Result<(), u64> {
-        limiter.take_at(rule, key, 1.0, 1.0, now)
-    }
-
-    #[test]
-    fn burst_then_refill() {
-        let limiter = Limiter::new(1.0);
-        let start = Instant::now();
-        for _ in 0..5 {
-            assert!(check_at(&limiter, Rule::Account, "a", start).is_ok());
-        }
-        assert_eq!(check_at(&limiter, Rule::Account, "a", start), Err(60));
-        assert!(check_at(&limiter, Rule::Account, "b", start).is_ok(), "keys are independent");
-        assert!(check_at(&limiter, Rule::Plan, "a", start).is_ok(), "rules too");
-        let later = start + Duration::from_secs(61);
-        assert!(check_at(&limiter, Rule::Account, "a", later).is_ok());
-    }
-
-    #[test]
-    fn rules_are_listed_in_order() {
-        assert!(ALL.iter().enumerate().all(|(index, rule)| *rule as usize == index));
-    }
-
-    #[test]
-    fn a_refund_never_exceeds_the_burst() {
-        let limiter = Limiter::new(1.0);
-        for _ in 0..50 {
-            limiter.refund(Rule::Account, "a");
-        }
-        assert_eq!((0..50).filter(|_| limiter.check(Rule::Account, "a").is_ok()).count(), 5);
-        limiter.charge(Rule::Snapshot, "a", 17e6);
-        assert!(limiter.ready(Rule::Snapshot, "a").is_err());
-        assert!(limiter.ready(Rule::Snapshot, "b").is_ok());
-    }
-
-    #[test]
-    fn a_full_table_is_bounded_and_keeps_its_limits() {
-        let limiter = Limiter::new(1.0);
-        let start = Instant::now();
-        while check_at(&limiter, Rule::Account, "victim", start).is_ok() {}
-        for i in 0..300_000 {
-            let _ = check_at(&limiter, Rule::Account, &i.to_string(), start);
-        }
-        assert_eq!(limiter.table(Rule::Account).len(), SETS * WAYS);
-        assert!(check_at(&limiter, Rule::Account, "victim", start).is_err(), "still limited");
-        // Clients who have all used most of their allowance keep their place:
-        // the next ones share a budget instead of being free.
-        for i in 300_000..420_000 {
-            for _ in 0..4 {
-                let _ = check_at(&limiter, Rule::Account, &i.to_string(), start);
-            }
-        }
-        let accepted = (0..200_000)
-            .filter(|i| check_at(&limiter, Rule::Account, &format!("late {i}"), start).is_ok())
-            .count();
-        assert!(accepted <= SETS + SHARED * 5 * SHARED_FACTOR as usize, "{accepted}");
-        // Idle clients are forgotten.
-        let mut table = limiter.table(Rule::Account);
-        table.sweep(5.0, 1.0 / 60.0, start + Duration::from_secs(600));
-        assert_eq!((table.len(), table.shared.len()), (0, 0));
-    }
-
-    #[test]
-    fn a_site_has_four_times_the_allowance() {
-        let limiter = Limiter::new(1.0);
-        let taken = (0..100).filter(|_| limiter.check_site(Rule::Zone, "s").is_ok()).count();
-        assert_eq!(taken, 100);
-        assert_eq!((0..100).filter(|_| limiter.check_site(Rule::Zone, "s").is_ok()).count(), 20);
-        assert!(limiter.check(Rule::Zone, "s").is_ok(), "not the bucket of an address");
-    }
-
-    /// F12: a flood of addresses leaves room for the others.
-    #[test]
-    fn a_full_table_still_welcomes_newcomers() {
-        let limiter = Limiter::new(1.0);
-        let start = Instant::now();
-        for i in 0..600_000 {
-            let _ = check_at(&limiter, Rule::Account, &i.to_string(), start);
-        }
-        let refused = (0..2_000)
-            .filter(|i| check_at(&limiter, Rule::Account, &format!("new {i}"), start).is_err())
-            .count();
-        assert_eq!(refused, 0);
-    }
-
-    #[test]
-    fn addresses() {
-        let v6: IpAddr = "2a02:a03f:1234:5678:9abc::1".parse().unwrap();
-        assert_eq!(network(v6), "2a02:a03f:1234:5678::");
-        assert_eq!(site(v6), "2a02:a03f:1234::");
-        assert_eq!(truncated(v6), "2a02:a03f:1234::");
-        assert_eq!(truncated("::ffff:81.240.10.77".parse().unwrap()), "81.240.10.0");
-        assert_eq!(site("81.240.10.77".parse().unwrap()), "81.240.10.77");
-    }
-
-    #[test]
-    fn socket_count() {
-        let sockets = SocketCount::default();
-        assert!(sockets.enter("a", 1) && !sockets.enter("a", 1));
-        sockets.leave("a");
-        assert!(sockets.enter("a", 1));
-    }
-}
+mod tests;

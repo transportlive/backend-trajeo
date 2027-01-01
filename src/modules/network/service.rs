@@ -1,6 +1,6 @@
 //! Reads routes and stops in the timetable of the live state.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -8,7 +8,8 @@ use serde::Serialize;
 
 use super::dto::StopArea;
 use super::response::{
-    DirectionView, RouteDetail, RouteList, RouteView, SearchResult, StopDetail, StopList, StopView,
+    DirectionView, NameList, RouteDetail, RouteList, RouteShapes, RouteView, SearchResult,
+    ShapeList, StopDetail, StopList, StopView,
 };
 use super::search::search as find;
 use crate::app::App;
@@ -21,7 +22,7 @@ use crate::core::http::{ApiError, ApiResult, PATIENCE};
 use crate::core::limits::rate::Rule;
 use crate::modules::alerts::service::alerts_where;
 use crate::timetable::Timetable;
-use crate::timetable::model::{NONE, Pattern};
+use crate::timetable::model::{LANGUAGES, NONE, Pattern};
 
 pub fn route_view(t: &Timetable, carriers: &Registry, index: u32) -> RouteView {
     let route = &t.routes[index as usize];
@@ -61,6 +62,22 @@ pub fn routes<'a>(t: &'a Timetable, carriers: &Registry, wanted: &Selection) -> 
     let all = (0..t.routes.len() as u32).filter(|r| wanted.has_route(t, *r));
     let items = all.map(|i| route_view(t, carriers, i)).collect();
     RouteList { version: &t.version, items }
+}
+
+/// Two carriers may call by two names what has only one in the first language: it
+/// keeps that one.
+pub fn names<'a>(t: &'a Timetable, language: &'static str) -> NameList<'a> {
+    let mut found: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    let is_wanted = |code: u32| LANGUAGES.get(code as usize) == Some(&language);
+    for name in t.names.iter().filter(|n| is_wanted(n.language)) {
+        let to = t.text(name.to);
+        let kept = found.entry(t.text(name.from)).or_insert(Some(to));
+        if *kept != Some(to) {
+            *kept = None;
+        }
+    }
+    let names = found.into_iter().filter_map(|(from, to)| Some((from, to?))).collect();
+    NameList { language, names }
 }
 
 pub fn route(app: &App, id: &str, language: &str) -> ApiResult<impl Serialize + use<>> {
@@ -107,6 +124,32 @@ pub fn route(app: &App, id: &str, language: &str) -> ApiResult<impl Serialize + 
         alerts: alerts_where(&state, now, language, |a| a.routes.iter().any(|r| r == id)),
         live_vehicles: state.vehicles.iter().filter(|v| v.route == index).count(),
     })
+}
+
+/// Variants of a line that are sent: a few lines have dozens, for a trip or two each.
+const MAX_SHAPES: usize = 32;
+
+/// Every way that the vehicles of these lines take, to draw them on their street.
+/// Unknown lines are left out.
+pub fn shapes(t: &Timetable, ids: Vec<String>) -> ShapeList {
+    let wanted: BTreeMap<u32, String> =
+        ids.into_iter().filter_map(|id| Some((t.find_route(&id)?, id))).collect();
+    let mut trips: BTreeMap<u32, BTreeMap<u32, u32>> = BTreeMap::new();
+    for pattern in t.patterns.iter().filter(|p| p.is_straight == 0) {
+        if wanted.contains_key(&pattern.route) {
+            *trips.entry(pattern.route).or_default().entry(pattern.shape).or_default() +=
+                pattern.trip_count;
+        }
+    }
+    let items = wanted.into_iter().map(|(route, route_id)| {
+        let mut ways: Vec<(u32, u32)> =
+            trips.remove(&route).unwrap_or_default().into_iter().collect();
+        ways.sort_unstable_by_key(|&(shape, count)| (std::cmp::Reverse(count), shape));
+        ways.truncate(MAX_SHAPES);
+        let shapes = ways.iter().map(|&(shape, _)| encode_polyline(&t.shape(shape))).collect();
+        RouteShapes { route_id, shapes }
+    });
+    ShapeList { items: items.collect() }
 }
 
 const MAX_STOPS: usize = 500;

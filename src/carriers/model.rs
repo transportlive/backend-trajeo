@@ -184,10 +184,27 @@ pub const PLAUSIBLE_DELAY: std::ops::RangeInclusive<i32> = -1_800..=10_800;
 pub struct Localized(pub Arc<[(String, String)]>);
 
 impl Localized {
+    fn find(&self, language: &str) -> Option<&(String, String)> {
+        // Some write "nl-BE".
+        let is_it = |l: &str| l == language || l.split(['-', '_']).next() == Some(language);
+        self.0.iter().find(|(l, _)| is_it(l))
+    }
+
+    fn best(&self, language: &str) -> Option<&(String, String)> {
+        self.find(language).or_else(|| self.find("fr")).or(self.0.first())
+    }
+
     /// Text in the wanted language, else French, else the first one.
     pub fn get(&self, language: &str) -> &str {
-        let find = |wanted: &str| self.0.iter().find(|(l, _)| l == wanted);
-        find(language).or_else(|| find("fr")).or(self.0.first()).map_or("", |(_, text)| text)
+        self.best(language).map_or("", |(_, text)| text)
+    }
+
+    /// The language of the text that `get` gives, when the operator tells it.
+    pub fn language(&self, wanted: &str) -> Option<String> {
+        let (language, _) = self.best(wanted)?;
+        let code = language.split(['-', '_']).next().unwrap_or_default();
+        let is_code = code.len() == 2 && code.bytes().all(|b| b.is_ascii_alphabetic());
+        is_code.then(|| code.to_ascii_lowercase())
     }
 }
 

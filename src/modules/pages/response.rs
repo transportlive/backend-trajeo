@@ -36,7 +36,7 @@ static POLICY: LazyLock<String> = LazyLock::new(|| {
 });
 
 /// Cut at a word, for the results of a search.
-fn shortened(text: &str, most: usize) -> String {
+pub fn shortened(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
         return text.to_owned();
     }
@@ -65,7 +65,9 @@ fn head(d: &Document, site: &Site, is_indexed: bool) -> String {
         for (language, path) in &d.alternates {
             out += &link(language.code(), path);
             if *language == Language::En {
-                out += &link("x-default", path);
+                // The map itself is the page of everyone: it speaks the three languages.
+                let is_first = path == "/en/";
+                out += &link("x-default", if is_first { "/" } else { path });
             }
         }
         let l = d.language;
@@ -138,8 +140,8 @@ fn footer(d: &Document, site: &Site) -> String {
         "<footer>{updated}<p>{}</p><nav aria-label=\"{}\"><ul>{}{project}<li>{}</li></ul></nav></footer>",
         l.of(
             format!("{APP_NAME} est un service indépendant, non affilié aux transporteurs. Les horaires sont donnés sans garantie."),
-            format!("{APP_NAME} is een onafhankelijke dienst, niet verbonden met de vervoerders. De dienstregeling is zonder garantie. De app zelf bestaat voorlopig alleen in het Frans."),
-            format!("{APP_NAME} is an independent service, not affiliated with the operators. Times come without guarantee. The app itself is in French only for now."),
+            format!("{APP_NAME} is een onafhankelijke dienst, niet verbonden met de vervoerders. De dienstregeling is zonder garantie."),
+            format!("{APP_NAME} is an independent service, not affiliated with the operators. Times come without guarantee."),
         ),
         l.of("Pages", "Pagina’s", "Pages"),
         links.collect::<String>(),
@@ -226,7 +228,7 @@ pub fn missing(l: Language, is_gone: bool, site: &Site) -> Response {
         trail: Vec::new(),
         is_indexed: false,
         updated: None,
-        body: format!("<h1>{title}</h1><p>{text}</p>{}", views::app_button("/", button)),
+        body: format!("<h1>{title}</h1><p>{text}</p>{}", views::app_button(l, "/", button)),
         data: Vec::new(),
     };
     // No address of its own: nothing must say that this is the first page.

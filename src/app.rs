@@ -23,8 +23,11 @@ use crate::core::limits::slots::Slots;
 use crate::modules::accounts::credentials::Tokens;
 use crate::modules::addresses::AddressBook;
 use crate::modules::api_tokens::usage::Meter;
+use crate::modules::boards::screens::{Displays, Shared};
+use crate::modules::boards::televisions::codes::Codes;
 use crate::modules::detours::Detours;
 use crate::modules::history::recorder::History;
+use crate::modules::mail::service::Post;
 use crate::modules::network::search::SearchIndex;
 use crate::modules::network_statistics::NetworkStatistics;
 use crate::modules::notifications::push::PushSender;
@@ -52,7 +55,9 @@ pub struct App {
     pub detours: Detours,
     pub network_statistics: NetworkStatistics,
     pub traffic: Traffic,
-    pub tokens: Tokens,
+    pub tokens: Arc<Tokens>,
+    /// The e-mails.
+    pub post: Post,
     /// What the holders of API tokens use.
     pub api_meter: Meter,
     pub push: Box<dyn PushSender>,
@@ -78,6 +83,13 @@ pub struct App {
     pub statistics_slots: Slots,
     /// Lists built from the whole timetable: lines, departures of a large station.
     pub list_slots: Slots,
+    /// Boards of the screens, apart from what the app asks for.
+    pub board_slots: Slots,
+    pub board_answers: Shared,
+    /// The screens that are on.
+    pub displays: Displays,
+    /// The televisions that show a code.
+    pub television_codes: Codes,
     /// Reads every name of the network: some milliseconds of work.
     pub search_slots: Slots,
     pub search_index: SearchIndex,
@@ -138,7 +150,8 @@ impl App {
                 (!config.is_demo()).then(|| recorded.join("traffic")).as_deref(),
             )?,
             punctuality: PunctualityBook::default(),
-            tokens: Tokens::new(&config.jwt_secret.0)?,
+            tokens: Arc::new(Tokens::new(&config.jwt_secret.0)?),
+            post: Post::open(&config, &database)?,
             api_meter: Meter::default(),
             push,
             sockets: AtomicUsize::new(0),
@@ -154,6 +167,10 @@ impl App {
             uploads: Semaphore::new(8),
             statistics_slots: Slots::new(1),
             list_slots: Slots::new(2),
+            board_slots: Slots::new(1),
+            board_answers: Shared::default(),
+            displays: Displays::default(),
+            television_codes: Codes::default(),
             search_slots: Slots::new(2),
             search_index: SearchIndex::default(),
             zone_cache: ZoneCache::default(),

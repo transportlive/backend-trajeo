@@ -18,13 +18,14 @@ fn token_row(r: &Row) -> rusqlite::Result<ApiToken> {
 }
 
 impl Database {
-    /// `false` when the user already has `MAX_TOKENS` that work.
+    /// `false` when the user already has `MAX_TOKENS` that work, or was suspended.
     pub fn add_api_token(&self, user_id: &str, hash: &[u8], token: &ApiToken) -> Result<bool> {
         // One statement: two requests at once cannot both take the last place.
         let added = self.write().execute(
             "INSERT INTO api_tokens (id, user_id, hash, prefix, name, created_at, expires_at)
              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
-             WHERE (SELECT COUNT(*) FROM api_tokens WHERE user_id = ?2 AND expires_at > ?6) < ?8",
+             WHERE (SELECT COUNT(*) FROM api_tokens WHERE user_id = ?2 AND expires_at > ?6) < ?8
+               AND EXISTS (SELECT 1 FROM users WHERE id = ?2 AND suspended_at IS NULL)",
             params![
                 token.id,
                 user_id,
@@ -51,7 +52,8 @@ impl Database {
     /// Whose token it is, if it still works.
     pub fn api_access(&self, hash: &[u8], now: i64) -> Result<Option<DataAccess>> {
         let sql = "SELECT id, user_id, last_used_day FROM api_tokens
-                   WHERE hash = ?1 AND expires_at > ?2";
+                   WHERE hash = ?1 AND expires_at > ?2 AND EXISTS
+                     (SELECT 1 FROM users WHERE id = user_id AND suspended_at IS NULL)";
         self.one(sql, &[&hash, &now], |r| {
             Ok(DataAccess { token_id: r.get(0)?, user_id: r.get(1)?, last_used: r.get(2)? })
         })

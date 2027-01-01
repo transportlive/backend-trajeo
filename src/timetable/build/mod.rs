@@ -2,6 +2,7 @@
 //! Runs as a separate short process, so its memory peak never reaches the server.
 //! `carriers::merge` then joins the parts and finds the walks between stops.
 
+mod names;
 mod network;
 mod places;
 mod services;
@@ -34,6 +35,8 @@ pub struct Import {
     /// Splits the name of a platform into its place and its code, for the carriers
     /// that describe the platforms of a place as so many stations.
     pub platform: fn(&str) -> (&str, Option<&str>),
+    /// Tracks that the trains follow when the archive has no shapes, see `rails`.
+    pub tracks: Option<&'static [u8]>,
 }
 
 /// For the names that hold no platform.
@@ -122,6 +125,7 @@ pub fn build(
 
     let routes = network::read_routes(source, import, &mut interner, &mut t)?;
     let stops = network::read_stops(source, import, &mut interner, &mut t)?;
+    names::read_names(source, import, &mut interner, &mut t, &stops)?;
     let shapes = shapes::read_shapes(source, limits, spill, &mut t, &mut report)?;
     let known = trips::Known { routes, services: services.index, stops, shapes };
     trips::read_trips(source, import, spill, known, (&mut interner, &mut t, &mut report))?;
@@ -155,5 +159,6 @@ fn content_hash(t: &Timetable) -> String {
     hash.update(bytemuck::cast_slice::<_, u8>(&t.routes));
     hash.update(bytemuck::cast_slice::<_, u8>(&t.trips));
     hash.update(bytemuck::cast_slice::<_, u8>(&t.service_bits));
+    hash.update(&t.shape_bytes[..]);
     hash.finalize()[..4].iter().map(|b| format!("{b:02x}")).collect()
 }

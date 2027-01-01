@@ -10,7 +10,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, header};
 use bus_backend::core::clock::{Clock, real_now};
 use bus_backend::core::time::{Day, local_time_on, parse_iso_date, service_origin};
-use bus_backend::modules::accounts::model::User;
+use bus_backend::modules::accounts::model::{Kind, User};
 use bus_backend::modules::addresses::build::from_csv;
 use bus_backend::modules::history::block::{Frame, Point};
 use bus_backend::modules::photos::model::{Notice, Photo, PhotoStatus};
@@ -326,13 +326,18 @@ async fn every_network_is_heard_first() {
                 password: String::new(),
                 display_name: "a".into(),
                 moderator: false,
+                kind: Kind::User,
+                suspended_at: None,
                 created_at: time,
                 terms_version: String::new(),
                 terms_accepted_at: time,
                 gamification: false,
                 trust: 1.0,
+                language: bus_backend::modules::mail::model::Language::Fr,
+                verified_at: None,
+                session: None,
             };
-            s.create_user(&user, 0)?;
+            s.create_user(&user, 0, true)?;
             s.add_photo(&Photo {
                 id: "p".into(),
                 user_id: "u".into(),

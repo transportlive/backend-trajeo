@@ -138,7 +138,7 @@ fn journeys_combine_the_carriers() {
             assert!(wanted.iter().all(|mode| modes(&found).contains(mode)));
             let legs = || found.iter().flat_map(|j| &j.legs);
             let trains = || legs().filter(|l| l.mode == "train");
-            assert!(trains().all(|l| l.shape.is_none()), "the SNCB publishes no shape");
+            assert!(trains().all(|l| l.shape.is_some()), "a train follows its rails");
             assert!(trains().any(|l| l.from.platform.is_some()));
             assert!(legs().filter(|l| l.mode == "metro").all(|l| l.shape.is_some()));
         }

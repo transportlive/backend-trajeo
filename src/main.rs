@@ -7,14 +7,18 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use bus_backend::app::App;
 use bus_backend::carriers::{Registry, merge, polling, replay};
-use bus_backend::core::clock::Clock;
+use bus_backend::core::clock::{Clock, real_now};
 use bus_backend::core::config::{Config, FeedMode, PushMode};
 use bus_backend::core::database::Database;
 use bus_backend::core::server::{self, Limits};
+use bus_backend::core::text::{masked_email, shown_line};
 use bus_backend::core::time::{local_day, parse_iso_date};
-use bus_backend::modules::notifications::push::{ExpoSender, LogSender, PushSender};
-use bus_backend::modules::{addresses, api_tokens, contributions};
-use bus_backend::timetable::{build, snapshot};
+use bus_backend::modules::accounts::model::{Act, Acted, Kind, OPERATOR};
+use bus_backend::modules::notifications::push::{AllSenders, ExpoSender, LogSender, PushSender};
+use bus_backend::modules::notifications::web::sender::WebSender;
+use bus_backend::modules::notifications::web::vapid::new_key;
+use bus_backend::modules::{addresses, admin, api_tokens, contributions};
+use bus_backend::timetable::{build, rails, snapshot};
 use bus_backend::{jobs, router};
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
@@ -27,7 +31,10 @@ const USAGE: &str = "usage:
   bus-backend build-timetable <carrier> <gtfs.zip> <timetable.bin>
   bus-backend merge-timetables <YYYY-MM-DD> <network.bin> <timetable.bin>...
   bus-backend build-addresses <openaddress-bewal.zip> <addresses.idx>
+  bus-backend build-tracks <geosporen.geojson> <railway-tracks.bin>
   bus-backend set-moderator <account-id> [--revoke] [--confirm]
+  bus-backend set-admin <account-id> [--revoke] [--confirm]
+  bus-backend new-web-push-key
   bus-backend contributions list|export [new|answered|accepted|refused]
   bus-backend contributions delete <id>
   bus-backend healthcheck";
@@ -59,10 +66,21 @@ fn main() -> Result<()> {
             merge_timetables(day, &parts, Path::new(output))
         }
         ["build-addresses", zip, output] => build_addresses(Path::new(zip), Path::new(output)),
+        ["build-tracks", export, output] => build_tracks(Path::new(export), Path::new(output)),
         ["set-moderator", id, ref options @ ..]
             if options.iter().all(|o| ["--revoke", "--confirm"].contains(o)) =>
         {
             set_moderator(id, !options.contains(&"--revoke"), options.contains(&"--confirm"))
+        }
+        ["set-admin", id, ref options @ ..]
+            if options.iter().all(|o| ["--revoke", "--confirm"].contains(o)) =>
+        {
+            set_admin(id, !options.contains(&"--revoke"), options.contains(&"--confirm"))
+        }
+        // Printed for the owner, who puts it in the settings. Written nowhere.
+        ["new-web-push-key"] => {
+            println!("WEB_PUSH_PRIVATE_KEY={}", new_key()?);
+            Ok(())
         }
         ["contributions", ref order @ ..] => {
             let store = Database::open(&Config::from_env()?.data_dir.join("bus.db"))?;
@@ -113,6 +131,16 @@ fn merge_timetables(day: &str, parts: &[&Path], output: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Makes the copy of the railway tracks that travels with the program, from the
+/// export of Infrabel.
+fn build_tracks(export: &Path, output: &Path) -> Result<()> {
+    let tracks = rails::from_geojson(&std::fs::read(export)?)?;
+    let packed = rails::pack(&tracks)?;
+    std::fs::write(output, &packed)?;
+    info!(tracks = tracks.len(), bytes = packed.len(), "railway tracks built");
+    Ok(())
+}
+
 /// Builds next to the target, then takes its place: a server that reads the old
 /// file finishes with it and opens the new one.
 fn build_addresses(zip: &Path, output: &Path) -> Result<()> {
@@ -138,23 +166,44 @@ fn build_addresses(zip: &Path, output: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Addresses are not verified, so anyone could have registered the one of the
-/// future moderator: the account id, shown in the app to its owner, is required,
-/// and the account is displayed before anything changes.
-fn set_moderator(id: &str, moderator: bool, confirmed: bool) -> Result<()> {
+/// Addresses are not verified, so anyone could have registered the one of a future
+/// moderator or admin: the account id, shown in the app to its owner, is required,
+/// and the account is displayed before anything changes. `None`: not confirmed.
+fn chosen_account(id: &str, confirmed: bool) -> Result<Option<Database>> {
     ensure!(!id.contains('@'), "give the account id (GET /v1/me), not an email address");
     let config = Config::from_env()?;
     let store = Database::open(&config.data_dir.join("bus.db"))?;
     let user = store.user(id)?;
     let user = user.context("no account with this id")?;
-    let (name, domain) = user.email.split_once('@').unwrap_or_default();
-    let email = format!("{}***@{domain}", name.chars().take(2).collect::<String>());
     let created = bus_backend::core::time::format_day(local_day(user.created_at));
-    println!("{} | {email} | created {created}", user.display_name);
+    let (name, email) = (shown_line(&user.display_name), masked_email(&user.email));
+    println!("{name} | {email} | {} | created {created}", user.kind.as_str());
     if !confirmed {
         println!("Nothing changed. Check with this person, then run again with --confirm.");
-        return Ok(());
+        return Ok(None);
     }
+    Ok(Some(store))
+}
+
+/// The only way to an admin: there is no default account, and an admin cannot make
+/// another one from the app.
+fn set_admin(id: &str, is_admin: bool, confirmed: bool) -> Result<()> {
+    let Some(store) = chosen_account(id, confirmed)? else { return Ok(()) };
+    let is_one = store.user(id)?.is_some_and(|user| user.kind == Kind::Admin);
+    ensure!(is_admin || is_one, "this account is not an admin: nothing changed");
+    let act = Act { at: real_now(), admin: OPERATOR.to_owned(), reason: String::new() };
+    match store.set_kind(id, if is_admin { Kind::Admin } else { Kind::User }, &act)? {
+        Acted::Done => warn!(account = id, is_admin, "admin changed"),
+        Acted::Same => println!("It was already so."),
+        Acted::Unknown => bail!("no account with this id"),
+        Acted::LastAdmin => bail!("the last admin stays: name another one first"),
+        Acted::OtherAdmin | Acted::NotAdmin => bail!("refused"),
+    }
+    Ok(())
+}
+
+fn set_moderator(id: &str, moderator: bool, confirmed: bool) -> Result<()> {
+    let Some(store) = chosen_account(id, confirmed)? else { return Ok(()) };
     store.set_moderator(id, moderator)?;
     warn!(account = id, moderator, "moderator role changed");
     Ok(())
@@ -182,10 +231,14 @@ async fn serve(config: Config) -> Result<()> {
     };
     let clock = recording.as_ref().map_or(Clock::Real, replay::Recording::clock);
     let timetable = polling::prepare(&config, &carriers, clock.now()).await?;
-    let push: Box<dyn PushSender> = match config.push_mode {
+    let phones: Box<dyn PushSender> = match config.push_mode {
         PushMode::Log => Box::new(LogSender),
         PushMode::Expo => Box::new(ExpoSender::new(polling::client()?, &config)),
     };
+    let (key, contact) = (&config.web_push_key.0, &config.web_push_contact);
+    let browsers =
+        (!key.is_empty()).then(|| WebSender::new(polling::client()?, key, contact)).transpose()?;
+    let push = Box::new(AllSenders { phones, browsers });
     let store = Database::open(&config.data_dir.join("bus.db"))?;
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
@@ -251,7 +304,8 @@ async fn save_all(app: &Arc<App>) {
         }
         // Each is saved, whatever happens to the others.
         let used = api_tokens::service::settle(&shared, store, true);
-        shared.punctuality.flush(store).and(used).and(Ok(counted?))
+        let totals = admin::service::settle(&shared, store);
+        shared.punctuality.flush(store).and(used).and(totals).and(Ok(counted?))
     });
     if let Err(error) = saved.await {
         error!(error = %format_args!("{error:#}"), "statistics not saved");

@@ -11,6 +11,7 @@ pub mod escape;
 pub mod facts;
 pub mod model;
 pub mod paths;
+mod preview;
 pub mod response;
 pub mod robots;
 pub mod service;

@@ -68,7 +68,7 @@ impl Carrier for Hills {
 
     fn import(&self) -> Import {
         let limits = Limits { file_bytes: 1_000_000, rows: 10_000 };
-        Import { naming: NAMING, limits, clean_name: str::to_owned, platform: whole }
+        Import { naming: NAMING, limits, clean_name: str::to_owned, platform: whole, tracks: None }
     }
 
     fn feeds(&self) -> &'static [FeedSpec] {

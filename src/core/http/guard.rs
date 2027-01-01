@@ -66,7 +66,11 @@ fn warn_about_proxy(problem: &'static str) {
 }
 
 fn check_limits(core: &Core, client: &Client, route: &str) -> Result<(), ApiError> {
-    let rule = if route.starts_with("/pages/") { Rule::Pages } else { Rule::General };
+    let rule = match route {
+        route if route.starts_with("/pages/preview/") => Rule::Previews,
+        route if route.starts_with("/pages/") => Rule::Pages,
+        _ => Rule::General,
+    };
     // The site has a rule of its own here, much wider.
     core.limiter.check(rule, &client.network).map_err(ApiError::rate_limited)?;
     if client.site == client.network {
@@ -92,7 +96,10 @@ pub async fn guard(State(core): State<Arc<Core>>, mut request: Request, next: Ne
     let method = request.method().clone();
     let private = route.starts_with("/v1/me")
         || route.starts_with("/v1/auth")
-        || route.starts_with("/v1/moderation");
+        || route.starts_with("/v1/moderation")
+        || route.starts_with("/v1/admin")
+        || route.starts_with("/v1/display")
+        || route.starts_with("/v1/televisions");
 
     let mut response = match check_limits(&core, &client, &route) {
         Ok(()) => {
@@ -102,6 +109,7 @@ pub async fn guard(State(core): State<Arc<Core>>, mut request: Request, next: Ne
         Err(error) => error.into_response(),
     };
 
+    core.usage.add(response.status().is_server_error());
     let headers = response.headers_mut();
     headers.insert(super::SERVICE_TIME, HeaderValue::from(core.clock.now()));
     let fixed = [

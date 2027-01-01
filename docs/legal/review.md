@@ -151,14 +151,35 @@ Les durées sont des **propositions** à justifier dans le registre. La loi impo
 | Compte | E-mail, mot de passe haché, pseudonyme | Contrat (b) | Vie du compte ; suppression après 24 mois d'inactivité, avec rappel |
 | Favoris | Lignes, arrêts, horaires | Contrat (b) | Idem ; effacement immédiat |
 | Notifications de service | Jeton, plage horaire | Contrat (b) et permission système | Jusqu'au retrait ou à l'invalidité du jeton |
+| Notifications du site | Adresse du navigateur chez Google, Mozilla, Apple ou Microsoft, et ses deux clés publiques | Contrat (b) et permission du navigateur | Fin de la session (30 jours au plus), retrait, ou refus du service |
+| Alerte « votre bus ne roule pas » | Trajet choisi, heure, délai, heures calmes ; chaque alerte : départ, deux arrêts, trajet proposé | Contrat (b), éteinte par défaut | Réglage : vie du trajet ; alertes : 48 heures |
 | Notifications promotionnelles | Jeton | **Consentement** (a) | Jusqu'au retrait |
 | Signalement « bus complet » | Position ponctuelle, niveau, compte | Contrat ou intérêt légitime | Position jetée après contrôle ; lien avec le compte 30 jours |
 | Photos | Image, compte, licence | Contrat (contributeur) ; intérêt légitime (tiers visibles) | Jusqu'au retrait ; rejets supprimés sous 30 jours |
 | Demande de participation au projet | Pseudonyme GitHub ou organisation et personne de contact, e-mail, message, note de suivi | Intérêt légitime (répondre à la demande) ; mesures précontractuelles si un accord suit | 12 mois après la réponse, 6 mois sans réponse ; adresse IP non gardée |
+| Compte commerçant : écrans | Nom de l'écran, arrêts ou lieu et rayon, lignes, date du dernier affichage, empreinte du lien | Contrat (b) | Vie du compte ; lien inutilisé 365 jours |
+| Compte administration : demande | Organisation, fonction, e-mail professionnel, motif, réponse | Mesures précontractuelles (b) ou intérêt légitime | 180 jours |
+| E-mails de service : file d'attente | Adresse, langue, sorte de message, motif ou organisation, appareil qui demande | Contrat (b) ; intérêt légitime pour les avis de sécurité | Effacé dès l'envoi ; sinon 30 minutes (mot de passe), 12 heures (confirmation, rappel) ou 3 jours |
+| E-mails de service : liens et compteurs | Empreinte du lien ; empreintes à clé de la boîte et du compte, date et sorte | Idem | 30 minutes ou 24 heures ; compteurs 24 heures |
+| Adresse confirmée, langue | Date de confirmation, langue des messages | Contrat (b) | Vie du compte |
+| Gestion des comptes : journal | Numéro et nom de l'administrateur à ce moment, compte, action, motif, date, mots de passe refusés, nombre de comptes ouverts par jour | Intérêt légitime (preuve et contrôle des accès) | 365 jours, même après la suppression du compte de l'administrateur |
+| Statistiques d'utilisation | Totaux par jour, sans identifiant | Hors RGPD si anonymes ; un total très petit peut encore désigner quelqu'un | 731 jours |
 | Points et badges | Compteurs | Contrat (b), fonction désactivable | Vie du compte |
 | Mesure d'audience non essentielle | Événements | **Consentement** (a) | 13 mois au plus, ou aucune collecte |
 
 **Attention aux favoris et aux « lignes découvertes »** : domicile, travail, école et horaires se déduisent des lignes, arrêts et plages. Ne pas conserver de journal daté des trajets ; un compteur suffit pour les badges.
+
+### Comptes commerçant, administration et administrateur
+
+Analyse, à valider [Avocat].
+
+- **Accès de l'administrateur.** Les listes masquent les e-mails ; la page d'un compte montre l'adresse entière, et le journal compte chaque jour les comptes ouverts. Il voit l'e-mail, le pseudonyme, le type et l'état d'un compte ; jamais un mot de passe, un jeton, un favori, un lieu ou un trajet. Chaque action est inscrite dans un journal que l'app ne peut pas modifier. Les motifs figurent dans l'export de la personne : écrire des faits, sans jugement ni nom. L'export d'un administrateur contient aussi ses propres actions, sans dire sur qui.
+- **Suspension et suppression par un administrateur.** Prévoir dans les conditions les motifs et une voie de contestation. Le motif est gardé. Avec `MAIL_MODE=smtp`, la personne reçoit le motif, l'adresse où contester et la mention de l'APD et des tribunaux ; si son adresse n'a jamais été confirmée, le message ne donne pas le motif, car la boîte peut être celle d'un tiers. Sans e-mails, rien ne la prévient. Elle ne peut plus exporter ni supprimer ses données elle-même : l'app lui dit d'écrire à contact@trajeo.be, et il faut répondre dans le mois (articles 12, 15 et 17 du RGPD). Si le service est un hébergeur de contenus (photos), l'article 17 du règlement (UE) 2022/2065 (DSA) demande un exposé des motifs : le message peut en tenir lieu si le motif est assez précis (faits, règle appliquée) ; hors de l'app tant qu'aucun e-mail n'est envoyé.
+- **Envoi des e-mails : nouveau sous-traitant.** Infomaniak Network SA (Suisse) recevra l'adresse, la langue et le texte des messages, et les gardera dans ses journaux et dans la boîte d'envoi selon ses propres durées, à vérifier. À faire avant l'activation : accepter son accord sur le traitement des données (art. 28) [M1], l'inscrire au registre, citer ce destinataire dans la page Confidentialité. La Suisse bénéficie d'une décision d'adéquation (2000/518/CE), à revérifier. Seuls des messages de service partent : aucune publicité, donc pas de consentement publicitaire. Aucun pixel ni lien de suivi.
+- **Commerçants.** L'usage devient professionnel : les conditions pour consommateurs ne suffisent plus. Si les écrans deviennent payants, il faudra des conditions B2B et les mentions correspondantes. L'écran cite les transporteurs comme source et dit que le service est indépendant (licence CC BY 4.0, section 2).
+- **Écran dans un lieu public.** Il ne montre que des données du réseau, sans caméra, sans mesure du public. Un écran autour d'une adresse n'en donne la position qu'à un carré de 50 m près.
+- **Administrations.** Elles n'accèdent à aucune donnée d'usager. Si une vigie sert à un employeur, voir le point suivant.
+- **Conducteurs.** Une vigie donne des totaux et des lignes, jamais un véhicule, un bloc ou un service. Une ligne avec un seul véhicule peut malgré tout désigner une personne pour son employeur, qui connaît l'horaire de travail : le dire dans l'AIPD et interdire dans les conditions l'usage pour évaluer le personnel. Pour un employeur privé, voir aussi la CCT n° 81 et la consultation des travailleurs (non vérifié ici).
 
 ### Mineurs
 
@@ -187,7 +208,7 @@ Un itinéraire calculé puis oublié est nécessaire au service demandé et sort
 - **E3.4** Notice courte à l'inscription et politique complète en français, puis en néerlandais et en allemand : finalités, bases, durées, destinataires, droits, plainte auprès de l'APD (art. 13 et 77).
 - **E3.5** Refuser la création de compte avant 13 ans, message neutre. Demander si possible une tranche d'âge plutôt que l'année de naissance : l'année seule laisse un doute l'année des 13 ans, et ne doit pas être conservée au-delà du besoin.
 - **E3.6** Entre 13 et 17 ans : profil privé, pas de classement public, notifications sobres, pas de publicité ciblée.
-- **E3.7** Notification sur écran verrouillé sans lieu personnel : « Ligne 48 : retard 8 min », jamais « votre trajet vers la maison ».
+- **E3.7** Notification sur écran verrouillé sans lieu personnel : « Ligne 48 : retard 8 min », jamais « votre trajet vers la maison ». Fait : l'alerte d'un trajet ne cite ni arrêt ni nom de trajet, sauf si la personne le demande ; le texte lui dit que son écran verrouillé le montrera.
 - **E3.8** Contrats de sous-traitance signés, registre tenu, plan de violation testé, AIPD approuvée.
 
 ## 5. Photos des utilisateurs
@@ -300,6 +321,8 @@ Les conditions de LETEC admettent les liens, mais exigent un accord écrit pour 
 
 L'article 10/2 de la loi du 30 juillet 2018 exige information et **consentement** pour stocker ou lire des informations sur le terminal, sauf stricte nécessité pour un service expressément demandé [S12]. Cela couvre les **SDK et identifiants d'appareil**, pas seulement les cookies. L'e-mail publicitaire exige un consentement préalable (CDE, art. XII.13).
 
+Les notifications du site (Web Push) déposent un service worker et un abonnement dans le navigateur : ils ne servent qu'à elles et ne sont créés qu'après un clic sur « Activer les notifications » (analyse : service expressément demandé). Le contenu est chiffré de bout en bout jusqu'au navigateur ; le service de Google, Mozilla, Apple ou Microsoft voit l'adresse, l'heure et la taille. À inscrire au registre avec les transferts hors de l'Union.
+
 ### Information du consommateur
 
 L'article XII.6 du CDE impose un accès facile, direct et permanent à : nom, adresse géographique, coordonnées dont l'e-mail, numéro d'entreprise, numéro de TVA le cas échéant [S15]. L'article VI.45 s'ajoute pour les contrats à distance.
@@ -350,7 +373,7 @@ Relevés dans `docs/api-contract.md` au 23 décembre 2026 :
 - [ ] Aucun SDK non essentiel sans consentement (E8.2)
 - [ ] Billets : lien sortant seulement (E5.1, E5.2)
 - [ ] Données périmées signalées, clauses de responsabilité licites (E8.4, E8.5)
-- [ ] Conditions générales
+- [ ] Conditions générales, avec l'usage professionnel des écrans, les motifs de suspension et l'interdiction d'évaluer un conducteur
 - [ ] **Si les photos sont ouvertes** : modération préalable, floutage, EXIF, licence, signalement, motifs, points de contact (E4.1 à E4.8). Sinon, lancer sans photos.
 - [ ] Pas de tirage au sort ni de lot (E7.2)
 
@@ -412,3 +435,4 @@ Relevés dans `docs/api-contract.md` au 23 décembre 2026 :
 - **[S25]** Directive (UE) 2019/882 : https://eur-lex.europa.eu/eli/dir/2019/882/oj ; loi du 5 novembre 2023 (M.B. 28 novembre 2023) : https://www.ejustice.just.fgov.be/eli/loi/2023/11/05/2023046827/moniteur ; décret wallon du 16 février 2023, NUMAC 2023040909 (titre lu) ; décret wallon du 2 mai 2019 : https://www.ejustice.just.fgov.be/eli/decret/2019/05/02/2019203962/justel
 - **[S26]** Code civil, livre 6, art. 6.5 : https://www.ejustice.just.fgov.be/eli/loi/2024/02/07/2024001600/justel
 - **[S27]** Directive (UE) 2024/2853 : https://eur-lex.europa.eu/eli/dir/2024/2853/oj ; état belge : https://www.linklaters.com/insights/blogs/productliabilitylinks/2026/belgium-moves-to-transpose-new-product-liability-directive
+- **[M1]** Infomaniak, accord sur le traitement des données, et réglages de messagerie : voir les sources de `docs/mail.md` (page de l'accord non ouverte, à lire avant de l'accepter).

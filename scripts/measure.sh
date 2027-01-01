@@ -6,33 +6,38 @@
 # Usage: scripts/measure.sh build            image and clients, first
 #        scripts/measure.sh <part> [image]   rest, latency, rush, stages, disk,
 #                                            sockets [count] [percent on the country],
-#                                            attack [count]
-# Environment: MEMORY=512m CPUS=2 MALLOC=<other settings of the allocator>
+#                                            attack [count],
+#                                            displays [count] [different stops],
+#                                            televisions [count]
+# Environment: PREFIX=<name of the image and of the volumes> DATA=<folder of data>
+#              MEMORY=512m CPUS=2 MALLOC=<other settings of the allocator>
 #              VOLUME=<volume to keep and use again> SECONDS_AT_REST=300
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 part="${1:?part}"
-prefix=navi-optim-measure
-clients=navi-optim-clients
+prefix="${PREFIX:-navi-optim}-measure"
+clients="${PREFIX:-navi-optim}-clients"
 tools="${BUS_DEV_IMAGE:-bus-dev}"
+data="${DATA:-$root/data}"
 memory="${MEMORY:-512m}" cpus="${CPUS:-2}"
 
 if [ "$part" = build ]; then
-  docker build -q -t navi-optim:now "$root"
+  docker build -q -t "${PREFIX:-navi-optim}:now" "$root"
   docker run --rm -v "$root":/app -v bus-cargo-registry:/usr/local/cargo/registry \
     -v "$clients":/target -e CARGO_TARGET_DIR=/target -w /app "$tools" \
-    cargo build --release --example load --example costs
+    cargo build --release --example load --example costs --example televisions
   exit
 fi
 
 name="$prefix-$$"
 volume="${VOLUME:-$name}"
 count=1000 wide=10
-if [ "$part" = sockets ] || [ "$part" = attack ]; then
+if [ "$part" = sockets ] || [ "$part" = attack ] || [ "$part" = displays ] ||
+  [ "$part" = televisions ]; then
   if [[ "${2:-}" =~ ^[0-9]+$ ]]; then count="$2"; shift; fi
   if [[ "${2:-}" =~ ^[0-9]+$ ]]; then wide="$2"; shift; fi
 fi
-image="${2:-navi-optim:now}"
+image="${2:-${PREFIX:-navi-optim}:now}"
 
 clean() {
   docker rm -f "$name" >/dev/null 2>&1 || true
@@ -47,10 +52,11 @@ start() {
   docker run -d --name "$name" --network "$name" --memory "$memory" --memory-swap "$memory" \
     --cpus "$cpus" --pids-limit 128 --ulimit nofile=65536 --read-only --tmpfs /tmp:size=16m \
     ${MALLOC:+-e _RJEM_MALLOC_CONF="$MALLOC"} \
-    -v "$volume":/data -v "$root/data/carriers":/input/carriers:ro \
-    -v "$root/data/addresses":/input/addresses:ro \
+    -v "$volume":/data -v "$data/carriers":/input/carriers:ro \
+    -v "$data/addresses":/input/addresses:ro \
     -e CARRIERS_DIR=/input/carriers -e ADDRESS_INDEX=/input/addresses/addresses.idx \
-    -e RATE_FACTOR=100000 -e MAX_SOCKETS_PER_IP=100000 "$image" >/dev/null
+    -e RATE_FACTOR=100000 -e MAX_SOCKETS_PER_IP=100000 \
+    -e TRUSTED_PROXIES="${PROXIES:-0}" "$image" >/dev/null
   until docker exec "$name" /bus-backend healthcheck >/dev/null 2>&1; do sleep 0.5; done
 }
 
@@ -117,9 +123,38 @@ case "$part" in
     echo "after        $(usage)"
     docker inspect -f 'killed for its memory: {{.State.OOMKilled}}, restarts: {{.RestartCount}}, running: {{.State.Running}}' "$name"
     ;;
+  displays)
+    # Screens of shops: links made first, then a question every 15 seconds each.
+    start
+    sleep 5
+    echo "before       $(usage)"
+    load displays "$name:8080" "$count" 120 "$wide" &
+    sleep 90
+    echo "settled      $(usage)"
+    sleep 30
+    echo "30 s later   $(usage)"
+    wait
+    ;;
+  televisions)
+    # Each has its own address: the number of codes behind one address is not raised.
+    PROXIES=1 start
+    sleep 5
+    echo "before       $(usage)"
+    for state in ${STATES:-waiting displaying flood}; do
+      many="$count"
+      [ "$state" = flood ] && many=40000
+      docker run --rm --network "$name" --ulimit nofile=65536 -v "$clients":/target "$tools" \
+        /target/release/examples/televisions "$state" "$name:8080" "$many" 90 &
+      sleep 75
+      echo "$state     $(usage)"
+      sleep 15
+      echo "15 s later   $(usage)"
+      wait
+    done
+    ;;
   stages | disk)
     # Without a server: the same code in a process of its own.
-    docker run --rm -v "$volume":/data -v "$root/data/carriers":/input/carriers:ro \
+    docker run --rm -v "$volume":/data -v "$data/carriers":/input/carriers:ro \
       -e DATA_DIR=/data -e CARRIERS_DIR=/input/carriers -v "$clients":/target --cpus "$cpus" \
       -e FEED_MODE=replay "$tools" bash -c '
         costs=/target/release/examples/costs

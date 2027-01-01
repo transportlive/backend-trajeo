@@ -27,7 +27,7 @@ Preuves : `tests/security.rs` contient un test par constat testable (préfixe `f
 | F15 | Corrigé | Période vide si elle finit avant de commencer | `a_period_before_the_recording_is_empty`, `any_period_can_be_asked` (64 périodes extrêmes) |
 | F16 | Corrigé | Un mois est publié une fois, dès le 2 du mois suivant | `the_month_in_progress_is_not_published`, `a_month_is_published_once_and_only_when_finished` |
 | F17 | Corrigé | 1 Go par fichier (le plus gros du TEC en fait 500), 12 millions de lignes, 4 Mo par ligne, 5 min ; l'enfant est tué avant le serveur | Archive piégée de 6 Mo : code 137 avant, erreur claire après |
-| F18 | Accepté, limité | 5 réponses `email_taken` par adresse, puis une toutes les 10 minutes. Disparaîtra avec l'envoi d'e-mails | `addresses_cannot_be_probed_in_series` |
+| F18 | Accepté, limité (voir `mail.md`) | 5 réponses `email_taken` par adresse, puis une toutes les 10 minutes. Disparaîtra avec l'envoi d'e-mails | `addresses_cannot_be_probed_in_series` |
 | F19 | Corrigé | Export complété (fait lors des tests), appareils connus ajoutés ; courses notifiées gardées 2 jours | `the_export_holds_every_kind_of_data_kept_about_a_user` |
 | F20 | Corrigé | Coordonnées : 180 jours après décision, 365 au plus ; signalements et journal : 365 jours | `personal_data_of_notices_expires`. Durées à valider avec l'AIPD |
 | F21 | Corrigé | 20 photos en attente par compte ; refus sous 1 Go libre | `an_account_cannot_fill_the_disk_with_waiting_photos`. Seuil de disque non essayé |

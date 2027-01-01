@@ -5,6 +5,9 @@ use serde_json::Value;
 
 use super::model::Holdings;
 use crate::core::time::format_day;
+use crate::modules::accounts::model::Kind;
+use crate::modules::mail::model::{Language, Pending};
+use crate::modules::mail::service::shown_address;
 use crate::modules::photos::model::PhotoStatus;
 
 #[derive(Serialize)]
@@ -12,8 +15,11 @@ use crate::modules::photos::model::PhotoStatus;
 struct Account {
     id: String,
     email: String,
+    email_verified_at: Option<i64>,
+    language: Language,
     display_name: String,
     role: &'static str,
+    kind: Kind,
     created_at: i64,
     terms_version: String,
     gamification: bool,
@@ -89,11 +95,24 @@ struct DecisionCopy {
     reason: String,
 }
 
-/// `F`, `Z`, `C` and `A` = a favourite, a zone, a commute and the access with
-/// tokens, described by their own modules.
+/// Described by their own modules: a favourite, a zone, a commute with its
+/// switch and its alerts, the access with tokens, a board, the request of an administration and what an admin did.
+pub struct Parts<F, Z, C, A, B, R, D, S, N> {
+    pub favorites: Vec<F>,
+    pub zones: Vec<Z>,
+    pub commutes: Vec<C>,
+    pub api_access: A,
+    pub boards: Vec<B>,
+    pub administration_request: Option<R>,
+    pub account_decisions: Vec<D>,
+    pub admin_actions: Vec<D>,
+    pub commute_rules: Vec<S>,
+    pub commute_alerts: Vec<N>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Export<F, Z, C, A> {
+pub struct Export<F, Z, C, A, B, R, D, S, N> {
     exported_at: i64,
     user: Account,
     terms_accepted_at: i64,
@@ -101,7 +120,15 @@ pub struct Export<F, Z, C, A> {
     favorites: Vec<F>,
     zones: Vec<Z>,
     commutes: Vec<C>,
+    commute_rules: Vec<S>,
+    /// Of the last 48 hours.
+    commute_alerts: Vec<N>,
     api_access: A,
+    boards: Vec<B>,
+    administration_request: Option<R>,
+    /// By an admin, kept for a year.
+    account_decisions: Vec<D>,
+    admin_actions: Vec<D>,
     dashboard: Option<Value>,
     devices: Vec<DeviceCopy>,
     progress: ProgressCopy,
@@ -112,19 +139,13 @@ pub struct Export<F, Z, C, A> {
     notifications: Vec<NotificationCopy>,
     known_devices: Vec<KnownDevice>,
     recent_confirmations: Vec<String>,
+    waiting_emails: Vec<Pending>,
     /// Kept for a year, with the id of the moderator.
     moderation_decisions: Vec<DecisionCopy>,
 }
 
-impl<F, Z, C, A> Export<F, Z, C, A> {
-    pub fn new(
-        now: i64,
-        held: Holdings,
-        favorites: Vec<F>,
-        zones: Vec<Z>,
-        commutes: Vec<C>,
-        api_access: A,
-    ) -> Self {
+impl<F, Z, C, A, B, R, D, S, N> Export<F, Z, C, A, B, R, D, S, N> {
+    pub fn new(now: i64, held: Holdings, parts: Parts<F, Z, C, A, B, R, D, S, N>) -> Self {
         let Holdings { user, activity, progress, .. } = held;
         let devices = held.devices.into_iter();
         let reports = held.reports.into_iter();
@@ -138,17 +159,27 @@ impl<F, Z, C, A> Export<F, Z, C, A> {
             report_reliability: user.trust,
             user: Account {
                 id: user.id,
-                email: user.email,
+                email: shown_address(&user.email).to_owned(),
+                email_verified_at: user.verified_at,
+                language: user.language,
                 display_name: user.display_name,
                 role: if user.moderator { "moderator" } else { "user" },
+                kind: user.kind,
                 created_at: user.created_at,
                 terms_version: user.terms_version,
                 gamification: user.gamification,
             },
-            favorites,
-            zones,
-            commutes,
-            api_access,
+            favorites: parts.favorites,
+            zones: parts.zones,
+            commutes: parts.commutes,
+            commute_rules: parts.commute_rules,
+            commute_alerts: parts.commute_alerts,
+            api_access: parts.api_access,
+            boards: parts.boards,
+            administration_request: parts.administration_request,
+            account_decisions: parts.account_decisions,
+            admin_actions: parts.admin_actions,
+            waiting_emails: held.mails,
             dashboard: held.dashboard.and_then(|text| serde_json::from_str(&text).ok()),
             devices: devices
                 .map(|d| DeviceCopy { push_token: d.push_token, platform: d.platform })

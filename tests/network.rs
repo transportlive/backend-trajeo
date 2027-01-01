@@ -82,6 +82,14 @@ async fn routes_use_their_version_as_etag() {
 #[tokio::test]
 async fn route_and_stop_details() {
     let bench = Bench::populated();
+    // The archive of the tests has no other language: an empty list, with its own tag.
+    let names = bench.get("/v1/names?lang=nl").await;
+    let tag = names.headers[header::ETAG].clone();
+    assert_eq!(names.expect(200), json!({"language": "nl", "names": {}}));
+    let request = Request::get("/v1/names?lang=nl").header(header::IF_NONE_MATCH, tag);
+    bench.send(request.body(Body::empty()).unwrap()).await.expect(304);
+    assert_eq!(bench.get("/v1/names?lang=xx").await.expect(200)["language"], "fr");
+
     let route = bench.get("/v1/routes/tec:R1").await.expect(200);
     assert_eq!(route["liveVehicles"], 1);
     let stops = route["directions"][0]["stops"].as_array().unwrap();
@@ -90,6 +98,15 @@ async fn route_and_stop_details() {
     assert_eq!(route["alerts"][0]["url"], json!(null), "only https links go through");
     let english = bench.get("/v1/routes/tec:R1?lang=en").await.expect(200);
     assert_eq!(english["alerts"][0]["header"], "Works");
+
+    let ways = bench.get("/v1/shapes?routes=tec:R1,nope").await.expect(200);
+    let ways = ways["items"].as_array().unwrap();
+    assert_eq!((ways.len(), &ways[0]["routeId"]), (1, &json!("tec:R1")));
+    let shown = &route["directions"][0]["shape"];
+    assert!(shown.is_null() || ways[0]["shapes"].as_array().unwrap().contains(shown), "{ways:?}");
+    assert_eq!(bench.get("/v1/shapes").await.code(), "bad_request");
+    let many = vec!["tec:R1"; 21].join(",");
+    assert_eq!(bench.get(&format!("/v1/shapes?routes={many}")).await.code(), "bad_request");
 
     let station = bench.get("/v1/stops/tec:s-c").await.expect(200);
     assert_eq!(station["stop"]["kind"], "station");
@@ -102,6 +119,12 @@ async fn route_and_stop_details() {
     assert_eq!(bench.get("/v1/stops").await.code(), "bad_request");
     assert_eq!(bench.get("/v1/stops?bbox=3,49,5,51&kinds=x").await.code(), "bad_request");
 
+    // The app stops at 100 letters, whatever their size in bytes.
+    bench.get(&format!("/v1/search?q={}", "%C3%A9".repeat(100))).await.expect(200);
+    assert_eq!(
+        bench.get(&format!("/v1/search?q={}", "%C3%A9".repeat(101))).await.code(),
+        "bad_request"
+    );
     let found = bench.get("/v1/search?q=eglise").await.expect(200);
     assert_eq!(found["stops"][0]["id"], "tec:s-c");
     assert_eq!(found["routes"][0]["id"], "tec:R1");
@@ -137,8 +160,31 @@ async fn alerts_can_be_filtered() {
         let list = bench.get(&format!("/v1/alerts?{query}")).await.expect(200);
         assert_eq!(list["items"].as_array().unwrap().len(), expected, "{query}");
     }
+    let found = bench.get("/v1/alerts").await.expect(200)["items"][0].clone();
+    let id = found["id"].as_str().unwrap().replace(':', "%3A");
+    let alone = bench.get(&format!("/v1/alerts/{id}")).await.expect(200);
+    assert_eq!(alone, found, "one alert, as in the list");
+    assert_eq!(bench.get(&format!("/v1/alerts/{id}?lang=nl")).await.expect(200)["id"], found["id"]);
+    assert_eq!(bench.get("/v1/alerts/nope").await.code(), "not_found");
     assert_eq!(bench.get("/v1/alerts?state=x").await.code(), "bad_request");
     assert_eq!(bench.get("/v1/alerts?cursor=x").await.code(), "bad_request");
+}
+
+/// Two alerts at most would be read one by one: here only their number, for many lines.
+#[tokio::test]
+async fn the_state_of_followed_lines_counts_alerts_and_cancelled_trips() {
+    let bench = Bench::populated();
+    let list = bench.get("/v1/disruptions?routes=tec:R1,tec:R2,tec:none").await.expect(200);
+    assert_eq!(
+        list["items"],
+        json!([
+            {"routeId": "tec:R1", "alerts": 1, "cancelled": 1},
+            {"routeId": "tec:R2", "alerts": 0, "cancelled": 0},
+        ])
+    );
+    assert_eq!(bench.get("/v1/disruptions").await.code(), "bad_request");
+    let many = vec!["tec:R1"; 51].join(",");
+    assert_eq!(bench.get(&format!("/v1/disruptions?routes={many}")).await.code(), "bad_request");
 }
 
 #[tokio::test]

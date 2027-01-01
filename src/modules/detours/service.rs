@@ -45,6 +45,7 @@ impl Desk<'_> {
             carrier_id: alert.carrier,
             header: alert.header.get(self.language).to_owned(),
             description: alert.description.get(self.language).to_owned(),
+            language: alert.header.language(self.language),
             url: url.map(str::to_owned),
             same_place,
         }

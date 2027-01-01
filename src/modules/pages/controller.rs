@@ -4,16 +4,18 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::http::header::CACHE_CONTROL;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
 use super::dto::Address;
 use super::model::{Answer, Language};
-use super::{response, robots, service};
+use super::{preview, response, robots, service};
 use crate::app::App;
 use crate::core::http::{ApiError, ApiResult};
 
+const HTML: &str = "text/html; charset=utf-8";
 const TEXT: &str = "text/plain; charset=utf-8";
 const XML: &str = "application/xml; charset=utf-8";
 
@@ -24,6 +26,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/pages/llms.txt", get(llms_file))
         .route("/pages/sitemap.xml", get(sitemap_index))
         .route("/pages/sitemaps/{part}", get(sitemap_part))
+        .route("/pages/preview/stop/{id}", get(stop_preview))
         .route("/pages/{*path}", get(page))
 }
 
@@ -50,6 +53,21 @@ async fn page(
         Ok(Answer::Missing { language, is_gone }) => response::missing(language, is_gone, site),
         Err(error) => error.into_response(),
     }
+}
+
+/// A piece of a page, for the web server only. It is empty for an unknown stop:
+/// the page then keeps the words of the app.
+async fn stop_preview(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let mut response = match preview::stop(&app, id).await? {
+        Some(head) => response::text(&headers, HTML, head),
+        None => (StatusCode::NOT_FOUND, [(CACHE_CONTROL, "public, max-age=600")]).into_response(),
+    };
+    response.headers_mut().insert("x-robots-tag", HeaderValue::from_static("noindex"));
+    Ok(response)
 }
 
 async fn robots_file(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {

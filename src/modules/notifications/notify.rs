@@ -4,13 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::json;
-use tracing::warn;
 
 use crate::app::App;
+use crate::core::database::Database;
 use crate::core::time::{Day, iso_weekday, local_day, local_minutes};
 use crate::modules::favorites::model::{Favorite, FavoriteKind};
-use crate::modules::notifications::model::Sending;
-use crate::modules::notifications::push::{Outcome, PushMessage};
+use crate::modules::notifications::model::{Delivery, Letter, Sending};
+use crate::modules::notifications::service::deliver;
 use crate::modules::vehicles::model::LiveState;
 
 /// A cancelled departure or a stop not served is announced this long before.
@@ -92,6 +92,7 @@ pub fn evaluate(state: &LiveState, favorites: &[Favorite], now: i64) -> Vec<Cand
     }
     let mut out = Vec::new();
     for favorite in awake {
+        let words = favorite.language;
         // Stops served by this favourite: empty for a route.
         let stops: HashSet<u32> = match favorite.kind {
             FavoriteKind::Route => HashSet::new(),
@@ -138,15 +139,15 @@ pub fn evaluate(state: &LiveState, favorites: &[Favorite], now: i64) -> Vec<Cand
                     if !wanted || gone || is_skipped {
                         continue;
                     }
-                    (minutes, "delay", format!("retard {minutes} min"))
+                    (minutes, "delay", words.late(minutes))
                 }
                 What::Cancelled => {
                     let Some(clock) = soon() else { continue };
-                    (0, "cancelled", format!("départ de {clock} supprimé"))
+                    (0, "cancelled", words.cancelled(&clock))
                 }
                 What::Skipped => {
                     let Some(clock) = soon().filter(|_| is_skipped) else { continue };
-                    (0, "skipped", format!("départ de {clock}, arrêt non desservi"))
+                    (0, "skipped", words.skipped(&clock))
                 }
             };
             let line = &t.routes[*route as usize];
@@ -157,8 +158,8 @@ pub fn evaluate(state: &LiveState, favorites: &[Favorite], now: i64) -> Vec<Cand
                 key: format!("{kind}:{}:{}", t.trip_id(event.trip), event.day),
                 subject: format!("route:{route_id}"),
                 delay,
-                title: format!("Ligne {} : {headline}", t.text(line.short_name)),
-                body: format!("Vers {}", t.text(t.trips[event.trip as usize].headsign)),
+                title: words.line(t.text(line.short_name), &headline),
+                body: words.towards(t.text(t.trips[event.trip as usize].headsign)),
                 data: json!({"type": kind, "routeId": route_id}),
             });
         }
@@ -177,6 +178,7 @@ fn alerts(
     out: &mut Vec<Candidate>,
 ) {
     let t = &state.timetable;
+    let words = favorite.language;
     let stop_ids: HashSet<&str> = stops.iter().map(|&s| t.text(t.stops[s as usize].id)).collect();
     for alert in state.alerts.iter().filter(|a| a.is_active(now)) {
         let concerned = match favorite.kind {
@@ -191,8 +193,8 @@ fn alerts(
                 key: format!("alert:{}", alert.id),
                 subject: format!("{}:{}", favorite.kind.as_str(), favorite.id),
                 delay: 0,
-                title: "Trajeo : alerte sur vos suivis".into(),
-                body: plain_text(alert.header.get("fr"), 180),
+                title: words.alert().into(),
+                body: plain_text(alert.header.get(words.as_str()), 180),
                 data: json!({"type": "alert", "alertId": alert.id}),
             });
         }
@@ -213,84 +215,49 @@ fn plain_text(text: &str, most: usize) -> String {
     line.chars().take(most).collect()
 }
 
-/// One pass: evaluate, drop repeats, send, forget dead tokens. What could not
-/// leave is evaluated again in the next pass.
+/// One pass: evaluate, drop repeats, send. What could not leave is evaluated again in
+/// the next pass.
 pub async fn tick(app: &Arc<App>) -> anyhow::Result<()> {
     let state = app.state();
     let now = app.clock.now();
-    let (messages, claims) = app
-        .store(move |store| {
-            let favorites = store.notifying_favorites()?;
-            let (mut messages, mut claims) = (Vec::new(), Vec::new());
-            let mut devices: HashMap<String, Vec<String>> = HashMap::new();
-            for candidate in evaluate(&state, &favorites, now) {
-                let sending = Sending {
-                    user_id: &candidate.user_id,
-                    key: &candidate.key,
-                    subject: &candidate.subject,
-                    day: local_day(now),
-                    delay: candidate.delay,
-                };
-                // Claimed before sending: a crash loses a message, it never repeats one.
-                if !store.claim_notification(&sending)? {
-                    continue;
-                }
-                if !devices.contains_key(&candidate.user_id) {
-                    let tokens = store.devices(&candidate.user_id)?;
-                    let tokens = tokens.into_iter().map(|d| d.push_token).collect();
-                    devices.insert(candidate.user_id.clone(), tokens);
-                }
-                let before = messages.len();
-                messages.extend(devices[&candidate.user_id].iter().map(|token| PushMessage {
-                    to: token.clone(),
-                    title: candidate.title.clone(),
-                    body: candidate.body.clone(),
-                    data: candidate.data.clone(),
-                }));
-                claims.push((candidate.user_id, candidate.key, before..messages.len()));
+    let claim = move |store: &Database| {
+        let favorites = store.notifying_favorites()?;
+        let (mut letters, mut claims) = (Vec::new(), Vec::new());
+        for candidate in evaluate(&state, &favorites, now) {
+            let sending = Sending {
+                user_id: &candidate.user_id,
+                key: &candidate.key,
+                subject: &candidate.subject,
+                day: local_day(now),
+                delay: candidate.delay,
+            };
+            // Claimed before sending: a crash loses a message, it never repeats one.
+            if !store.claim_notification(&sending)? {
+                continue;
             }
-            Ok((messages, claims))
-        })
-        .await?;
-    if messages.is_empty() {
+            claims.push((candidate.user_id.clone(), candidate.key));
+            letters.push(Letter {
+                user_id: candidate.user_id,
+                title: candidate.title,
+                body: candidate.body,
+                data: candidate.data,
+                life: ANNOUNCED_AHEAD as u32,
+            });
+        }
+        Ok((letters, claims))
+    };
+    let (letters, claims) = app.store(claim).await?;
+    if letters.is_empty() {
         return Ok(());
     }
-    let outcomes = match app.push.send(&messages).await {
-        Ok(outcomes) => outcomes,
-        Err(error) => {
-            warn!(%error, "push service not usable");
-            vec![Outcome::Unsent; messages.len()]
-        }
+    let deliveries = deliver(app, letters).await?;
+    let sent = claims.into_iter().zip(deliveries);
+    let unsent: Vec<(String, String)> =
+        sent.filter(|(_, d)| *d == Delivery::Unsent).map(|(claim, _)| claim).collect();
+    let release = move |store: &Database| {
+        unsent.iter().try_for_each(|(user, key)| store.release_notification(user, key))
     };
-    // Unless one of their devices received it: nobody gets a message twice.
-    let unsent: Vec<(String, String)> = claims
-        .into_iter()
-        .filter(|(_, _, range)| {
-            let mut own = outcomes[range.clone()].iter();
-            own.clone().any(|o| *o == Outcome::Unsent) && !own.any(|o| *o == Outcome::Accepted)
-        })
-        .map(|(user, key, _)| (user, key))
-        .collect();
-    let failed = outcomes.iter().filter(|o| **o == Outcome::Failed).count();
-    if failed > 0 {
-        warn!(failed, "push notifications refused");
-    }
-    let dead: Vec<String> = messages
-        .into_iter()
-        .zip(outcomes)
-        .filter(|(_, o)| *o == Outcome::DeadToken)
-        .map(|(m, _)| m.to)
-        .collect();
-    let cleaned = app.store(move |store| {
-        for token in &dead {
-            store.delete_device(None, token)?;
-        }
-        for (user, key) in &unsent {
-            store.release_notification(user, key)?;
-        }
-        Ok(())
-    });
-    Ok(cleaned.await?)
+    Ok(app.store(release).await?)
 }
 
 #[cfg(test)]
@@ -301,6 +268,7 @@ mod tests {
     use crate::carriers::tec::model::IMPORT;
     use crate::core::geo::Point5;
     use crate::core::time::service_origin;
+    use crate::modules::mail::model::Language;
     use crate::modules::vehicles::engine::Engine;
     use crate::testing::{DAY, carriers, line_timetable};
 
@@ -326,6 +294,7 @@ mod tests {
             from_minute: None,
             to_minute: None,
             created_at: 0,
+            language: Language::Fr,
         }
     }
 
@@ -394,6 +363,9 @@ mod tests {
             ("Ligne 1 : retard 6 min", "Vers Parc")
         );
         assert!(found.iter().any(|c| c.title == "Ligne 1 : départ de 08:30 supprimé"));
+        let dutch = Favorite { language: Language::Nl, ..route.clone() };
+        let found = evaluate(&state, &[dutch], at(8, 9));
+        assert!(found.iter().any(|c| c.title == "Lijn 1: vertrek van 08:30 afgeschaft"));
         // Below the threshold, or on another line.
         let strict = Favorite { delay_minutes: Some(10), alerts: false, ..route };
         assert!(keys(&state, strict, at(8, 9)).is_empty());

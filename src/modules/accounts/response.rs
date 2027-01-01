@@ -3,15 +3,22 @@
 use serde::Serialize;
 
 use super::credentials::ACCESS_SECONDS;
-use super::model::User;
+use super::model::{Kind, User};
+use crate::modules::mail::model::Language;
+use crate::modules::mail::service::shown_address;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserView {
     id: String,
+    /// Empty when its owner took it back: the account needs another one.
     email: String,
+    email_verified: bool,
+    language: Language,
     display_name: String,
+    /// Being a moderator goes with any kind.
     role: &'static str,
+    kind: Kind,
     created_at: i64,
     terms_version: String,
     gamification: bool,
@@ -21,9 +28,12 @@ impl From<&User> for UserView {
     fn from(user: &User) -> Self {
         Self {
             id: user.id.clone(),
-            email: user.email.clone(),
+            email: shown_address(&user.email).to_owned(),
+            email_verified: user.verified_at.is_some(),
+            language: user.language,
             display_name: user.display_name.clone(),
             role: if user.moderator { "moderator" } else { "user" },
+            kind: user.kind,
             created_at: user.created_at,
             terms_version: user.terms_version.clone(),
             gamification: user.gamification,

@@ -11,6 +11,7 @@ use super::http::large::DOWNLOAD;
 use super::limits::rate::Limiter;
 use super::limits::slots::Slots;
 use super::limits::transfers::Transfers;
+use super::usage::Counters;
 
 pub struct Core {
     pub config: Config,
@@ -28,6 +29,8 @@ pub struct Core {
     /// Reading a month of history or a year of statistics: a single reserve for
     /// zones and dashboards, whose memory adds up.
     pub reading_slots: Slots,
+    /// Every request, but the probes.
+    pub usage: Counters,
     database: Arc<Database>,
 }
 
@@ -40,6 +43,7 @@ impl Core {
             downloads: Transfers::new(8 * DOWNLOAD),
             queue: Transfers::new(8 << 20),
             reading_slots: Slots::new(2),
+            usage: Counters::default(),
             config,
             clock,
             database,

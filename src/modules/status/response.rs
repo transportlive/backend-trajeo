@@ -42,11 +42,14 @@ pub struct ServerConfig {
     pub feed_mode: &'static str,
     pub photos_enabled: bool,
     pub traffic_enabled: bool,
+    /// Can somebody get a link by e-mail?
+    pub mail_enabled: bool,
     pub history: HistoryView,
     pub terms_version: String,
     pub photo_license_version: String,
     pub minimum_age: i32,
     pub map_style_url: Option<String>,
+    pub web_push_key: Option<String>,
     pub attribution: Option<Attribution>,
     pub attributions: Vec<Credit>,
     pub map: MapView,
@@ -87,5 +90,14 @@ pub fn attributions(networks: &[(&str, Attribution)]) -> Vec<Credit> {
             dataset_date: None,
         },
     };
-    networks.iter().map(network).chain([addresses]).collect()
+    let rails = Credit {
+        id: "rails".to_owned(),
+        attribution: Attribution {
+            text: "Voies ferrées : Infrabel – Open Data, données simplifiées".to_owned(),
+            url: "https://opendata.infrabel.be/explore/dataset/geosporen/",
+            license: "CC0 1.0",
+            dataset_date: None,
+        },
+    };
+    networks.iter().map(network).chain([addresses, rails]).collect()
 }

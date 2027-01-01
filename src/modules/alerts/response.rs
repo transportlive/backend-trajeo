@@ -17,6 +17,8 @@ pub struct AlertView {
     pub carrier_id: &'static str,
     pub header: String,
     pub description: String,
+    /// The one of the texts, which may not be the one that was asked for.
+    pub language: Option<String>,
     pub url: Option<String>,
     pub cause: u32,
     pub effect: u32,
@@ -33,6 +35,24 @@ pub struct AlertList {
     pub feed_time: i64,
     pub items: Vec<AlertView>,
     pub next_cursor: Option<String>,
+}
+
+/// What a rider should know about a line before trusting it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Disruption {
+    pub route_id: String,
+    /// Alerts in force.
+    pub alerts: u32,
+    /// Trips of today that will not run, or did not.
+    pub cancelled: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisruptionList {
+    pub feed_time: i64,
+    pub items: Vec<Disruption>,
 }
 
 /// The app opens this link: nothing but https goes through, and no name before
@@ -52,6 +72,7 @@ pub fn alert_view(alert: &Alert, language: &str, now: i64) -> AlertView {
         carrier_id: alert.carrier,
         header: alert.header.get(language).to_owned(),
         description: alert.description.get(language).to_owned(),
+        language: alert.header.language(language),
         url: url.map(str::to_owned),
         cause: alert.cause,
         effect: alert.effect,

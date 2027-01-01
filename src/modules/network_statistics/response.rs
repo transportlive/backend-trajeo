@@ -241,6 +241,17 @@ pub struct RankingView {
     pub items: Vec<RankedView>,
 }
 
+/// The last days that were counted, for a board.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Glance {
+    pub demo: bool,
+    pub from: String,
+    pub to: String,
+    #[serde(flatten)]
+    pub cell: CellView,
+}
+
 #[derive(Serialize)]
 pub struct CarrierRange {
     pub id: String,

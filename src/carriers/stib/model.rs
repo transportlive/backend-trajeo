@@ -64,4 +64,5 @@ pub const IMPORT: Import = Import {
     limits: Limits { file_bytes: 600_000_000, rows: 6_000_000 },
     clean_name: readable,
     platform: whole,
+    tracks: None,
 };

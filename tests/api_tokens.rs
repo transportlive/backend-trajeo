@@ -109,8 +109,9 @@ async fn creating_needs_the_password_and_has_bounds() {
 }
 
 /// What a token may open, written here again on purpose.
-const OPEN: [(&str, &str); 31] = [
+const OPEN: [(&str, &str); 35] = [
     ("get", "/v1/alerts"),
+    ("get", "/v1/alerts/{id}"),
     ("get", "/v1/carriers"),
     ("get", "/v1/carriers/{id}"),
     ("get", "/v1/carriers/{id}/tickets"),
@@ -118,7 +119,9 @@ const OPEN: [(&str, &str); 31] = [
     ("get", "/v1/detours"),
     ("get", "/v1/detours/{id}"),
     ("get", "/v1/developers"),
+    ("get", "/v1/disruptions"),
     ("get", "/v1/history/range"),
+    ("get", "/v1/names"),
     ("get", "/v1/open/datasets"),
     ("get", "/v1/open/datasets/{file}"),
     ("get", "/v1/open/stats"),
@@ -130,6 +133,7 @@ const OPEN: [(&str, &str); 31] = [
     ("get", "/v1/statistics/lines/{id}"),
     ("get", "/v1/statistics/network"),
     ("get", "/v1/statistics/range"),
+    ("get", "/v1/shapes"),
     ("get", "/v1/stops"),
     ("get", "/v1/stops/{id}"),
     ("get", "/v1/stops/{id}/departures"),
@@ -200,7 +204,12 @@ async fn every_route_of_the_code_is_documented() {
         document["paths"].as_object().unwrap().keys().cloned().collect();
     let mut found = BTreeSet::from(["/v1/mcp".to_owned()]);
     let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/modules");
-    for folder in fs::read_dir(modules).unwrap().map(|e| e.unwrap().path()) {
+    let folders = |of: &Path| fs::read_dir(of).unwrap().map(|e| e.unwrap().path());
+    let nested = |of: std::path::PathBuf| {
+        let inside: Vec<_> = folders(&of).filter(|path| path.is_dir()).collect();
+        [of].into_iter().chain(inside)
+    };
+    for folder in folders(&modules).filter(|path| path.is_dir()).flat_map(nested) {
         let file = folder.join("controller.rs");
         let Ok(text) = fs::read_to_string(file) else { continue };
         for part in text.split(".route(").skip(1) {

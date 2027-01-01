@@ -21,6 +21,29 @@ pub struct AlertFilter {
     limit: Option<usize>,
 }
 
+#[derive(Deserialize)]
+pub struct Language {
+    lang: Option<String>,
+}
+
+impl Language {
+    pub fn code(&self) -> &str {
+        self.lang.as_deref().unwrap_or("fr")
+    }
+}
+
+#[derive(Deserialize)]
+pub struct RouteChoice {
+    routes: Option<String>,
+}
+
+impl RouteChoice {
+    pub fn ids(&self) -> ApiResult<Vec<String>> {
+        let ids = parse_ids(self.routes.as_deref())?;
+        if ids.is_empty() { Err(ApiError::bad_request("routes is required")) } else { Ok(ids) }
+    }
+}
+
 impl AlertFilter {
     /// Whether an alert is wanted at some time.
     pub fn period(&self) -> ApiResult<fn(&Alert, i64) -> bool> {

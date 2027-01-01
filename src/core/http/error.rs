@@ -95,6 +95,11 @@ impl ApiError {
         }
     }
 
+    /// The same status, with a word of its own.
+    pub fn coded(self, code: &'static str, message: impl Into<String>) -> Self {
+        Self { code, ..self.saying(message) }
+    }
+
     /// The same refusal, with its own explanation.
     pub fn saying(self, message: impl Into<String>) -> Self {
         Self { message: message.into(), ..self }

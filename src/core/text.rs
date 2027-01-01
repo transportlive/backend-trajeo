@@ -8,6 +8,9 @@ use std::borrow::Cow;
 pub fn is_deceptive(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{feff}')
+        // Letters and signs drawn as nothing: joiner, Hangul fillers, empty Braille.
+        || matches!(c, '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{2800}')
+        || matches!(c, '\u{3164}' | '\u{ffa0}')
         || ('\u{2028}'..='\u{202e}').contains(&c)
         || ('\u{2060}'..='\u{206f}').contains(&c)
         || ('\u{e0000}'..='\u{e007f}').contains(&c)
@@ -34,6 +37,13 @@ pub fn shown_line(text: &str) -> Cow<'_, str> {
         Cow::Owned(text) => Cow::Owned(text.replace('\n', " ").trim().to_owned()),
         text => text,
     }
+}
+
+/// An address, enough to recognise one and not enough to write to it.
+pub fn masked_email(email: &str) -> String {
+    let Some((name, domain)) = email.split_once('@') else { return String::new() };
+    let shown = (name.chars().count() / 2).min(2);
+    format!("{}***@{}", name.chars().take(shown).collect::<String>(), shown_line(domain))
 }
 
 /// Lower case, no accents, single spaces instead of punctuation.
@@ -119,6 +129,11 @@ mod tests {
     fn texts_show_what_they_hold() {
         assert!(matches!(shown("Li\u{e8}ge, l\u{2019}Op\u{e9}ra"), Cow::Borrowed(_)));
         assert_eq!(shown("a\r\nb\u{202e}c\u{1b}[31m\0\td\u{2028}e"), "a\nbc[31m d\ne");
+        assert_eq!(masked_email("someone@town.example"), "so***@town.example");
+        assert_eq!(masked_email("a@town.example"), "***@town.example");
+        for c in "\u{34f}\u{115f}\u{1160}\u{2800}\u{3164}\u{ffa0}".chars() {
+            assert!(is_deceptive(c), "{c:?}");
+        }
         assert_eq!(shown_line("Gare\ndu \u{2066}Midi\u{200b}\n"), "Gare du Midi");
     }
 

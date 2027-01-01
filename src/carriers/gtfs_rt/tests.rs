@@ -58,6 +58,9 @@ fn alert_periods_and_languages() {
     assert!(alert.is_active(60) && !alert.is_active(40) && alert.is_upcoming(40));
     assert_eq!((alert.routes.len(), alert.stops.len()), (1, 2));
     assert_eq!((alert.header.get("nl"), alert.header.get("de")), ("Omleiding", "Déviation"));
+    // It says which one it gave.
+    let given = ["nl", "de"].map(|l| alert.header.language(l).unwrap());
+    assert_eq!(given, ["nl", "fr"]);
 }
 
 /// Nothing that hides or turns the words around goes further than this.

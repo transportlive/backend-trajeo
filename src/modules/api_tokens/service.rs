@@ -71,7 +71,14 @@ pub async fn create(
         last_used: None,
     };
     let (hash, row) = (secret_hash(&secret), token.clone());
-    let added = app.store(move |s| s.add_api_token(&user.id, &hash, &row)).await?;
+    let work = move |s: &Database| {
+        let added = s.add_api_token(&user.id, &hash, &row)?;
+        Ok((added, s.user(&user.id)?.is_some_and(|user| user.suspended_at.is_none())))
+    };
+    let (added, is_open) = app.store(work).await?;
+    if !is_open {
+        return Err(ApiError::unauthorized());
+    }
     if !added {
         return Err(ApiError::quota("at most 5 active tokens: revoke one first"));
     }

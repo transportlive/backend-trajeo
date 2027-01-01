@@ -14,10 +14,25 @@ enum Access {
     Public,
     User,
     Moderator,
+    Admin,
+    /// The kinds of account that have boards.
+    Owner,
+    /// The secret of a display link.
+    Link,
     /// An API token, and nothing else.
     Token,
 }
-use Access::{Moderator, Public, Token, User};
+use Access::{Admin, Link, Moderator, Owner, Public, Token, User};
+
+mod admin;
+mod commute_alerts;
+mod recovery;
+mod televisions;
+
+use admin::ADMIN;
+use commute_alerts::COMMUTE_ALERTS;
+use recovery::RECOVERY;
+use televisions::TELEVISIONS;
 
 struct Operation {
     method: &'static str,
@@ -58,8 +73,10 @@ const OPERATIONS: &[Operation] = &[
     ),
     op("get", "/v1/detours/{id}", Public, "One detour", "lang", ""),
     op("get", "/v1/live", Public, "WebSocket with binary live frames", "", ""),
+    op("get", "/v1/names", Public, "Names that differ in a language", "lang", ""),
     op("get", "/v1/routes", Public, "All routes, in index order", "carriers kinds", ""),
     op("get", "/v1/routes/{id}", Public, "One route: shapes, stops, alerts", "lang", ""),
+    op("get", "/v1/shapes", Public, "Every way that some routes take", "!routes", ""),
     op("get", "/v1/stops", Public, "Stops in an area", "!bbox carriers kinds", ""),
     op("get", "/v1/stops/{id}", Public, "One stop or station", "lang", ""),
     op("get", "/v1/stops/{id}/departures", Public, "Next departures", "limit", ""),
@@ -72,6 +89,15 @@ const OPERATIONS: &[Operation] = &[
         Public,
         "Service alerts",
         "routeId stopId state carriers kinds lang cursor limit",
+        "",
+    ),
+    op("get", "/v1/alerts/{id}", Public, "One service alert", "lang", ""),
+    op(
+        "get",
+        "/v1/disruptions",
+        Public,
+        "Alerts in force and cancelled trips of some routes",
+        "!routes",
         "",
     ),
     op("get", "/v1/history/range", Public, "Period that can be replayed", "", ""),
@@ -113,7 +139,7 @@ const OPERATIONS: &[Operation] = &[
         Public,
         "Create an account",
         "",
-        "!email !password !displayName !birthDate !termsVersion",
+        "!email !password !displayName !birthDate !termsVersion kind language",
     ),
     op("post", "/v1/auth/login", Public, "Sign in", "", "!email !password"),
     op("post", "/v1/auth/refresh", Public, "Rotate the refresh token", "", "!refreshToken"),
@@ -125,7 +151,7 @@ const OPERATIONS: &[Operation] = &[
         User,
         "Change the account",
         "",
-        "displayName gamification email currentPassword newPassword",
+        "displayName gamification language email currentPassword newPassword",
     ),
     op("delete", "/v1/me", User, "Delete the account and its data", "", "!currentPassword"),
     op("get", "/v1/me/export", User, "All personal data", "", ""),
@@ -133,8 +159,22 @@ const OPERATIONS: &[Operation] = &[
     op("get", "/v1/me/favorites/{kind}/{id}", User, "One favourite", "", ""),
     op("put", "/v1/me/favorites/{kind}/{id}", User, "Add or change a favourite", "", "notify"),
     op("delete", "/v1/me/favorites/{kind}/{id}", User, "Remove a favourite", "", ""),
-    op("post", "/v1/me/devices", User, "Register a push token", "", "!pushToken !platform"),
-    op("delete", "/v1/me/devices", User, "Forget a push token", "", "!pushToken"),
+    op(
+        "post",
+        "/v1/me/devices",
+        User,
+        "Register a phone or a browser",
+        "",
+        "!platform pushToken subscription",
+    ),
+    op(
+        "delete",
+        "/v1/me/devices",
+        User,
+        "Forget a phone or a browser",
+        "",
+        "pushToken subscription",
+    ),
     op("get", "/v1/me/progress", User, "Points, level and badges", "", ""),
     op("get", "/v1/me/photos", User, "Own photos with their status", "cursor limit", ""),
     op("get", "/v1/me/zones", User, "Saved zones", "", ""),
@@ -255,6 +295,33 @@ const OPERATIONS: &[Operation] = &[
         "",
         "!jsonrpc id !method params",
     ),
+    op("put", "/v1/me/kind", User, "Become a merchant, or a plain account again", "", "!kind"),
+    op("get", "/v1/me/administration-request", User, "Own request, or null", "", ""),
+    op(
+        "put",
+        "/v1/me/administration-request",
+        User,
+        "Ask for the account of an administration: an admin decides",
+        "",
+        "!organisation !position !email !reason",
+    ),
+    op("delete", "/v1/me/administration-request", User, "Withdraw it", "", ""),
+    op("get", "/v1/me/boards", User, "Own boards", "", ""),
+    op("post", "/v1/me/boards", Owner, "Make a board", "", "!name !content"),
+    op("post", "/v1/me/boards/preview", Owner, "Data of a board not saved yet", "", "!content"),
+    op("get", "/v1/me/boards/{id}", User, "One board", "", ""),
+    op("put", "/v1/me/boards/{id}", Owner, "Change a board", "", "!name !content"),
+    op("delete", "/v1/me/boards/{id}", User, "Delete a board, with its link", "", ""),
+    op(
+        "post",
+        "/v1/me/boards/{id}/link",
+        Owner,
+        "Make its display link, or another one; the answer is the only one that holds the secret",
+        "",
+        "",
+    ),
+    op("delete", "/v1/me/boards/{id}/link", User, "Revoke its display link", "", ""),
+    op("get", "/v1/display", Link, "What a screen shows", "", ""),
     op("get", "/v1/traffic", Public, "The road seen from the buses (beta)", "!bbox zoom", ""),
     op("get", "/v1/statistics/range", Public, "What the network statistics cover", "", ""),
     op(
@@ -321,11 +388,18 @@ fn describe(operation: &Operation) -> Value {
         // The empty choice: an API token may come with the request, or nothing.
         Public if units.is_some() => value["security"] = json!([{}, {"apiToken": []}]),
         Public => {}
-        User | Moderator => value["security"] = json!([{"bearer": []}]),
+        User | Moderator | Admin | Owner => value["security"] = json!([{"bearer": []}]),
+        Link => value["security"] = json!([{"displayLink": []}]),
         Token => value["security"] = json!([{"apiToken": []}]),
     }
-    if operation.access == Moderator {
-        value["description"] = json!("Moderators only.");
+    let who = match operation.access {
+        Moderator => "Moderators only.",
+        Admin => "Admins only.",
+        Owner => "Merchants and administrations only.",
+        _ => "",
+    };
+    if !who.is_empty() {
+        value["description"] = json!(who);
     }
     if !operation.body.is_empty() {
         let properties: serde_json::Map<String, Value> =
@@ -344,7 +418,8 @@ fn describe(operation: &Operation) -> Value {
 
 static DOCUMENT: LazyLock<String> = LazyLock::new(|| {
     let mut paths = serde_json::Map::new();
-    for operation in OPERATIONS {
+    let parts = [OPERATIONS, &RECOVERY, &TELEVISIONS, &ADMIN, &COMMUTE_ALERTS];
+    for operation in parts.into_iter().flatten() {
         paths.entry(operation.path).or_insert_with(|| json!({}))[operation.method] =
             describe(operation);
     }
@@ -362,6 +437,8 @@ static DOCUMENT: LazyLock<String> = LazyLock::new(|| {
                     "description": "Session of the app"},
                 "apiToken": {"type": "http", "scheme": "bearer", "bearerFormat": "trj_...",
                     "description": "API token: read-only, public data"},
+                "displayLink": {"type": "http", "scheme": "bearer", "bearerFormat": "dsp_...",
+                    "description": "Secret of a display link (dsp_) or of a television (tvd_): one board. A television that waits has another one (tvw_), which only opens /v1/televisions"},
             },
             "schemas": {"Error": {
                 "type": "object",

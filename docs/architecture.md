@@ -36,10 +36,16 @@ src/
   carriers/   one module per operator, see 3
   modules/    vehicles, network (routes, stops, search), carriers, departures, detours, traffic, alerts, planner,
               addresses, history, zones, statistics, dashboard, accounts, favorites, commutes,
+              commute_alerts ("your bus is not running", with the next departure),
               personal_data, notifications, reports, photos, moderation, tickets, open_data, pages, status,
               contributions (requests to take part in the project),
+              organisations (requests for an administration account), boards (screens, their links and their televisions),
+              admin (accounts, log, totals of use), mail (queue, texts and sending of the e-mails),
+              recovery (forgotten passwords, proof of an address),
               api_tokens (tokens for the public data, their limits), mcp (tools for AI agents)
 ```
+
+**Messages to people.** `notifications::service::deliver` is the only way out: it takes letters (account, title, text, data, life) and says for each whether some device took it. Phones go through Expo, browsers through `notifications/web` (RFC 8030, 8188, 8291, 8292). Another channel, such as e-mail, is added there. The address of a browser comes from the browser: only the push services listed in `web/subscription.rs` are ever called, over https, without redirection, so that nobody can make the server ask an address inside the network. The encryption uses `aws-lc-rs`, which the TLS library already brings: no new code is compiled.
 
 The list of modules may change where the code shows a better cut; the six rules may not. `tests/structure.rs` checks the size of the files, the five files of each module, where SQL, JSON and `axum` may appear, who may use whom, and that there is no circle.
 
@@ -66,11 +72,18 @@ A carrier implements one trait: its profile (id, name, links, licence line), its
 | `tec` | 86 MB, 180,000 trips | GTFS-realtime | measured, with trip id |
 | `stib` | 17 MB, 91,000 trips | own JSON | measured, but as "metres after stop X towards Y", without vehicle or trip id |
 | `delijn` | 142 MB, 275,000 trips, 8 million stop times | GTFS-realtime | not published: estimated |
-| `sncb` | 8 MB, 48,000 trips, no shapes, platforms known | GTFS-realtime | not published: estimated |
+| `sncb` | 8 MB, 48,000 trips, no shapes (see "Rails"), platforms known | GTFS-realtime | not published: estimated |
 
 ### Estimated positions
 
 A trip appears on the map without a measured position only when **the operator itself reports it running today** (present in its trip updates, not cancelled, with at least one time). Its place is computed between two stops from the timetable and the last known delay, along the shape, or in a straight line without one. Such a vehicle always carries the `estimated` flag, never "at stop" nor a speed, and is not written to the history. A trip known only from the timetable is never drawn.
+
+**Rails.** The SNCB publishes no shape. At import, each train is led along the tracks of Infrabel (`geosporen`, CC0) by `timetable/rails`: the shortest way through its stations, without turning round between two of them. The tracks are a file of 87 KB in the program, `config/railway-tracks.bin`: nothing is asked of Infrabel while the server runs. Known limits:
+- the real way is not published: where two lines join the same stations, the shortest one is drawn, and a diversion for works is not seen;
+- the switches are not in the data: near the end of a track, a train may go to any other one within 30 m, so the platform and the side of the track are not to be trusted;
+- beyond the border the line is straight.
+
+To take the new tracks, about once a year or when a line opens: download <https://opendata.infrabel.be/api/explore/v2.1/catalog/datasets/geosporen/exports/geojson>, run `bus-backend build-tracks <export> config/railway-tracks.bin`, change `MAGIC` in `timetable/snapshot.rs` so that the kept timetables are built again, then run the tests.
 
 ### STIB vehicles
 
@@ -130,6 +143,10 @@ Hence the default of 5 s. One second gains a second at most, and costs more of e
 **Age.** A measured position is shown as old after 60 s, or two and a half periods up to 180 s. It leaves the map after 300 s, or one period and a minute up to 600 s, the age at which the apps hide it: a slow pace never empties the map between two readings.
 
 ## 6. Memory
+
+A display asks every 15 s and holds no connection open. Boards that ask the same thing share one answer for 10 s, whoever owns them (`boards/screens.rs`): a thousand screens on one stop cost one calculation every 10 s. One answer is computed at a time (`board_slots`). Figures in `performance.md`, section 10.
+
+A television is connected with a short code (`boards/televisions/`). Those that wait are in memory only (`codes.rs`): a restart of the server gives them another code, and nothing is written before a person confirms. The code is taken, the line inserted and the code ended in one piece on a blocking thread, so one code connects one television. The secret of the display is made when the television comes for it: the server keeps its hash alone. Two servers behind one address would need a shared place for the codes.
 
 Measured on 2026-12-24 with the four real archives and recordings, in a container of 512 MB and 2 CPUs (`scripts/measure.sh`). `performance.md` says what was changed to get there, what it costs and how to measure again. **No data was cut.**
 

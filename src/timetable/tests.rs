@@ -215,3 +215,46 @@ fn a_snapshot_with_a_wrong_index_is_refused() {
         assert!(!is_loaded(change), "change {number}");
     }
 }
+
+#[test]
+fn names_in_other_languages_are_kept_once_each() {
+    let mut files = fixture();
+    files.insert(
+        "translations.txt",
+        "table_name,field_name,record_id,field_value,language,translation\n\
+         stops,stop_name,gs:tec:C,,nl,NAMUR Kerk\n\
+         stops,stop_name,,NAMUR Parc,nl-BE,NAMUR Park\n\
+         stops,stop_name,,NAMUR Parc,fr,NAMUR Parc\n\
+         stops,stop_name,gs:tec:E,,en,NAMUR Fortress\n\
+         stops,stop_name,gs:tec:E,,en,NAMUR Citadel\n\
+         stops,stop_name,gs:tec:Z,,nl,Nergens\n\
+         stops,stop_name,gs:tec:F,,it,NAMUR Ospedale\n\
+         trips,trip_headsign,,Parc,nl,Park\n\
+         routes,route_long_name,,Gare - Église,nl,Station - Kerk\n\
+         agency,agency_name,,TEC,nl,TEC\n"
+            .to_owned(),
+    );
+    let (t, _) = raw(files).unwrap();
+    let names_in = |t: &Timetable, language| {
+        let list = crate::modules::network::service::names(t, language).names;
+        list.into_iter().map(|(a, b)| (a.to_owned(), b.to_owned())).collect::<Vec<_>>()
+    };
+    let expected = [
+        ("Gare - Église", "Station - Kerk"),
+        ("Namur Parc", "Namur Park"),
+        ("Namur Église", "Namur Kerk"),
+        ("Parc", "Park"),
+    ];
+    let expected = expected.map(|(a, b)| (a.to_owned(), b.to_owned()));
+    assert_eq!(names_in(&t, "nl"), expected);
+    // Two answers for one name: none is taken.
+    assert!(names_in(&t, "en").is_empty() && names_in(&t, "fr").is_empty());
+
+    // The same after the merge, where the indexes of the texts move, and from the file.
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("network");
+    let other = build_fixture().0;
+    let mut network = crate::carriers::merge::merge(vec![other, t], DAY).unwrap();
+    snapshot::save_in_place(&mut network, &path).unwrap();
+    assert_eq!(names_in(&snapshot::load(&path).unwrap(), "nl"), expected);
+}

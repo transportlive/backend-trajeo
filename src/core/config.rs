@@ -7,6 +7,7 @@ use std::str::FromStr;
 use anyhow::{Context, Result, bail, ensure};
 use axum::http::HeaderValue;
 
+use super::mail::MailSettings;
 use super::site::Site;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +101,7 @@ pub struct Config {
     pub cors_origins: Vec<HeaderValue>,
     /// Public addresses, and the robots that may read the pages.
     pub site: Site,
+    pub mail: MailSettings,
     /// Number of reverse proxies in front of the server that append to
     /// `X-Forwarded-For`. Zero = the header is ignored.
     pub trusted_proxies: usize,
@@ -123,6 +125,10 @@ pub struct Config {
     pub expo_access_token: Secret,
     /// `@owner/project`: device tokens of other projects are forgotten.
     pub expo_project: Option<String>,
+    /// Private key of the messages to browsers. Empty = browsers get none.
+    pub web_push_key: Secret,
+    /// Given to the push services of the browsers, `mailto:` or `https:`.
+    pub web_push_contact: String,
     pub inactive_account_days: i64,
     pub map_style_url: Option<String>,
     pub terms_version: String,
@@ -268,7 +274,9 @@ impl Config {
             "BMC_PARTNER_KEY holds characters that no key has"
         );
         let has_key = !partner_key.is_empty();
+        let site = Site::from_lookup(get, production && feed_mode == FeedMode::Live)?;
         let mut config = Self {
+            mail: MailSettings::from_lookup(get, production, site.url.as_deref())?,
             production,
             listen: parsed(get, "LISTEN", SocketAddr::from(([0, 0, 0, 0], 8080)))?,
             workers: parsed(get, "WORKERS", 2usize)?.clamp(1, 4),
@@ -291,7 +299,7 @@ impl Config {
             partner_key: Secret(partner_key),
             jwt_secret: Secret(text("JWT_SECRET", "")),
             cors_origins: origins(&text("CORS_ORIGINS", ""))?,
-            site: Site::from_lookup(get, production && feed_mode == FeedMode::Live)?,
+            site,
             trusted_proxies: parsed(get, "TRUSTED_PROXIES", 0)?,
             proxy_networks: list(&text("TRUSTED_PROXY_NETWORKS", ""))
                 .iter()
@@ -316,6 +324,8 @@ impl Config {
             push_url: text("PUSH_URL", "https://exp.host/--/api/v2/push/send"),
             expo_access_token: Secret(text("EXPO_ACCESS_TOKEN", "")),
             expo_project: get("EXPO_PROJECT").filter(|v| !v.is_empty()),
+            web_push_key: Secret(text("WEB_PUSH_PRIVATE_KEY", "")),
+            web_push_contact: text("WEB_PUSH_CONTACT", ""),
             inactive_account_days: parsed(get, "INACTIVE_ACCOUNT_DAYS", 0)?,
             map_style_url: get("MAP_STYLE_URL").filter(|v| !v.is_empty()),
             terms_version: text("TERMS_VERSION", "2026-12"),
@@ -372,6 +382,12 @@ impl Config {
                 );
             }
         }
+        let contact = &self.web_push_contact;
+        ensure!(
+            self.web_push_key.0.is_empty()
+                || ["mailto:", "https://"].iter().any(|start| contact.starts_with(start)),
+            "WEB_PUSH_CONTACT, like mailto:name@example.org, goes with WEB_PUSH_PRIVATE_KEY"
+        );
         if self.jwt_secret.0.is_empty() {
             // Sessions then end with the process, which is fine in development.
             self.jwt_secret = Secret(crate::core::random::random_token());

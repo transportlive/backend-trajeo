@@ -19,6 +19,12 @@ impl Point5 {
         Self { lat: (lat * 1e5).round() as i32, lon: (lon * 1e5).round() as i32 }
     }
 
+    /// Straight-line distance in metres, on the scale of the shapes.
+    pub fn away_from(self, other: Self) -> f64 {
+        let (a, b) = (self.meters(), other.meters());
+        (a.0 - b.0).hypot(a.1 - b.1)
+    }
+
     fn meters(self) -> (f64, f64) {
         let scale = METERS_PER_DEGREE / 1e5;
         (f64::from(self.lon) * scale * SHAPE_COS_LAT, f64::from(self.lat) * scale)
@@ -85,6 +91,12 @@ impl Track {
 
     pub fn length(&self) -> f64 {
         self.cumulative.last().copied().unwrap_or(0.0)
+    }
+
+    /// Nearest place of one segment of the shape.
+    pub fn project_on(&self, segment: usize, point: Point5) -> Projection {
+        let (x, y) = point.meters();
+        self.project_on_segment(segment, x, y)
     }
 
     fn project_on_segment(&self, segment: usize, x: f64, y: f64) -> Projection {
