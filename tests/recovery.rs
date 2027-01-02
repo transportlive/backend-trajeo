@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{Method, Request, header};
+use bus_backend::core::clock::real_now;
 use bus_backend::core::time::{local_day, local_time_on};
 use bus_backend::modules::accounts::model::Kind;
 use bus_backend::modules::organisations::service::remind;
@@ -437,11 +438,17 @@ async fn admins_hear_once_a_day_that_requests_wait() {
     server.deliver(&bench).await;
     // Basil never proved his address.
     bench.sql("UPDATE users SET email_verified_at = 1 WHERE display_name <> 'basil'", []);
-    let today = local_day(bus_backend::core::clock::real_now());
+    let today = local_day(real_now());
     let at = |hour: i8| local_time_on(today, hour);
     let tell = |time: i64| bench.app.store(move |s| remind(s, time));
+    // The queue follows the real clock: without this, a message of nine o'clock would only
+    // leave between nine and the evening, and the test would depend on the hour.
+    let deliver = async || {
+        bench.sql("UPDATE mails SET next_at = 0, expires_at = ?1", [real_now() + 3_600]);
+        server.deliver(&bench).await
+    };
     tell(at(9)).await.unwrap();
-    assert!(server.deliver(&bench).await.is_empty(), "nothing waits");
+    assert!(deliver().await.is_empty(), "nothing waits");
     bench.sql(
         "INSERT INTO administration_requests (user_id, organisation, position, email, reason,
            created_at, state, request_id)
@@ -449,10 +456,10 @@ async fn admins_hear_once_a_day_that_requests_wait() {
         [],
     );
     tell(at(7)).await.unwrap();
-    assert!(server.deliver(&bench).await.is_empty(), "too early");
+    assert!(deliver().await.is_empty(), "too early");
     tell(at(9)).await.unwrap();
     tell(at(18)).await.unwrap();
-    let mails = server.deliver(&bench).await;
+    let mails = deliver().await;
     assert_eq!((mails.len(), mails[0].to.as_str()), (1, "adam@example.org"));
     assert!(mails[0].text().contains("Une demande") && !mails[0].text().contains("Ville"));
 }

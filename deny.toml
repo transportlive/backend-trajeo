@@ -32,7 +32,7 @@ allow = [
 confidence-threshold = 0.9
 
 [licenses.private]
-# The licence of this service itself is for its owner to choose.
+# This service itself is under AGPL-3.0, see LICENSE: the list above is for the others.
 ignore = true
 
 [bans]

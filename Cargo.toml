@@ -3,6 +3,7 @@ name = "bus-backend"
 version = "1.0.0"
 edition = "2024"
 publish = false
+license = "AGPL-3.0-only"
 description = "Live map of public transport in Belgium: backend"
 
 [lib]
