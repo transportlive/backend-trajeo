@@ -134,3 +134,7 @@ Noms publiés : `edge` et `sha-…` depuis `main`, `1.2.3` et `1.2` depuis une v
 - La part observée des statistiques (`observedShare`) est commune à tous les opérateurs : si un seul se tait, elle ne baisse pas. Les statistiques du réseau, elles, la comptent par opérateur.
 - Les retards calculés d'après la position s'écartent de ceux de l'opérateur (médiane 15 s plus tôt, de 3 min 30 plus tôt à 3 min 9 plus tard pour 90 % des bus de l'échantillon).
 - En mode `replay`, l'horloge n'atteint jamais le lendemain : les points ne sont donc pas attribués.
+
+## Licence
+
+Code : [AGPL-3.0](LICENSE). Qui modifie ce code et l'offre en ligne doit publier ses changements. Elle ne couvre ni le nom Trajeo, ni l'abeille, ni les données des transporteurs.
